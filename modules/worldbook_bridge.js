@@ -1,0 +1,673 @@
+// modules/worldbook_bridge.js — Live SillyTavern/Luker worldbook reader with prefix normalization & split-entry merging
+
+import { getSTContext, getRequestHeadersSafe } from './storage.js';
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const EMBEDDED_PREFIX = '__embedded_char_book__:';
+
+const bookCache = new Map(); // bookName -> { ts, data }
+const profileCache = new Map(); // personaId -> { ts, result }
+let dynamicWorldNames = [];
+let worldNamesProbeDone = false;
+
+/**
+ * Strip dynamic capsule/Luker prefixes like "[A1201_1]" or "【Sigea】" and trailing ".json".
+ */
+export function normalizeBookName(name) {
+    if (!name || typeof name !== 'string') return '';
+    return name
+        .trim()
+        .replace(/^(?:【[^】]{1,32}】|\[[^\]]{1,32}\])\s*/g, '')
+        .replace(/\.json$/i, '')
+        .trim();
+}
+
+/**
+ * Extract split part index from FULL raw comment (handling [1/2] on the right side of `|`,
+ * （1/2）, (1/2), or 上篇/中篇/下篇). Returns isSplitPart so non-split entries with identical
+ * left prefixes are NEVER erroneously merged.
+ */
+export function parseSplitComment(comment) {
+    const raw = String(comment || '').trim();
+    const left = raw.includes('|') ? raw.split('|')[0].trim() : raw;
+    let partIndex = 0;
+    let partTotal = 1;
+    let isSplitPart = false;
+
+    const numMatch = raw.match(/(?:\[(\d+)\/(\d+)\]|（(\d+)\/(\d+)）|\((\d+)\/(\d+)\))/);
+    if (numMatch) {
+        partIndex = parseInt(numMatch[1] || numMatch[3] || numMatch[5], 10) || 0;
+        partTotal = parseInt(numMatch[2] || numMatch[4] || numMatch[6], 10) || 1;
+        isSplitPart = true;
+    } else {
+        const cnPartMatch = raw.match(/(?:^|[\s|｜（(【\[—\-])(上篇|中篇|下篇)(?:$|[\s）)】\]])/);
+        if (cnPartMatch) {
+            const label = cnPartMatch[1];
+            partIndex = label === '上篇' ? 1 : (label === '中篇' ? 2 : 3);
+            partTotal = 2;
+            isSplitPart = true;
+        }
+    }
+
+    const baseName = left
+        .replace(/\s*(?:\[\d+\/\d+\]|（\d+\/\d+）|\(\d+\/\d+\)|上篇|中篇|下篇)\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    return {
+        raw,
+        left,
+        baseName: baseName || raw,
+        partIndex,
+        partTotal,
+        isSplitPart,
+    };
+}
+
+/**
+ * Normalize entries from either object-map ({ "0": {...} }) or array format.
+ */
+export function normalizeEntriesList(bookData) {
+    if (!bookData) return [];
+    const rawEntries = bookData.entries;
+    if (!rawEntries) return [];
+
+    const list = Array.isArray(rawEntries)
+        ? rawEntries.map((entry, idx) => ({ ...entry, uid: entry?.uid ?? idx }))
+        : Object.entries(rawEntries).map(([key, entry]) => ({ ...entry, uid: entry?.uid ?? key }));
+
+    return list.filter(e => e && typeof e === 'object');
+}
+
+/**
+ * Group entries inside a worldbook:
+ * - ONLY merge entries when parsed.isSplitPart === true (e.g. [1/2] + [2/2] or 上篇/下篇).
+ * - Independent entries without split markers remain separate by uid even if they share a left prefix
+ *   (e.g. "破晓者 | 简介与全员总览" vs "破晓者 | 艾露的家庭与背景", or "唐吉诃德 | 主人格" vs "唐吉诃德 | 神裔人格").
+ */
+export function groupCharacterEntries(bookData) {
+    const entries = normalizeEntriesList(bookData);
+    const groups = new Map();
+
+    for (const entry of entries) {
+        const comment = entry.comment || entry.name || `条目 ${entry.uid}`;
+        const parsed = parseSplitComment(comment);
+        const uidStr = String(entry.uid ?? '');
+        const groupKey = parsed.isSplitPart
+            ? `split:${parsed.baseName.toLowerCase()}`
+            : `single:${uidStr}:${parsed.raw.toLowerCase()}`;
+
+        if (!groups.has(groupKey)) {
+            groups.set(groupKey, {
+                baseName: parsed.baseName,
+                displayTitle: parsed.raw,
+                isSplitMerged: parsed.isSplitPart,
+                parts: [],
+                uids: [],
+                keys: new Set(),
+            });
+        }
+
+        const bucket = groups.get(groupKey);
+        bucket.parts.push({
+            uid: uidStr,
+            order: Number(entry.order ?? 100),
+            partIndex: parsed.partIndex,
+            comment,
+            content: String(entry.content || '').trim(),
+            disable: Boolean(entry.disable),
+        });
+        bucket.uids.push(uidStr);
+
+        const entryKeys = Array.isArray(entry.key) ? entry.key : (Array.isArray(entry.keys) ? entry.keys : []);
+        for (const k of entryKeys) {
+            if (typeof k === 'string' && k.trim()) bucket.keys.add(k.trim());
+        }
+    }
+
+    const merged = [];
+    for (const bucket of groups.values()) {
+        bucket.parts.sort((a, b) => {
+            if (a.partIndex !== b.partIndex) return a.partIndex - b.partIndex;
+            const uidA = parseInt(a.uid, 10);
+            const uidB = parseInt(b.uid, 10);
+            if (!Number.isNaN(uidA) && !Number.isNaN(uidB) && uidA !== uidB) return uidA - uidB;
+            return a.order - b.order;
+        });
+
+        const combinedContent = bucket.parts
+            .map(p => p.content)
+            .filter(Boolean)
+            .join('\n\n');
+
+        merged.push({
+            baseName: bucket.baseName,
+            displayTitle: bucket.parts.length > 1
+                ? `${bucket.baseName}（合并 ${bucket.parts.length} 卷）`
+                : bucket.displayTitle,
+            uids: bucket.uids,
+            partCount: bucket.parts.length,
+            isSplitMerged: bucket.parts.length > 1,
+            keys: [...bucket.keys],
+            content: combinedContent,
+            isCharacter: looksLikeCharacterEntry(bucket.baseName, combinedContent),
+        });
+    }
+
+    return merged;
+}
+
+/**
+ * Heuristic check for whether a worldbook entry represents a character dossier.
+ */
+export function looksLikeCharacterEntry(title, content) {
+    if (!content || content.length < 40) return false;
+    const markers = [
+        '基本信息', '外貌与服装', '外貌描写', '性格与日常', '性格特征',
+        '重要关系', '台词示例', '色情属性', '全名', '年龄', '种族',
+        '称号', '身份', '声线', '口癖', 'Representative Quotes', 'Personality',
+    ];
+    let score = 0;
+    for (const m of markers) {
+        if (content.includes(m)) score += 1;
+    }
+    if (title && /\|/.test(title)) score += 1;
+    return score >= 2;
+}
+
+/**
+ * Smartly truncate a long character dossier to <= maxChars while prioritizing high-signal sections.
+ */
+export function smartTruncateProfile(text, maxChars = 6500) {
+    if (!text || text.length <= maxChars) return text || '';
+
+    const sections = text.split(/(?=^#{2,3}\s+|^【[^】]+】)/gm).filter(s => s.trim());
+    if (sections.length <= 1) {
+        return `${text.slice(0, maxChars - 16).trimEnd()}\n…（已按上下文预算截断）`;
+    }
+
+    const priorityMatchers = [
+        /基本信息|全名|身份|核心身份/i,
+        /外貌|服装|外貌与服装/i,
+        /性格|日常|心理|防御机制/i,
+        /色情|反差|性爱|敏感/i,
+        /重要关系|人际/i,
+        /台词|代表台词|语音/i,
+        /背景|定位|能力|战斗/i,
+    ];
+
+    const scored = sections.map((sec, idx) => {
+        const header = sec.split('\n')[0] || '';
+        let priority = 99;
+        priorityMatchers.forEach((re, rank) => {
+            if (priority === 99 && re.test(header)) priority = rank;
+        });
+        return { idx, sec: sec.trim(), priority };
+    });
+
+    const selectedIndices = new Set();
+    let totalLen = 0;
+    const byPriority = [...scored].sort((a, b) => a.priority - b.priority || a.idx - b.idx);
+
+    for (const item of byPriority) {
+        const pieceLen = item.sec.length + 2;
+        if (totalLen + pieceLen <= maxChars) {
+            selectedIndices.add(item.idx);
+            totalLen += pieceLen;
+        } else if (maxChars - totalLen > 400) {
+            item.trimmed = `${item.sec.slice(0, maxChars - totalLen - 20).trimEnd()}\n…`;
+            selectedIndices.add(item.idx);
+            totalLen = maxChars;
+            break;
+        }
+    }
+
+    const assembled = scored
+        .filter(item => selectedIndices.has(item.idx))
+        .map(item => item.trimmed || item.sec)
+        .join('\n\n');
+
+    return assembled || text.slice(0, maxChars);
+}
+
+/**
+ * Dynamically probe SillyTavern's native /scripts/world-info.js module so all worldbooks
+ * are discovered even before the user opens the World Info drawer.
+ */
+export async function ensureWorldNamesLoaded(force = false) {
+    if (worldNamesProbeDone && !force && dynamicWorldNames.length > 0) {
+        return dynamicWorldNames;
+    }
+    if (typeof window === 'undefined') return dynamicWorldNames;
+
+    try {
+        const mod = await import('/scripts/world-info.js');
+        if (mod) {
+            if (typeof mod.updateWorldInfoList === 'function' && (!Array.isArray(mod.world_names) || mod.world_names.length === 0)) {
+                await mod.updateWorldInfoList().catch(() => {});
+            }
+            if (Array.isArray(mod.world_names) && mod.world_names.length > 0) {
+                dynamicWorldNames = mod.world_names.filter(n => typeof n === 'string' && n.trim());
+            }
+        }
+    } catch {
+        // Ignore when running outside SillyTavern or module path differs
+    }
+
+    worldNamesProbeDone = true;
+    return dynamicWorldNames;
+}
+
+/**
+ * Discover all worldbooks available in the current SillyTavern / Luker session.
+ */
+export function discoverWorldbooks() {
+    const ctx = getSTContext();
+    const names = new Set();
+
+    const pushName = (n) => {
+        if (typeof n === 'string' && n.trim()) {
+            names.add(n.trim());
+        }
+    };
+
+    dynamicWorldNames.forEach(pushName);
+
+    if (ctx) {
+        if (Array.isArray(ctx.worldNames)) ctx.worldNames.forEach(pushName);
+        if (Array.isArray(ctx.world_names)) ctx.world_names.forEach(pushName);
+
+        const activeChar = ctx.characters?.[ctx.characterId];
+        if (activeChar) {
+            pushName(activeChar?.data?.extensions?.world);
+            pushName(activeChar?.world_info_id);
+            const charBook = activeChar?.data?.character_book;
+            if (charBook && charBook.entries && Object.keys(charBook.entries).length > 0) {
+                const label = charBook.name || activeChar.name || '当前角色内置书';
+                names.add(`${EMBEDDED_PREFIX}${label}`);
+            }
+        }
+
+        if (ctx.chatMetadata?.world_info) {
+            pushName(ctx.chatMetadata.world_info);
+        }
+
+        const wiSettings = ctx.extensionSettings?.world_info;
+        if (wiSettings) {
+            if (Array.isArray(wiSettings.globalSelect)) wiSettings.globalSelect.forEach(pushName);
+            if (Array.isArray(wiSettings.charLore)) {
+                for (const item of wiSettings.charLore) {
+                    if (Array.isArray(item?.extraBooks)) item.extraBooks.forEach(pushName);
+                }
+            }
+        }
+    }
+
+    try {
+        if (typeof globalThis !== 'undefined' && Array.isArray(globalThis.world_names)) {
+            globalThis.world_names.forEach(pushName);
+        }
+    } catch {
+        // Ignore
+    }
+
+    if (typeof document !== 'undefined') {
+        ['world_info', 'character_world', 'world_editor_select'].forEach(selectId => {
+            const select = document.getElementById(selectId);
+            if (!select) return;
+            select.querySelectorAll('option').forEach(opt => {
+                const txt = (opt.textContent || '').trim();
+                if (txt && opt.value !== '' && txt !== '--- None ---' && txt !== '--- Pick to edit ---') {
+                    pushName(txt);
+                }
+            });
+        });
+    }
+
+    return [...names].map(rawName => ({
+        rawName,
+        isEmbedded: rawName.startsWith(EMBEDDED_PREFIX),
+        displayName: rawName.startsWith(EMBEDDED_PREFIX)
+            ? `[角色内置] ${rawName.slice(EMBEDDED_PREFIX.length)}`
+            : rawName,
+        normalizedName: normalizeBookName(
+            rawName.startsWith(EMBEDDED_PREFIX) ? rawName.slice(EMBEDDED_PREFIX.length) : rawName
+        ),
+    }));
+}
+
+/**
+ * Fetch worldbook JSON via embedded character_book, ctx.loadWorldInfo, or POST /api/worldinfo/get with 5-min caching.
+ */
+export async function fetchWorldbook(bookName, { forceRefresh = false } = {}) {
+    if (!bookName) return null;
+
+    const now = Date.now();
+    if (!forceRefresh && bookCache.has(bookName)) {
+        const cached = bookCache.get(bookName);
+        if (now - cached.ts < CACHE_TTL_MS) {
+            return cached.data;
+        }
+    }
+
+    const ctx = getSTContext();
+
+    if (bookName.startsWith(EMBEDDED_PREFIX)) {
+        const activeChar = ctx?.characters?.[ctx?.characterId];
+        const charBook = activeChar?.data?.character_book || null;
+        if (charBook) {
+            bookCache.set(bookName, { ts: now, data: charBook });
+            return charBook;
+        }
+        return null;
+    }
+
+    if (ctx && typeof ctx.loadWorldInfo === 'function') {
+        try {
+            const loaded = await ctx.loadWorldInfo(bookName);
+            if (loaded && loaded.entries) {
+                bookCache.set(bookName, { ts: now, data: loaded });
+                return loaded;
+            }
+        } catch {
+            // Fall through to HTTP endpoint
+        }
+    }
+
+    if (typeof fetch === 'function') {
+        try {
+            const resp = await fetch('/api/worldinfo/get', {
+                method: 'POST',
+                headers: getRequestHeadersSafe(),
+                body: JSON.stringify({ name: bookName }),
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                if (data && data.entries) {
+                    bookCache.set(bookName, { ts: now, data });
+                    return data;
+                }
+            }
+        } catch (err) {
+            console.warn('[Sigea world] fetchWorldbook failed for', bookName, err);
+        }
+    }
+
+    return null;
+}
+
+export function clearWorldbookCache() {
+    bookCache.clear();
+    profileCache.clear();
+    worldNamesProbeDone = false;
+}
+
+/**
+ * Match a persona's entries inside a loaded worldbook data object (supporting split [1/2]+[2/2] parts).
+ * Strict matching rules:
+ * - If pref contains `|`: strictly check lowerComment.startsWith(pref) (no fallback to baseLower.startsWith).
+ * - If pref does NOT contain `|`: strictly check baseLower === pref (exact left-side name match, excluding "破晓者 | xxx背景").
+ */
+export function extractPersonaFromBookData(persona, bookData, maxChars = 6500) {
+    if (!persona || !bookData) return null;
+
+    const entries = normalizeEntriesList(bookData);
+    if (entries.length === 0) return null;
+
+    const prefixes = Array.isArray(persona.entryCommentPrefixes)
+        ? persona.entryCommentPrefixes.map(p => p.trim().toLowerCase()).filter(Boolean)
+        : [];
+    const uidSet = new Set(
+        Array.isArray(persona.entryUids) ? persona.entryUids.map(u => String(u).trim()) : []
+    );
+    const personaNameLower = String(persona.name || '').trim().toLowerCase();
+
+    let matched = entries.filter(entry => {
+        const comment = String(entry.comment || entry.name || '').trim();
+        const lowerComment = comment.toLowerCase();
+        const parsed = parseSplitComment(comment);
+        const baseLower = parsed.baseName.toLowerCase();
+
+        if (prefixes.length > 0) {
+            return prefixes.some(pref => {
+                if (pref.includes('|')) {
+                    return lowerComment.startsWith(pref);
+                }
+                return baseLower === pref;
+            });
+        }
+
+        if (personaNameLower) {
+            return baseLower === personaNameLower;
+        }
+        return false;
+    });
+
+    if (matched.length === 0 && uidSet.size > 0) {
+        matched = entries.filter(entry => uidSet.has(String(entry.uid ?? '')));
+    }
+
+    if (matched.length === 0) return null;
+
+    const decorated = matched.map(entry => {
+        const parsed = parseSplitComment(entry.comment || entry.name || '');
+        return {
+            uid: String(entry.uid ?? ''),
+            order: Number(entry.order ?? 100),
+            partIndex: parsed.partIndex,
+            content: String(entry.content || '').trim(),
+        };
+    });
+
+    decorated.sort((a, b) => {
+        if (a.partIndex !== b.partIndex) return a.partIndex - b.partIndex;
+        const ua = parseInt(a.uid, 10);
+        const ub = parseInt(b.uid, 10);
+        if (!Number.isNaN(ua) && !Number.isNaN(ub) && ua !== ub) return ua - ub;
+        return a.order - b.order;
+    });
+
+    const combined = decorated.map(d => d.content).filter(Boolean).join('\n\n');
+    if (!combined) return null;
+
+    return {
+        text: smartTruncateProfile(combined, maxChars),
+        matchedUids: decorated.map(d => d.uid),
+        entryCount: decorated.length,
+    };
+}
+
+/**
+ * Resolve a persona's live profile from SillyTavern/Luker worldbooks with graceful fallback.
+ * Supports custom personas with an optional bound bookBaseName as well.
+ */
+export async function resolvePersonaProfile(persona, { forceRefresh = false } = {}) {
+    if (!persona) {
+        return { text: '', source: 'fallback', bookName: null, matchedUids: [], entryCount: 0 };
+    }
+
+    if (persona.source === 'lilith') {
+        return {
+            text: persona.prompt || '',
+            source: 'lilith',
+            bookName: null,
+            matchedUids: [],
+            entryCount: 0,
+        };
+    }
+
+    const customHasBook = persona.source === 'custom' && Boolean(String(persona.bookBaseName || '').trim());
+    if (persona.source === 'custom' && !customHasBook) {
+        return {
+            text: persona.prompt || persona.fallbackProfile || '',
+            source: 'custom',
+            bookName: null,
+            matchedUids: [],
+            entryCount: 0,
+        };
+    }
+
+    const now = Date.now();
+    if (!forceRefresh && profileCache.has(persona.id)) {
+        const cached = profileCache.get(persona.id);
+        if (now - cached.ts < CACHE_TTL_MS) {
+            return cached.result;
+        }
+    }
+
+    await ensureWorldNamesLoaded(forceRefresh);
+
+    const rawTargetBook = String(persona.bookBaseName || '').trim();
+    const targetNorm = normalizeBookName(rawTargetBook);
+    const discovered = discoverWorldbooks();
+
+    let candidateBooks = [];
+    if (targetNorm) {
+        const exact = discovered.filter(b => b.normalizedName === targetNorm);
+        const fuzzy = discovered.filter(
+            b => b.normalizedName !== targetNorm &&
+                 (b.normalizedName.includes(targetNorm) || targetNorm.includes(b.normalizedName))
+        );
+        candidateBooks = [...exact, ...fuzzy];
+    }
+
+    const embedded = discovered.filter(b => b.isEmbedded && !candidateBooks.some(c => c.rawName === b.rawName));
+    candidateBooks.push(...embedded);
+
+    // Direct fetch fallback if bookBaseName was not yet in discovered list
+    if (rawTargetBook && !candidateBooks.some(c => c.rawName === rawTargetBook)) {
+        candidateBooks.push({
+            rawName: rawTargetBook,
+            displayName: rawTargetBook,
+            normalizedName: targetNorm,
+            isEmbedded: false,
+        });
+    }
+
+    for (const book of candidateBooks) {
+        const data = await fetchWorldbook(book.rawName, { forceRefresh });
+        if (!data) continue;
+        const extracted = extractPersonaFromBookData(persona, data, 6500);
+        if (extracted && extracted.text) {
+            const finalText = customHasBook && persona.prompt
+                ? smartTruncateProfile(`${persona.prompt.trim()}\n\n[关联世界书直读补充]\n${extracted.text}`, 6500)
+                : extracted.text;
+            const result = {
+                text: finalText,
+                source: 'worldbook',
+                bookName: book.displayName,
+                rawBookName: book.rawName,
+                matchedUids: extracted.matchedUids,
+                entryCount: extracted.entryCount,
+            };
+            profileCache.set(persona.id, { ts: now, result });
+            return result;
+        }
+    }
+
+    const fallbackResult = {
+        text: persona.prompt || persona.fallbackProfile || '',
+        source: persona.source === 'custom' ? 'custom' : 'fallback',
+        bookName: rawTargetBook || null,
+        matchedUids: [],
+        entryCount: 0,
+    };
+    profileCache.set(persona.id, { ts: now, result: fallbackResult });
+    return fallbackResult;
+}
+
+/**
+ * List grouped entries from an arbitrary worldbook for the Import / Extra Background UI.
+ */
+export async function listBookEntriesForImport(bookName, { showAll = false, forceRefresh = false } = {}) {
+    await ensureWorldNamesLoaded(forceRefresh);
+    const bookData = await fetchWorldbook(bookName, { forceRefresh });
+    if (!bookData) return [];
+    const grouped = groupCharacterEntries(bookData);
+    if (showAll) return grouped;
+    const filtered = grouped.filter(g => g.isCharacter);
+    return filtered.length > 0 ? filtered : grouped;
+}
+
+/**
+ * Resolve user-selected additional worldbook entries for Turn 2 read-only background mounting.
+ * Supports both structured records { bookName, uids, title } and legacy uid strings.
+ */
+export async function resolveSelectedExtraEntries(selectedEntries = [], maxTotalChars = 3500) {
+    if (!Array.isArray(selectedEntries) || selectedEntries.length === 0) return '';
+
+    await ensureWorldNamesLoaded();
+    const ctx = getSTContext();
+    const defaultCharBook = ctx?.characters?.[ctx?.characterId]?.data?.extensions?.world || '';
+
+    const chunks = [];
+    let totalLen = 0;
+
+    for (const item of selectedEntries) {
+        if (totalLen >= maxTotalChars) break;
+        const bookName = typeof item === 'string' ? defaultCharBook : item?.bookName;
+        const uids = typeof item === 'string'
+            ? [String(item)]
+            : (Array.isArray(item?.uids) ? item.uids.map(String) : (item?.uid !== undefined ? [String(item.uid)] : []));
+        if (!bookName || uids.length === 0) continue;
+
+        const bookData = await fetchWorldbook(bookName);
+        if (!bookData) continue;
+
+        const entries = normalizeEntriesList(bookData);
+        const uidSet = new Set(uids);
+        const matched = entries.filter(e => uidSet.has(String(e.uid ?? '')));
+        if (matched.length === 0) continue;
+
+        const title = (typeof item === 'object' && item?.title) || matched[0].comment || matched[0].name || `条目 ${uids.join(',')}`;
+        const body = matched.map(e => String(e.content || '').trim()).filter(Boolean).join('\n\n');
+        if (!body) continue;
+
+        const budgetLeft = maxTotalChars - totalLen;
+        const clipped = body.length > budgetLeft ? `${body.slice(0, Math.max(120, budgetLeft - 12))}…` : body;
+        chunks.push(`### [${normalizeBookName(bookName)}] ${title}\n${clipped}`);
+        totalLen += clipped.length + title.length + 16;
+    }
+
+    if (chunks.length === 0) return '';
+    return `[附加选定世界书背景词条]\n${chunks.join('\n\n')}`;
+}
+
+/**
+ * Read currently active SillyTavern user name and User Persona description.
+ */
+export function getUserPersona() {
+    const ctx = getSTContext();
+    const userName = ctx?.name1 || '用户';
+    let description = '';
+
+    try {
+        const pu = ctx?.powerUserSettings || (typeof globalThis !== 'undefined' ? globalThis.power_user : null);
+        if (pu) {
+            if (typeof pu.persona_description === 'string' && pu.persona_description.trim()) {
+                description = pu.persona_description.trim();
+            } else if (pu.default_persona && pu.persona_descriptions?.[pu.default_persona]?.description) {
+                description = String(pu.persona_descriptions[pu.default_persona].description).trim();
+            } else if (pu.default_persona && typeof pu.personas?.[pu.default_persona] === 'string') {
+                const descObj = pu.persona_descriptions?.[pu.default_persona];
+                if (descObj?.description) {
+                    description = String(descObj.description).trim();
+                }
+            }
+        }
+    } catch {
+        // Ignore
+    }
+
+    if (!description && typeof document !== 'undefined') {
+        const el = document.getElementById('persona_description');
+        if (el && typeof el.value === 'string' && el.value.trim()) {
+            description = el.value.trim();
+        }
+    }
+
+    return {
+        name: userName,
+        description: description.slice(0, 2200),
+    };
+}

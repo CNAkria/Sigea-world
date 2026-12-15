@@ -1,0 +1,11 @@
+{
+  "display_name": "Sigea world",
+  "loading_order": 20,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "CNAkria",
+  "version": "1.0.0",
+  "description": "Sigea world — 西吉亚原生跨界伴生吐槽与心声扩展（适配手机端 Luker 顶栏居中弹窗与 PC 酒馆侧边栏，内置昆仑四层破限握手、昆仑 IDE 正文净水器、Sigea 世界书角色实时直读、原版莉莉丝五人格与自定义人设）",
+  "auto_update": true,
+  "homePage": "https://github.com/CNAkria/Sigea-world"
+}
