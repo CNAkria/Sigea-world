@@ -2,7 +2,7 @@
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = 'Sigea world';
-export const EXTENSION_VERSION = '1.0.0';
+export const EXTENSION_VERSION = '1.1.0';
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
 export const MAX_HISTORY_TRIGGER = 20;
@@ -355,11 +355,24 @@ export const DEFAULT_PERSONA_STATE = {
 
 export const DEFAULT_GLOBAL_STATE = {
     activePersona: 'sigea_ivere',
+    personaSource: 'builtin', // 'builtin' | 'worldbook_entry' | 'character_card' | 'main_persona' | 'custom'
+    builtinPersonaId: 'sigea_ivere',
+    customPersonaId: '',
+    wbSource: { bookName: '', uids: [], displayName: '' },
+    cardSource: { avatar: '__current__', includeBook: true },
+    mainSource: { key: '__active__' },
+    isInnerWorld: false,
+    panelWidth: 360,
+    panelHeight: 520,
+    autoLockTimeout: 0,
+    lockPasswordEnabled: false,
+    lockPassword: '',
+    regexPresets: [],
     dispatchMode: 'fixed', // 'fixed' | 'follow_scene' | 'random_pool'
     perspectiveMode: 'auto', // 'auto' | 'off_scene_link' | 'in_scene_os'
     randomPersonaPool: ['sigea_ivere', 'sigea_ailu', 'sigea_anling', 'sigea_lyra', 'toxic'],
     hideAvatar: true,      // Default OFF — clean Luker topbar / PC sidebar entry
-    avatarSize: 42,
+    avatarSize: 80,
     posLeft: null,
     posTop: null,
     commentFrequency: 30,

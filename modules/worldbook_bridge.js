@@ -188,11 +188,11 @@ export function smartTruncateProfile(text, maxChars = 6500) {
 
     const priorityMatchers = [
         /基本信息|全名|身份|核心身份/i,
-        /外貌|服装|外貌与服装/i,
         /性格|日常|心理|防御机制/i,
+        /台词|代表台词|语音|口癖|Quotes/i,
         /色情|反差|性爱|敏感/i,
         /重要关系|人际/i,
-        /台词|代表台词|语音/i,
+        /外貌|服装|外貌与服装/i,
         /背景|定位|能力|战斗/i,
     ];
 
@@ -486,6 +486,10 @@ export async function resolvePersonaProfile(persona, { forceRefresh = false } = 
         return { text: '', source: 'fallback', bookName: null, matchedUids: [], entryCount: 0 };
     }
 
+    if (persona.source === 'wb_entry') return resolveWorldbookEntryProfile(persona, { forceRefresh });
+    if (persona.source === 'card') return resolveCharacterCardProfile(persona, { forceRefresh });
+    if (persona.source === 'main_persona') return resolveMainPersonaProfile(persona);
+
     if (persona.source === 'lilith') {
         return {
             text: persona.prompt || '',
@@ -631,6 +635,168 @@ export async function resolveSelectedExtraEntries(selectedEntries = [], maxTotal
 
     if (chunks.length === 0) return '';
     return `[附加选定世界书背景词条]\n${chunks.join('\n\n')}`;
+}
+
+/**
+ * Source ② — user-picked worldbook entries, re-read live on every call (no frozen copy).
+ */
+export async function resolveWorldbookEntryProfile(persona, { forceRefresh = false } = {}) {
+    const bookName = persona.wbBookName || '';
+    const uids = Array.isArray(persona.entryUids) ? persona.entryUids.map(String) : [];
+    if (!bookName || uids.length === 0) {
+        return { text: '', source: 'fallback', bookName: bookName || null, matchedUids: [], entryCount: 0 };
+    }
+    const data = await fetchWorldbook(bookName, { forceRefresh });
+    if (!data) {
+        return { text: '', source: 'fallback', bookName, matchedUids: [], entryCount: 0 };
+    }
+    const set = new Set(uids);
+    const picked = normalizeEntriesList(data)
+        .filter(e => set.has(String(e.uid ?? '')))
+        .sort((a, b) => {
+            const pa = parseSplitComment(a.comment || '').partIndex;
+            const pb = parseSplitComment(b.comment || '').partIndex;
+            return pa !== pb ? pa - pb : (parseInt(a.uid, 10) || 0) - (parseInt(b.uid, 10) || 0);
+        });
+    const text = picked.map(e => String(e.content || '').trim()).filter(Boolean).join('\n\n');
+    return {
+        text: smartTruncateProfile(text, 6500),
+        source: text ? 'worldbook' : 'fallback',
+        bookName: normalizeBookName(bookName.replace(EMBEDDED_PREFIX, '')),
+        rawBookName: bookName,
+        matchedUids: picked.map(e => String(e.uid)),
+        entryCount: picked.length,
+    };
+}
+
+/**
+ * List every character card loaded in SillyTavern.
+ */
+export function listCharacterCards() {
+    const ctx = getSTContext();
+    const chars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+    return chars
+        .map((ch, idx) => ({ index: idx, name: ch?.name || ch?.data?.name || `角色 ${idx}`, avatar: ch?.avatar || '' }))
+        .filter(c => c.avatar);
+}
+
+export function characterThumbUrl(avatarFile) {
+    return avatarFile ? `/thumbnail?type=avatar&file=${encodeURIComponent(avatarFile)}` : '';
+}
+
+/**
+ * Find a character card: '__current__' follows the active chat, otherwise match by avatar file name.
+ */
+export function findCharacterCard(avatarKey) {
+    const ctx = getSTContext();
+    const chars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+    if (!avatarKey || avatarKey === '__current__') {
+        return chars[ctx?.characterId] || null;
+    }
+    return chars.find(ch => ch?.avatar === avatarKey) || null;
+}
+
+function cardField(ch, key) {
+    return String(ch?.[key] || ch?.data?.[key] || '').trim();
+}
+
+/**
+ * Source ③ — read a character card's name / description / personality / scenario / mes_example live.
+ */
+export async function resolveCharacterCardProfile(persona, { forceRefresh = false } = {}) {
+    const ch = findCharacterCard(persona.cardAvatar);
+    if (!ch) {
+        return { text: '', source: 'fallback', bookName: null, matchedUids: [], entryCount: 0 };
+    }
+    const name = cardField(ch, 'name');
+    const parts = [
+        name ? `- 名称：${name}` : '',
+        cardField(ch, 'description') ? `### 设定\n${cardField(ch, 'description')}` : '',
+        cardField(ch, 'personality') ? `### 性格\n${cardField(ch, 'personality')}` : '',
+        cardField(ch, 'scenario') ? `### 场景\n${cardField(ch, 'scenario')}` : '',
+        cardField(ch, 'mes_example') ? `### 对话示例\n${cardField(ch, 'mes_example')}` : '',
+    ].filter(Boolean);
+
+    let entryCount = 0;
+    if (persona.cardIncludeBook && name) {
+        const pseudo = { name, entryCommentPrefixes: [name], entryUids: [] };
+        const embedded = ch?.data?.character_book;
+        let extracted = embedded ? extractPersonaFromBookData(pseudo, embedded, 3000) : null;
+        const linked = ch?.data?.extensions?.world;
+        if (!extracted && linked) {
+            const data = await fetchWorldbook(linked, { forceRefresh });
+            extracted = data ? extractPersonaFromBookData(pseudo, data, 3000) : null;
+        }
+        if (extracted?.text) {
+            parts.push(`### 世界书人物条目\n${extracted.text}`);
+            entryCount = extracted.entryCount;
+        }
+    }
+
+    return {
+        text: smartTruncateProfile(parts.join('\n\n'), 6500),
+        source: 'card',
+        bookName: name || null,
+        matchedUids: [],
+        entryCount,
+        avatarUrl: characterThumbUrl(ch.avatar),
+        displayName: name,
+    };
+}
+
+/**
+ * List SillyTavern user personas (power_user.personas + persona_descriptions).
+ */
+export function listUserPersonas() {
+    const ctx = getSTContext();
+    const pu = ctx?.powerUserSettings || (typeof globalThis !== 'undefined' ? globalThis.power_user : null) || {};
+    const names = pu.personas && typeof pu.personas === 'object' ? pu.personas : {};
+    const descs = pu.persona_descriptions && typeof pu.persona_descriptions === 'object' ? pu.persona_descriptions : {};
+    const keys = [...new Set([...Object.keys(names), ...Object.keys(descs)])];
+    return keys.map(avatar => ({
+        avatar,
+        name: String(names[avatar] || avatar.replace(/\.[a-z]+$/i, '')),
+        description: String(descs[avatar]?.description || '').trim(),
+    }));
+}
+
+export function personaThumbUrl(avatarFile) {
+    return avatarFile ? `/thumbnail?type=persona&file=${encodeURIComponent(avatarFile)}` : '';
+}
+
+/**
+ * Source ④ — read the active user persona, any saved user persona, or the current main card.
+ */
+export async function resolveMainPersonaProfile(persona) {
+    const key = persona.mainKey || '__active__';
+    if (key === '__main_card__') {
+        const res = await resolveCharacterCardProfile({ cardAvatar: '__current__', cardIncludeBook: true });
+        return { ...res, source: res.text ? 'main_persona' : 'fallback' };
+    }
+    if (key === '__active__') {
+        const up = getUserPersona();
+        let avatar = '';
+        try { avatar = (typeof globalThis !== 'undefined' && globalThis.user_avatar) || ''; } catch { avatar = ''; }
+        return {
+            text: up.description ? `- 名称：${up.name}\n${up.description}` : '',
+            source: up.description ? 'main_persona' : 'fallback',
+            bookName: up.name,
+            matchedUids: [],
+            entryCount: 0,
+            avatarUrl: personaThumbUrl(avatar),
+            displayName: up.name,
+        };
+    }
+    const found = listUserPersonas().find(p => p.avatar === key);
+    return {
+        text: found?.description ? `- 名称：${found.name}\n${found.description}` : '',
+        source: found?.description ? 'main_persona' : 'fallback',
+        bookName: found?.name || null,
+        matchedUids: [],
+        entryCount: 0,
+        avatarUrl: personaThumbUrl(found?.avatar),
+        displayName: found?.name || '',
+    };
 }
 
 /**

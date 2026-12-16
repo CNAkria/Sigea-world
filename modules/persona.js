@@ -77,7 +77,64 @@ export function getAllPersonas() {
     ];
 }
 
+export const VIRTUAL_SOURCE_IDS = {
+    worldbook_entry: 'src_wb',
+    character_card: 'src_card',
+    main_persona: 'src_main',
+};
+
+/**
+ * Build a live virtual persona for sources ② ③ ④ (settings re-read on every call).
+ */
+export function buildVirtualPersona(id) {
+    if (id === 'src_wb') {
+        const cfg = userState.wbSource || {};
+        return {
+            id, source: 'wb_entry', group: '自选世界书条目',
+            name: cfg.displayName || '世界书角色', title: cfg.bookName ? `世界书 · ${normalizeBookName(cfg.bookName)}` : '自选世界书条目',
+            emoji: '📖', color: '#38bdf8', culture: 'west_fantasy', avatar: cfg.avatar || FALLBACK_AVATAR,
+            wbBookName: cfg.bookName || '', entryUids: Array.isArray(cfg.uids) ? [...cfg.uids] : [],
+            triggerKeys: cfg.displayName ? [cfg.displayName] : [], fallbackProfile: '',
+        };
+    }
+    if (id === 'src_card') {
+        const cfg = userState.cardSource || {};
+        return {
+            id, source: 'card', group: '人物卡直读',
+            name: cfg.displayName || '人物卡角色', title: cfg.avatar === '__current__' ? '当前对话人物卡' : '指定人物卡',
+            emoji: '🪪', color: '#f59e0b', culture: 'west_fantasy', avatar: cfg.avatarUrl || FALLBACK_AVATAR,
+            cardAvatar: cfg.avatar || '__current__', cardIncludeBook: cfg.includeBook !== false,
+            triggerKeys: cfg.displayName ? [cfg.displayName] : [], fallbackProfile: '',
+        };
+    }
+    if (id === 'src_main') {
+        const cfg = userState.mainSource || {};
+        return {
+            id, source: 'main_persona', group: '主控 / 玩家人设',
+            name: cfg.displayName || '主控人设', title: '主控卡 / 玩家人设直读',
+            emoji: '👤', color: '#a78bfa', culture: 'west_fantasy', avatar: cfg.avatarUrl || FALLBACK_AVATAR,
+            mainKey: cfg.key || '__active__',
+            triggerKeys: cfg.displayName ? [cfg.displayName] : [], fallbackProfile: '',
+        };
+    }
+    return null;
+}
+
+/**
+ * Effective persona id for the currently selected persona source.
+ */
+export function getSourceTargetId() {
+    const src = userState.personaSource || 'builtin';
+    if (src === 'custom') return userState.customPersonaId || (userState.customPersonas?.[0]?.id) || 'toxic';
+    if (VIRTUAL_SOURCE_IDS[src]) return VIRTUAL_SOURCE_IDS[src];
+    return userState.builtinPersonaId || userState.activePersona || 'sigea_ivere';
+}
+
 export function getPersonaById(id) {
+    if (id && String(id).startsWith('src_')) {
+        const v = buildVirtualPersona(id);
+        if (v) return v;
+    }
     const all = getAllPersonas();
     if (!id) return all[0] || LILITH_PERSONAS[0];
     return all.find(p => p.id === id) || all[0] || LILITH_PERSONAS[0];
@@ -85,6 +142,27 @@ export function getPersonaById(id) {
 
 export function getActivePersona() {
     return getPersonaById(userState.activePersona);
+}
+
+/**
+ * Builtin group list with counts, original Lilith first, then Sigea groups by size.
+ */
+export function getBuiltinGroups() {
+    const counts = new Map();
+    for (const p of [...LILITH_PERSONAS, ...sigeaSeedCache]) {
+        counts.set(p.group, (counts.get(p.group) || 0) + 1);
+    }
+    const groups = [...counts.entries()].map(([group, count]) => ({ group, count }));
+    groups.sort((a, b) => {
+        if (a.group === '原版莉莉丝') return -1;
+        if (b.group === '原版莉莉丝') return 1;
+        return b.count - a.count;
+    });
+    return groups;
+}
+
+export function getBuiltinPersonas() {
+    return [...LILITH_PERSONAS, ...sigeaSeedCache];
 }
 
 export function getGroupedPersonas() {

@@ -140,9 +140,9 @@ export const EventManager = {
         // 6. ACU database live refresh listener
         if (typeof window !== 'undefined') {
             this.acuHandler = () => {
-                const iwContainer = document.querySelector('#sw-inner-world-host');
-                if (iwContainer) {
-                    InnerWorldManager.render(iwContainer, (m) => assistantManager.notify(m, 'info'));
+                const iwContainer = document.getElementById('lilith-inner-world');
+                if (iwContainer && userState.isInnerWorld) {
+                    InnerWorldManager.render(iwContainer, (m) => assistantManager.notify(m, 'info'), (m) => assistantManager.notify(m, 'info'));
                 }
                 this.ui?.injectEmbeddedDashboard?.();
             };

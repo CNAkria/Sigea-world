@@ -369,7 +369,7 @@ export const assistantManager = {
 
         const persona = pickDispatchPersona(cleanTarget, personaIdOverride);
         const presence = isPersonaPresentInText(persona, cleanTarget);
-        const { numberedText } = numberParagraphs(cleanTarget);
+        const { paragraphs, numberedText } = numberParagraphs(cleanTarget);
 
         const injectSt = userState.injectSTContext !== false;
         const limit = Math.max(2, Math.min(20, parseInt(userState.contextMessageLimit, 10) || 8));
@@ -406,6 +406,7 @@ export const assistantManager = {
             memoryArchive: userState.memoryArchive || [],
             innerWorldSummary,
             extraWorldbookContext,
+            targetFloorText: cleanTarget,
             targetNumberedText: numberedText,
             safetySettings: GOOGLE_SAFETY_FULL,
         });
@@ -418,6 +419,8 @@ export const assistantManager = {
             const commentObj = parseCommentOutput(rawReply, persona, {
                 id: replaceCommentId || undefined,
                 modeBadge: payload.perspective.modeBadge,
+                paragraphs,
+                userName: userPersona?.name,
             });
 
             // Apply Lilith-style stat adjustments if enabled for this persona
@@ -494,6 +497,7 @@ export const assistantManager = {
             const rawReply = await this.executeApiRequest(payload);
             const parsed = parseCommentOutput(rawReply, persona, {
                 modeBadge: payload.perspective.modeBadge,
+                userName: userPersona?.name,
             });
 
             if (isStatModeEnabledFor(persona)) {
@@ -576,14 +580,30 @@ export const assistantManager = {
     },
 
     // --- Tactical Toolbox ---
-    async runTool(toolName, customInput = '') {
+    async runTool(rawToolName, customInput = '') {
+        const TOOL_ALIASES = {
+            '替你回复': '替我回复',
+            '催眠洗脑': '催眠暗示指令',
+            '恶作剧推演': '局势推演',
+            '废物体检报告': '人物深度剖析',
+        };
+        const toolName = TOOL_ALIASES[rawToolName] || rawToolName;
         const persona = getActivePersona();
         const userPersona = getUserPersona();
         let customTaskSystem = '';
         let userPrompt = '';
         let isOptionCards = false;
 
-        if (toolName === '替我回复') {
+        if (toolName === '局势嘲讽') {
+            customTaskSystem = `以「${persona.name}」的口吻，对当前剧情局势和 ${userPersona.name} 的表现做一段辛辣、带个人情绪的点评（120–220 字）。只输出点评正文。`;
+            userPrompt = '请点评最近的局势与玩家表现。';
+        } else if (toolName === '找茬模式') {
+            customTaskSystem = `以「${persona.name}」的口吻，挑出最近剧情里的逻辑漏洞、前后矛盾或角色的蠢操作，逐条吐槽（3–5 条，每条一句话）。`;
+            userPrompt = '请找出最近剧情的破绽。';
+        } else if (toolName === '性癖羞辱') {
+            customTaskSystem = `以「${persona.name}」的口吻，根据近期剧情里 ${userPersona.name} 反复表现出的偏好和口味，犀利地调侃他（100–200 字），保持角色人设。`;
+            userPrompt = '请调侃玩家在剧情中暴露的偏好。';
+        } else if (toolName === '替我回复') {
             isOptionCards = true;
             customTaskSystem = `你是西吉亚现代自然叙事编剧助手。请结合当前玩家人设「${userPersona.name}」与上方近期剧情，以玩家第一人称视角（我）生成 3 条可直接发送给酒馆的候选回复。
 要求：自然贴合现代书面与口语叙事质感，严禁红楼古风套词、修仙网文词与具象套路比喻；每条 45–120 字，动作神态与台词自然交织。

@@ -1,1293 +1,1912 @@
-/* Sigea world — Obsidian Frosted Glass UI (Dual-platform Luker Android & Desktop SillyTavern) */
 
+:root { 
+    --l-main: #ff0055;       /* 主题色 (边框/高亮) */
+    --l-cyan: #00f3ff;       /* 副色调 */
+    --l-bg: rgba(10, 10, 14, 0.95); /* 面板背景 (保持深色，不瞎眼) */
+    --l-bubble-bg: rgba(20, 0, 5, 0.9); /* 气泡背景 */
+    --l-text: #ffccdd;       /* 气泡文字颜色 */
+    --l-gold: #ffd700;
+    --l-font: 'Microsoft YaHei', 'Share Tech Mono', sans-serif;
+    --l-shadow: 0 0 25px rgba(255, 0, 85, 0.4); /* 光晕颜色 */
+}
+
+/* --- 人格主题定义 --- */
+
+/* 1. 😈 毒舌 (赛博霓虹 - 黑红) */
+.theme-toxic {
+    --l-main: #ff0055;
+    --l-bubble-bg: rgba(20, 0, 5, 0.9);
+    --l-text: #ffccdd;
+    --l-shadow: 0 0 35px rgba(255, 0, 85, 0.6);
+}
+
+/* 2. 🤱 妈妈 (圣光 - 米白底金字) */
+.theme-wife {
+    --l-main: #d4af37; /* 香槟金 */
+    --l-bubble-bg: #fffbf0; /* 米白色实底 */
+    --l-text: #5d4037; /* 深棕色字 (清晰) */
+    --l-shadow: 0 0 35px rgba(212, 175, 55, 0.6); /* 金色圣光 */
+    --l-font: 'Ma Shan Zheng', serif;
+}
+
+/* 3. 🩹 妹妹 (软萌 - 粉白底) */
+.theme-imouto {
+    --l-main: #ffb7c5; /* 樱花粉 */
+    --l-bubble-bg: #fff0f5; /* 浅粉白实底 */
+    --l-text: #885566; /* 灰粉字 */
+    --l-shadow: 0 0 30px rgba(255, 182, 193, 0.8);
+}
+
+/* 4. 💢 雌小鬼 (波普 - 蓝粉撞色) */
+.theme-brat {
+    --l-main: #00bfff; /* 亮蓝 */
+    --l-bubble-bg: #1a1a2e; /* 深蓝底 */
+    --l-text: #fff;
+    --l-shadow: 0 0 0 3px #ff69b4; /* 粉色硬边框光晕 */
+    --l-font: 'ZCOOL KuaiLe', sans-serif;
+}
+
+/* 5. 🤡 神人 (终端 - 黑绿) */
+.theme-meme {
+    --l-main: #00ff00;
+    --l-bubble-bg: #000;
+    --l-text: #00ff00;
+    --l-shadow: 0 0 15px #00ff00;
+    --l-font: 'Courier New', monospace;
+}
+
+#lilith-bubble-cn.special-event {
+    background: linear-gradient(135deg, rgba(20, 0, 5, 0.95) 0%, rgba(60, 0, 30, 0.95) 100%);
+    border-left-width: 6px;
+    box-shadow: 0 0 20px rgba(189, 0, 255, 0.5);
+    animation: lilith-pulse 2s infinite;
+}
+
+@keyframes lilith-pulse {
+    0% { box-shadow: 0 0 10px rgba(189, 0, 255, 0.3); }
+    50% { box-shadow: 0 0 25px rgba(189, 0, 255, 0.6); }
+    100% { box-shadow: 0 0 10px rgba(189, 0, 255, 0.3); }
+}
+
+/* 消息美化 (彻底重构为行内块，保护正文结构) */
+.lilith-raw-trigger {
+    display: none !important;
+}
+
+/* --- [核心修复] 四维对话气泡排版 (用于 ST 正文美化) --- */
+.lilith-chat-ui-wrapper {
+    display: block !important;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box !important;
+    align-self: stretch !important;
+    flex: 1 1 100% !important;
+    margin: 15px 0 !important;
+    animation: lilith-slide-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+/* --- [里世界] 监控看板 UI 增强 --- */
+.inner-world-container {
+    padding: 15px;
+    box-sizing: border-box;
+}
+
+.inner-data-card {
+    transition: all 0.2s ease;
+    cursor: default;
+}
+
+.inner-data-card:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+    border-color: var(--l-main) !important;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    transform: translateY(-2px);
+}
+
+.inner-data-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 4px;
+}
+
+.clickable-fill:hover {
+    color: var(--l-main) !important;
+    text-decoration: underline dotted;
+}
+
+.inner-action-menu .menu-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--l-main) !important;
+}
+
+.external-table-bubbles::-webkit-scrollbar {
+    width: 4px;
+}
+
+.external-table-bubbles::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+}
+
+@keyframes matrix-fade-in {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+    0% { transform: scale(1); opacity: 0.8; }
+    50% { transform: scale(1.1); opacity: 1; text-shadow: 0 0 10px var(--l-main); }
+    100% { transform: scale(1); opacity: 0.8; }
+}
+
+/* Lilith UI 主容器 - 恢复经典酒馆正则美化风格 */
+div.lilith-chat-ui {
+    display: flex !important;
+    flex-direction: column !important; 
+    width: 100% !important;
+    box-sizing: border-box !important;
+    align-self: stretch !important;
+    flex-grow: 1 !important;
+    gap: 0 !important;
+    padding: 0 !important;
+    background: var(--l-ui-grad, linear-gradient(90deg, rgba(48, 13, 28, 0.95) 0%, rgba(128, 20, 60, 0.9) 100%)) !important;
+    border-left: 4px solid var(--l-ui-border, #FF69B4) !important; 
+    border-right: 4px solid var(--l-ui-border, #FF69B4) !important;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 0 15px var(--l-ui-shadow, rgba(255, 105, 180, 0.5)), inset 0 0 10px rgba(0,0,0,0.3) !important;
+    margin: 5px 0 !important;
+    color: #f0f0f0 !important;
+    font-family: 'Inter', 'Noto Sans SC', sans-serif;
+    cursor: help;
+    transition: all 0.3s;
+}
+
+/* 各人格美化正则配色方案 */
+
+/* 毒舌: 粉紫/深红 */
+.p-toxic {
+    --l-ui-grad: linear-gradient(90deg, rgba(48, 13, 28, 0.95) 0%, rgba(128, 20, 60, 0.9) 100%);
+    --l-ui-border: #FF69B4;
+    --l-ui-shadow: rgba(255, 105, 180, 0.5);
+}
+
+/* 圣母妈妈: 暖白/橘金 */
+.p-wife {
+    --l-ui-grad: linear-gradient(90deg, rgba(80, 50, 40, 0.95) 0%, rgba(180, 130, 80, 0.9) 100%);
+    --l-ui-border: #FFD700;
+    --l-ui-shadow: rgba(255, 215, 0, 0.4);
+}
+
+/* 雌小鬼: 亮蓝/深空蓝 (波普撞色) */
+.p-brat {
+    --l-ui-grad: linear-gradient(90deg, rgba(10, 10, 30, 0.95) 0%, rgba(20, 60, 100, 0.9) 100%);
+    --l-ui-border: #00bfff;
+    --l-ui-shadow: rgba(255, 105, 180, 0.6);
+}
+
+/* 地雷系: 樱花粉/粉嫩 (软萌依存) */
+.p-imouto {
+    --l-ui-grad: linear-gradient(90deg, rgba(60, 20, 30, 0.95) 0%, rgba(120, 60, 80, 0.9) 100%);
+    --l-ui-border: #ffb7c5;
+    --l-ui-shadow: rgba(255, 183, 197, 0.5);
+}
+
+/* 赛博神人: 暗绿/黑客 */
+.p-meme {
+    --l-ui-grad: linear-gradient(90deg, rgba(0, 40, 10, 0.95) 0%, rgba(0, 10, 0, 0.9) 100%);
+    --l-ui-border: #00FF41;
+    --l-ui-shadow: rgba(0, 255, 65, 0.4);
+}
+
+div.lilith-chat-ui:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 20px rgba(0,0,0,0.4), 0 0 15px var(--l-ui-border) !important;
+}
+
+/* 1. 顶部状态条 */
+.lilith-chat-ui .l-status-bar {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    font-size: 11px;
+    font-weight: bold;
+    color: var(--l-ui-border);
+    background: rgba(0,0,0,0.2);
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--l-ui-border);
+    opacity: 0.9;
+}
+
+/* 2. 内心独白 */
+.lilith-chat-ui .l-inner-thought {
+    display: block;
+    width: 100%;
+    font-size: 12px;
+    font-style: italic;
+    color: #f0f0f0;
+    opacity: 0.8;
+    background: rgba(255, 255, 255, 0.05);
+    padding: 8px 12px;
+    border-bottom: 1px dashed var(--l-ui-border);
+}
+
+/* 3. 动作描写 */
+.lilith-chat-ui .l-action-text {
+    display: block;
+    width: 100%;
+    font-size: 13px;
+    color: var(--l-ui-border);
+    padding: 8px 12px 2px 12px;
+    font-weight: bold;
+    opacity: 0.9;
+    text-shadow: 0 0 3px var(--l-ui-shadow);
+}
+
+/* 4. 正文对话 */
+.lilith-chat-ui .l-speech-wrapper {
+    display: flex;
+    align-items: center;
+    padding: 10px 12px 12px 12px;
+}
+
+/* 统一头像样式 (位置保持不变：随正文同一行、左侧显示；仅尺寸随吐槽文本长度自动放大) */
+.lilith-chat-ui .lilith-chat-avatar {
+    width: calc(60px * var(--l-scale, 1));
+    height: calc(60px * var(--l-scale, 1));
+    min-width: calc(60px * var(--l-scale, 1));
+    background-size: cover;
+    background-position: center;
+    border-radius: 50%;
+    border: 2px solid var(--l-ui-border);
+    margin-right: 15px;
+    box-shadow: 0 0 10px var(--l-ui-shadow);
+    flex-shrink: 0;
+    object-fit: cover;
+    background-color: rgba(0,0,0,0.5);
+    transition: width 0.3s ease, height 0.3s ease, min-width 0.3s ease;
+}
+
+.lilith-chat-ui .l-speech-text {
+    flex: 1;
+    font-size: 0.95em;
+    font-weight: 500;
+    color: #f0f0f0;
+    line-height: 1.6;
+    word-break: break-all;
+    white-space: pre-wrap;
+    text-shadow: 0 0 5px var(--l-ui-shadow);
+}
+
+/* 悬浮助手样式更新 */
 :root {
-    --sw-accent: #d4a853;
-    --sw-bg: rgba(15, 18, 26, 0.95);
-    --sw-surface: rgba(255, 255, 255, 0.045);
-    --sw-surface-hover: rgba(255, 255, 255, 0.085);
-    --sw-border: rgba(255, 255, 255, 0.11);
-    --sw-text: #e8ecf4;
-    --sw-muted: #94a3b8;
-    --sw-radius: 16px;
-    --sw-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --l-avatar-size: 100px;
+    --l-panel-offset: calc(var(--l-avatar-size) / 2);
+    --l-panel-max-height: 90vh;
 }
 
-/* --- Topbar / PC Sidebar Native Drawer Icon --- */
-#sigea-world-topbar-btn {
+@media screen and (max-width: 600px) {
+    :root {
+        --l-avatar-size: 70px;
+        --l-panel-offset: calc(var(--l-avatar-size) / 2);
+        --l-panel-max-height: 75vh;
+    }
+    /* 移动端加大缩放手柄点击区域 */
+    .lilith-resize-handle {
+        width: 24px;
+        height: 24px;
+        bottom: 1px;
+        right: 1px;
+    }
+}
+
+/* 气泡 - 增加特殊事件类样式 */
+.special-event {
+    background: rgba(189, 0, 255, 0.1) !important;
+    border-color: #bd00ff !important;
+    font-weight: bold;
+}
+
+/* 浮动数值通知 */
+.status-toast {
+    position: absolute;
+    top: -20px;
+    z-index: 100;
+    font-weight: bold;
+    font-size: 16px;
+    text-shadow: 0 0 5px rgba(0,0,0,0.8), 0 0 10px currentColor;
+    pointer-events: none;
+    animation: status-float 1.5s ease-out forwards;
+    white-space: nowrap;
+}
+
+@keyframes status-float {
+    0% { transform: translateY(0); opacity: 0; }
+    20% { opacity: 1; }
+    80% { opacity: 1; }
+    100% { transform: translateY(-40px); opacity: 0; }
+}
+
+#lilith-wrapper-cn { 
+    position: fixed; z-index: 99999; display: flex; flex-direction: column; align-items: center; 
+    min-width: 90px; max-width: 95vw; font-family: var(--l-font); letter-spacing: 0.5px; pointer-events: none; 
+}
+
+#lilith-avatar-cn { 
+    order: -1; position: relative; z-index: 50; 
+    width: var(--l-avatar-size); height: var(--l-avatar-size); 
+    background-size: cover; background-position: center;
+    border-radius: 50%; 
+    border: 2px solid var(--l-main); 
+    box-shadow: 0 0 15px var(--l-main), inset 0 0 10px rgba(0,0,0,0.5); 
+    cursor: move; transition: 0.3s cubic-bezier(0.19, 1, 0.22, 1); 
+    pointer-events: auto;
+    touch-action: none;
+    animation: pulse-glow 5s infinite ease-in-out;
+    display: flex; align-items: center; justify-content: center;
+    overflow: visible; 
+}
+
+/* 增加透明桥接层，防止鼠标在头像和面板间跨越时的死区闪烁 */
+@media screen and (max-width: 600px) {
+    #lilith-panel-cn {
+        /* 移除强制的 95vw 宽度，使其跟随 wrapper 的 width (由 JS 控制) */
+        width: 100%; 
+        max-width: 95vw;
+        
+        /* 移除强制的 left: 50%，否则拖动 X 轴无效 */
+        /* 如果用户没有拖动过，初始位置由 JS 处理 */
+    }
+}
+
+/* --- 外围激光环 (全息底座) --- */
+/* 当正在调用 API 时，激光环也跟着加速旋转 */
+/* --- 里世界仪表盘矩阵 --- */
+.inner-world-container {
+    color: #eee;
+}
+
+.inner-tab.active {
+    background: rgba(255, 0, 85, 0.1);
+    box-shadow: inset 0 0 10px rgba(255, 0, 85, 0.2);
+}
+
+.inner-dashboard-card {
+    transition: all 0.2s ease;
+}
+
+.inner-dashboard-card:hover {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.inner-data-item {
+    transition: transform 0.1s;
+}
+
+.inner-data-item:active {
+    transform: scale(0.95);
+}
+
+.capsule-item:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #fff !important;
+}
+
+/* 隐藏滚动条但保留功能 */
+.inner-scroll-area::-webkit-scrollbar,
+.inner-data-item div::-webkit-scrollbar {
+    width: 3px;
+}
+
+.inner-scroll-area::-webkit-scrollbar-thumb,
+.inner-data-item div::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 10px;
+}
+
+/* --- 版本角标与扫视线 --- */
+@keyframes scan-line {
+    0% { top: 0%; opacity: 0; }
+    50% { opacity: 0.5; }
+    100% { top: 100%; opacity: 0; }
+}
+
+@keyframes rotate-frame {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+#lilith-avatar-cn:hover { 
+    transform: scale(1.05) rotate(2deg); 
+    box-shadow: 0 0 50px var(--l-main);
+    filter: brightness(1.2);
+    z-index: 60;
+}
+
+@keyframes pulse-glow { 
+    0% { box-shadow: 0 0 15px var(--l-main), inset 0 0 5px rgba(0,0,0,0.5); } 
+    50% { box-shadow: 0 0 25px var(--l-main), inset 0 0 10px rgba(0,0,0,0.3); } 
+    100% { box-shadow: 0 0 15px var(--l-main), inset 0 0 5px rgba(0,0,0,0.5); } 
+}
+
+#lilith-bubble-cn { 
+    position: absolute; 
+    width: 200px; 
+    background: rgba(10, 5, 10, 0.95); 
+    border: 1px solid var(--l-main);
+    border-top: 3px solid var(--l-main);
+    color: #fff; 
+    padding: 12px; 
+    font-size: 13px; 
+    box-shadow: 0 5px 20px rgba(0,0,0,0.8), inset 0 0 10px rgba(255, 0, 85, 0.1);
+    backdrop-filter: blur(8px);
+    z-index: 100;
+    cursor: pointer;
+    pointer-events: auto;
+    border-radius: 8px;
+    /* 极致包裹修复 */
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+    word-break: break-word;
+    white-space: normal;
+    line-height: 1.5;
+    animation: lilith-bubble-in 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+/* 气泡方位逻辑 */
+
+/* Top (默认) */
+#lilith-bubble-cn.pos-top {
+    top: -15px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-100%);
+}
+#lilith-bubble-cn.pos-top::after {
+    content: '';
+    position: absolute;
+    bottom: -10px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 10px solid transparent;
+    border-right: 10px solid transparent;
+    border-top: 10px solid var(--l-main);
+    border-top-color: inherit; /* 自动跟随气泡框边框颜色 */
+}
+
+/* Bottom */
+#lilith-bubble-cn.pos-bottom {
+    top: calc(100% + 15px);
+    left: 50%;
+    transform: translateX(-50%);
+    animation: lilith-bubble-in-bottom 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+#lilith-bubble-cn.pos-bottom::after {
+    content: '';
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 10px solid transparent;
+    border-right: 10px solid transparent;
+    border-bottom: 10px solid var(--l-main);
+    border-bottom-color: inherit; /* 自动跟随气泡框边框颜色 */
+}
+
+/* Left */
+#lilith-bubble-cn.pos-left {
+    top: 50%;
+    right: calc(100% + 15px);
+    transform: translateY(-50%);
+    animation: lilith-bubble-in-side 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+#lilith-bubble-cn.pos-left::after {
+    content: '';
+    position: absolute;
+    right: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top: 10px solid transparent;
+    border-bottom: 10px solid transparent;
+    border-left: 10px solid var(--l-main);
+    border-left-color: inherit; /* 自动跟随气泡框边框颜色 */
+}
+
+/* Right */
+#lilith-bubble-cn.pos-right {
+    top: 50%;
+    left: calc(100% + 15px);
+    transform: translateY(-50%);
+    animation: lilith-bubble-in-side 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+#lilith-bubble-cn.pos-right::after {
+    content: '';
+    position: absolute;
+    left: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top: 10px solid transparent;
+    border-bottom: 10px solid transparent;
+    border-right: 10px solid var(--l-main);
+    border-right-color: inherit; /* 自动跟随气泡框边框颜色 */
+}
+
+@keyframes lilith-bubble-in {
+    from { opacity: 0; transform: translateX(-50%) translateY(-80%) scale(0.8); }
+    to { opacity: 1; transform: translateX(-50%) translateY(-100%) scale(1); }
+}
+
+@keyframes lilith-bubble-in-bottom {
+    from { opacity: 0; transform: translateX(-50%) translateY(20px) scale(0.8); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+@keyframes lilith-bubble-in-side {
+    from { opacity: 0; transform: translateY(-50%) scale(0.8); }
+    to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+
+/* 气泡避障逻辑移除老旧实现 */
+#lilith-panel-cn.pos-left ~ #lilith-bubble-cn { border-top: 3px solid var(--l-main); }
+
+#lilith-panel-cn { 
+    position: absolute;
+    top: var(--l-panel-offset);
+    left: 0;
+    z-index: 30;
+    width: 100%; 
+    height: 520px; /* 由 JS 动态控制，这里作为兜底 */
+    max-height: var(--l-panel-max-height); 
+    background: var(--l-bg); 
+    border: 1px solid #444; 
+    border-top: 2px solid var(--l-main); 
+    display: flex; flex-direction: column; 
+    color: #fff; 
+    box-shadow: 0 10px 50px rgba(0,0,0,0.8); 
+    transition: all 0.3s cubic-bezier(0.19, 1, 0.22, 1);
+    clip-path: polygon(0 0, 100% 0, 100% 98%, 95% 100%, 5% 100%, 0 98%);
+    padding-top: 50px;
+    pointer-events: auto;
+    /* 初始状态用于动画 */
+    opacity: 0;
+    transform: translateY(-10px) scale(0.9);
+    pointer-events: none;
+    visibility: hidden;
+}
+
+/* 缩放手柄 */
+.lilith-resize-handle {
+    position: absolute;
+    bottom: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    z-index: 101;
+    background: linear-gradient(135deg, 
+        transparent 0%, transparent 50%, 
+        var(--l-main) 50%, var(--l-main) 60%, 
+        transparent 60%, transparent 70%, 
+        var(--l-main) 70%, var(--l-main) 80%, 
+        transparent 80%, transparent 90%, 
+        var(--l-main) 90%, var(--l-main) 100%
+    );
+    opacity: 0.5;
+    transition: opacity 0.2s;
+}
+.lilith-resize-handle:hover {
+    opacity: 1;
+}
+
+#lilith-panel-cn.active {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+    visibility: visible;
+}
+
+/* 翻转逻辑：面板类名包含 pos-top-align 时，反转位置 */
+/* 移除 #lilith-wrapper-cn:has(.pos-top-align) { flex-direction: column-reverse; } 因为现在用 absolute 定位 */
+
+#lilith-wrapper-cn:has(.pos-top-align) #lilith-panel-cn {
+    top: auto;
+    bottom: var(--l-panel-offset);
+    border-top: 1px solid #444;
+    border-bottom: 2px solid var(--l-main);
+    clip-path: polygon(0 2%, 5% 0, 95% 0, 100% 2%, 100% 100%, 0 100%);
+    padding-top: 0;
+    padding-bottom: 50px;
+    transform: translateY(10px) scale(0.9);
+}
+
+#lilith-wrapper-cn:has(.pos-top-align) #lilith-panel-cn.active {
+    transform: translateY(0) scale(1);
+}
+
+/* [魔棒菜单入口] 强制居中显示于屏幕正中央，并置于最顶层，
+   确保即便有其他全屏插件遮罩，也能盖过去显示。 */
+#lilith-panel-cn.lilith-panel-centered {
+    position: fixed !important;
+    left: 50vw !important;
+    top: calc(50vh + env(safe-area-inset-top, 0px) * 0.5) !important;
+    top: calc(50dvh + env(safe-area-inset-top, 0px) * 0.5) !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: translate(-50%, -50%) scale(1) !important;
+    z-index: 10050 !important;
+    width: min(92vw, 420px) !important;
+    height: min(74dvh, 580px) !important;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 96px) !important;
+    clip-path: none !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-top: 2px solid var(--l-main) !important;
+    border-bottom: 1px solid #444 !important;
+}
+
+#lilith-panel-cn.lilith-panel-centered .lilith-panel-header {
+    order: 0 !important;
+    border-bottom: 2px solid var(--l-main) !important;
+    border-top: none !important;
+    background: linear-gradient(180deg, rgba(0,0,0,0.8) 0%, transparent 100%) !important;
+}
+
+@media screen and (max-width: 820px) {
+    #lilith-panel-cn.lilith-panel-centered {
+        top: calc(50vh + env(safe-area-inset-top, 0px) * 0.5 + 8px) !important;
+        top: calc(50dvh + env(safe-area-inset-top, 0px) * 0.5 + 8px) !important;
+        height: min(72dvh, 560px) !important;
+        max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 116px) !important;
+    }
+}
+
+.lilith-panel-header { 
+    padding: 10px 15px; 
+    background: linear-gradient(180deg, rgba(0,0,0,0.8) 0%, transparent 100%); 
+    display: flex; justify-content: space-between; align-items: center; 
+    border-bottom: 2px solid var(--l-main);
+}
+/* 翻转后的头部调整 */
+#lilith-wrapper-cn:has(.pos-top-align) .lilith-panel-header {
+    order: 10;
+    border-bottom: none;
+    border-top: 2px solid var(--l-main);
+    background: linear-gradient(0deg, rgba(0,0,0,0.8) 0%, transparent 100%);
+}
+
+.lilith-title { font-weight: bold; color: #fff; text-shadow: 0 0 10px var(--l-main); font-family: 'Courier New', Courier, monospace; letter-spacing: 1px; }
+.stat-row { font-size: 10px; font-weight: bold; }
+
+.scan-line-bg { height: 2px; width: 100%; background: var(--l-cyan); opacity: 0.3; animation: scan 3s infinite linear; position:absolute; pointer-events:none; z-index:1; top:60px; }
+@keyframes scan { 0%{transform:translateY(0)} 100%{transform:translateY(450px); opacity:0} }
+
+.lilith-tabs { 
+    display: flex; 
+    background: #000; 
+    border-bottom: 1px solid #222; 
+    margin-top: 0; 
+    padding: 2px;
+}
+.lilith-tab { 
+    flex: 1; padding: 10px; text-align: center; font-size: 11px; color: #555; cursor: pointer; 
+    transition: 0.2s; border-radius: 4px; border: none;
+}
+.lilith-tab:hover { color: #fff; background: rgba(255,255,255,0.05); }
+.lilith-tab.active { 
+    color: var(--l-cyan); 
+    background: rgba(0, 243, 255, 0.1); 
+    text-shadow: 0 0 8px var(--l-cyan); 
+}
+
+.lilith-content-area { 
+    flex: 1; 
+    position: relative; 
+    overflow: hidden; 
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: #0a0a0a; 
+}
+
+.lilith-page { 
+    width: 100%; 
+    height: 100%; 
+    display: none; 
+    padding: 15px; 
+    box-sizing: border-box; 
+    overflow-y: auto;
+    flex-shrink: 0;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+}
+
+/* 特殊处理互动页 */
+#page-chat.lilith-page {
+    padding: 0;
+    display: none;
+    flex-direction: column;
+    overflow: hidden !important; 
+}
+
+.lilith-page.active { display: block; }
+#page-chat.lilith-page.active { display: flex !important; }
+
+/* 记忆页采用 Flex 布局以固定底部“强制总结”按钮 */
+#page-memory.lilith-page.active {
+    display: flex !important;
+    flex-direction: column;
+    overflow: hidden !important;
+    padding: 0 !important;
+}
+
+#lilith-chat-history { 
+    flex: 1 1 0%;
+    width: 100%;
+    overflow-y: auto !important; 
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    scrollbar-width: thin; 
+    scrollbar-color: var(--l-cyan) #000;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    pointer-events: auto;
+}
+#lilith-chat-history::-webkit-scrollbar { width: 4px; }
+#lilith-chat-history::-webkit-scrollbar-thumb { background: var(--l-cyan); border-radius: 2px; }
+
+.lilith-chat-footer {
+    padding: 10px 15px 15px 15px;
+    background: linear-gradient(0deg, rgba(0,0,0,0.8) 0%, transparent 100%);
+    border-top: 1px solid rgba(255,255,255,0.05);
+    flex-shrink: 0;
+    z-index: 10;
+}
+
+.msg { 
+    flex-shrink: 0 !important;
+    margin-bottom: 0; 
+    padding: 10px 15px; 
+    font-size: 13px; 
+    max-width: 90%; 
+    word-break: break-word; 
+    white-space: pre-wrap; 
+    border-left: 2px solid transparent; 
+    line-height: 1.5; 
+    position: relative; 
+}
+.msg.user { background: rgba(255,255,255,0.05); align-self: flex-end; margin-left: auto; border-left: none; border-right: 2px solid #666; color: #aaa; }
+.msg.lilith { 
+    background: var(--l-ui-grad, rgba(255,0,85,0.08)); 
+    color: #f0f0f0; 
+    border-left: 3px solid var(--l-ui-border); 
+    box-shadow: inset 0 0 10px rgba(0,0,0,0.2);
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+/* 内部消息列表的各人格配色适配 */
+.msg.lilith.p-toxic { background: linear-gradient(90deg, rgba(80, 20, 40, 0.4) 0%, rgba(40, 10, 20, 0.2) 100%); border-color: #FF69B4; }
+.msg.lilith.p-wife  { background: linear-gradient(90deg, rgba(180, 130, 80, 0.3) 0%, rgba(80, 50, 40, 0.1) 100%); border-color: #FFD700; }
+.msg.lilith.p-brat  { background: linear-gradient(90deg, rgba(20, 60, 100, 0.3) 0%, rgba(10, 10, 30, 0.1) 100%); border-color: #00bfff; }
+.msg.lilith.p-imouto { background: linear-gradient(90deg, rgba(120, 60, 80, 0.3) 0%, rgba(60, 20, 30, 0.1) 100%); border-color: #ffb7c5; }
+.msg.lilith.p-meme  { background: linear-gradient(90deg, rgba(0, 40, 10, 0.3) 0%, rgba(0, 10, 0, 0.1) 100%); border-color: #00FF41; }
+
+/* 用户消息：无头像纯净版 */
+.msg.user.user-msg-no-avatar {
+    background: linear-gradient(90deg, rgba(30, 30, 45, 0.4) 0%, rgba(50, 50, 70, 0.2) 100%) !important;
+    border-right: 3px solid #667eea !important; 
+    border-left: none !important;
+    display: flex !important;
+    margin-left: auto !important;
+    max-width: 85% !important;
+    padding: 10px 15px !important;
+    border-radius: 8px !important;
+    box-shadow: inset 0 0 15px rgba(0,0,0,0.2) !important;
+}
+
+.msg.user.user-msg-no-avatar .lilith-chat-content {
+    text-align: right;
+    color: #ddd;
+    width: 100%;
+}
+
+/* 莉莉丝头像与语音按钮包装器 */
+.lilith-avatar-wrapper {
     position: relative;
-    -webkit-touch-callout: none;
-    user-select: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
 }
 
-#sigea-world-topbar-btn.sw-busy::after {
+.lilith-tts-replay-btn {
+    font-size: 14px;
+    cursor: pointer;
+    opacity: 0.5;
+    transition: all 0.2s;
+    user-select: none;
+    filter: drop-shadow(0 0 2px rgba(0,0,0,0.5));
+}
+
+.lilith-tts-replay-btn:hover {
+    opacity: 1;
+    transform: scale(1.2);
+    text-shadow: 0 0 8px var(--l-main);
+}
+
+.user-chat-bubble:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 20px rgba(0,0,0,0.4), 0 0 15px #667eea !important;
+}
+
+.user-avatar {
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    border-radius: 50% !important;
+    border: 2px solid #888 !important;
+    object-fit: cover;
+    background: #000;
+}
+
+/* 小尺寸头像覆盖 */
+.lilith-chat-avatar-small {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    border-width: 1px;
+    margin-right: 10px;
+}
+
+.lilith-chat-content {
+    flex: 1;
+    min-width: 0;
+}
+
+#lilith-chat-input { 
+    flex: 1; background: #050505; border: 1px solid #444; color: var(--l-cyan); 
+    padding: 8px; font-family: var(--l-font); font-size: 12px;
+    border-radius: 4px;
+}
+#lilith-chat-input:focus { border-color: var(--l-cyan); outline: none; box-shadow: 0 0 10px rgba(0,243,255,0.1); }
+#lilith-chat-send, #lilith-polish-btn { 
+    background: #111; border: 1px solid #444; color: #fff; width: 35px; cursor: pointer; transition: 0.2s;
+}
+#lilith-chat-send:hover { background: var(--l-main); border-color: var(--l-main); box-shadow: 0 0 10px var(--l-main); }
+
+.cfg-group { 
+    margin-bottom: 15px; 
+    background: rgba(255,255,255,0.03); 
+    padding: 12px; 
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.05);
+    transition: 0.2s;
+}
+.cfg-group:focus-within {
+    border-color: var(--l-main);
+    background: rgba(255,255,255,0.07);
+}
+.cfg-group label { display: block; margin-bottom: 8px; font-size: 13px; }
+
+.cfg-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.03);
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    transition: 0.2s;
+}
+.cfg-item:hover { background: rgba(255, 255, 255, 0.06); }
+.cfg-item span { color: #ccc; }
+.lilith-select, .lilith-input {
+    width: 100%; padding: 8px; background: #000; border: 1px solid #333; color: #fff;
+    border-radius: 4px; font-family: var(--l-font);
+}
+.cfg-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 15px; }
+.tool-btn { 
+    background: rgba(0,0,0,0.5); border: 1px solid #444; color: #888; padding: 10px; 
+    cursor: pointer; font-family: var(--l-font); font-size: 11px; 
+    clip-path: polygon(10% 0, 100% 0, 100% 70%, 90% 100%, 0 100%, 0 30%);
+    transition: 0.2s;
+}
+.tool-btn:hover { border-color: var(--l-cyan); color: #fff; text-shadow: 0 0 5px var(--l-cyan); background: rgba(0,243,255,0.1); }
+
+#tool-output-area { flex:1; overflow-y: auto; border: 1px solid #333; background: #000; padding: 10px; font-size: 11px; color: #aaa; }
+.hl { color: var(--l-gold); font-weight:bold; }
+
+.btn-cyan { background: #008b8b; flex:1; border:none; padding:8px; color:#fff; cursor:pointer; }
+.btn-main { background: var(--l-main); flex:1; border:none; padding:8px; color:#fff; cursor:pointer; }
+.btn-danger { background: #500; border:none; padding:8px; color:#fff; cursor:pointer; font-size:10px; }
+
+.cfg-group { margin-bottom: 8px; }
+.cfg-group input, .cfg-group select { width: 100%; background: #000; border: 1px solid #333; color: var(--l-cyan); padding: 5px; box-sizing:border-box; }
+
+.gacha-header { 
+    background: rgba(0,0,0,0.6); padding: 10px; border-bottom: 1px solid #333; 
+    display: flex; justify-content: space-between; align-items: center; font-size: 12px;
+}
+.fp-box { color: var(--l-gold); font-weight: bold; font-size: 14px; text-shadow: 0 0 5px var(--l-gold); }
+
+.gacha-stage {
+    min-height: 220px;
+    padding: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    align-content: flex-start;
+    background: radial-gradient(circle at center, #222 0%, #000 100%);
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #333;
+}
+
+.gacha-controls { display: flex; gap: 10px; padding: 10px; border-top: 1px solid #333; }
+.gacha-close-btn {
+    position: absolute; top: 5px; right: 5px;
+    background: rgba(0,0,0,0.7); color: #fff; border: 1px solid #555;
+    border-radius: 50%; width: 20px; height: 20px; font-size: 10px;
+    cursor: pointer; z-index: 50; display: flex; align-items: center; justify-content: center;
+}
+.gacha-close-btn:hover { background: #f00; border-color: #f00; }
+
+.summon-circle {
+    width: 100px; height: 100px;
+    border: 2px dashed var(--l-cyan); border-radius: 50%;
+    position: absolute; top: 50%; left: 50%; margin-top: -50px; margin-left: -50px;
+    animation: spin 3s linear infinite; box-shadow: 0 0 20px var(--l-cyan);
+}
+.summon-circle::before {
+    content: ''; position: absolute; top: 10px; left: 10px; right: 10px; bottom: 10px;
+    border: 2px solid var(--l-main); border-radius: 50%;
+    animation: spin 5s linear infinite reverse;
+}
+.summon-flash {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: #fff; opacity: 0; pointer-events: none; z-index: 100;
+}
+.flash-anim { animation: flash 0.5s ease-out; }
+
+@keyframes spin { 100% { transform: rotate(360deg); } }
+@keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+.gacha-card {
+    width: 70px; height: 95px;
+    background: #151515; border: 1px solid #444;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    padding: 5px 2px;
+    position: relative; overflow: hidden; opacity: 0;
+    cursor: pointer; transition: transform 0.1s; box-shadow: 0 2px 5px #000;
+}
+.gacha-card:hover { transform: scale(1.1); z-index: 10; background: #222; }
+.gacha-card .tier-bar { width: 100%; height: 3px; position: absolute; bottom: 0; left: 0; }
+
+.gacha-card.legendary { box-shadow: 0 0 15px #a335ee; border-color: #a335ee; }
+.gacha-card.epic { box-shadow: 0 0 15px #ffd700; border-color: #ffd700; }
+.gacha-card.demigod { box-shadow: 0 0 20px #ff0000; border-color: #ff0000; animation: card-shake 0.5s infinite; }
+
+@keyframes card-entry {
+    0% { transform: scale(0.1) translateY(50px); opacity: 0; }
+    60% { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+}
+
+.inventory-list { 
+    font-size: 11px; color: #888; max-height: 100px; overflow-y: auto; 
+    padding: 5px; background: rgba(0,0,0,0.3); margin-top: 5px; border: 1px dashed #333;
+}
+.inv-item { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #222; }
+
+@keyframes card-shake { 0% { transform: translate(1px, 1px) rotate(0deg); } 50% { transform: translate(-1px, -1px) rotate(-1deg); } 100% { transform: translate(1px, 1px) rotate(0deg); } }
+
+.avatar-breathing { animation: breathing 3s infinite ease-in-out; }
+@keyframes breathing {
+    0% { transform: scale(1); box-shadow: 0 0 15px var(--l-main); }
+    50% { transform: scale(1.03); box-shadow: 0 0 25px var(--l-main); }
+    100% { transform: scale(1); box-shadow: 0 0 15px var(--l-main); }
+}
+
+.lilith-jealous {
+    border-color: #ff0000 !important; box-shadow: 0 0 30px #ff0000 !important;
+    filter: sepia(1) hue-rotate(-50deg) saturate(3) !important;
+}
+
+.msg.lilith {
+    color: #ffb3c1;
+    border-left: 2px solid var(--l-main);
+}
+
+.lilith-input-row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    background: rgba(20, 20, 20, 0.9);
+    border: 1px solid #333;
+    border-radius: 20px;
+    padding: 2px 5px;
+    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.lilith-input-row:focus-within {
+    border-color: var(--l-main);
+    box-shadow: 0 0 10px rgba(255, 0, 85, 0.2);
+}
+
+.lilith-input-row input {
+    flex: 1;
+    background: transparent !important;
+    border: none !important;
+    color: #fff;
+    padding: 6px 10px;
+    font-size: 13px;
+    outline: none !important;
+}
+
+.lilith-input-row button {
+    background: transparent;
+    color: #888;
+    border: none;
+    padding: 5px;
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+}
+
+.lilith-input-row button:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.lilith-input-row button#lilith-chat-send {
+    color: var(--l-cyan);
+}
+
+.lilith-input-row button#lilith-chat-send:hover {
+    color: #fff;
+    background: var(--l-cyan);
+    box-shadow: 0 0 10px var(--l-cyan);
+}
+
+.lilith-input-row button#lilith-manual-comment-chat {
+    color: #bd00ff;
+}
+
+.lilith-input-row button#lilith-manual-comment-chat:hover {
+    background: rgba(189, 0, 255, 0.2);
+    color: #d880ff;
+}
+
+.lilith-input-row button#lilith-polish-btn {
+    color: #ff0055;
+    font-size: 12px;
+}
+
+.lilith-input-row button#lilith-polish-btn:hover {
+    background: rgba(255, 0, 85, 0.2);
+}
+
+/* 气泡样式已在上合并，此处移除重复定义 */
+/*
+#lilith-bubble-cn {
+    position: absolute;
+    bottom: 110px;
+    background: rgba(0,0,0,0.85);
+    border: 1px solid var(--l-cyan);
+    padding: 8px 12px;
+    border-radius: 4px;
+    color: #fff;
+    font-size: 12px;
+    max-width: 250px;
+    pointer-events: auto;
+    cursor: pointer;
+    box-shadow: 0 0 15px rgba(0,0,0,0.5);
+    z-index: 10002;
+    animation: bubble-in 0.3s ease-out;
+}
+*/
+
+@keyframes bubble-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* 抽卡相关 */
+.gacha-stage {
+    height: 150px;
+    background: #000;
+    border: 1px solid #222;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 4px;
+    padding: 5px;
+}
+
+.gacha-card {
+    width: 55px;
+    height: 75px;
+    background: #111;
+    border: 1px solid #333;
+    padding: 4px;
+    cursor: help;
+}
+
+@keyframes card-entry {
+    from { opacity: 0; transform: scale(0.5) translateY(20px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* 工具按钮 */
+.tools-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.tool-btn {
+    background: #111;
+    border: 1px solid #444;
+    color: #ddd;
+    padding: 8px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.tool-btn:hover { background: #222; border-color: var(--l-main); }
+
+/* 扫描线效果 */
+.scan-line-bg::after {
     content: "";
     position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--sw-accent);
-    box-shadow: 0 0 8px var(--sw-accent);
-    animation: sw-pulse-dot 1.4s ease-in-out infinite;
-}
-
-@keyframes sw-pulse-dot {
-    0%, 100% { opacity: 0.35; transform: scale(0.85); }
-    50% { opacity: 1; transform: scale(1.2); }
-}
-
-/* --- Minimalist Optional Floating Orb (Hidden by default) --- */
-.sw-floating-orb {
-    position: fixed;
-    right: 14px;
-    bottom: 84px;
-    width: 42px;
-    height: 42px;
-    padding: 0;
-    border-radius: 50%;
-    border: 1.5px solid color-mix(in srgb, var(--sw-accent) 72%, transparent);
-    background: var(--sw-bg);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    overflow: hidden;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    z-index: 9990;
-    touch-action: none;
-    -webkit-touch-callout: none;
-    user-select: none;
-}
-
-.sw-floating-orb .sw-orb-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+    background-size: 100% 2px, 3px 100%;
     pointer-events: none;
+    z-index: 10;
 }
 
-/* --- Centered Modal Backdrop & Panel --- */
-.sw-modal-backdrop,
-.sw-submodal-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 10040;
-    background: rgba(6, 8, 14, 0.64);
-    backdrop-filter: blur(5px);
-    -webkit-backdrop-filter: blur(5px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 10px calc(10px + env(safe-area-inset-bottom, 0px)) 10px;
-    box-sizing: border-box;
-    font-family: var(--sw-font);
-}
-
-.sw-submodal-backdrop {
-    z-index: 10060;
-}
-
-.sw-modal-panel,
-.sw-submodal-panel {
-    width: min(94vw, 480px);
-    max-height: min(82dvh, 720px);
-    background: var(--sw-bg);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 42%, var(--sw-border));
-    border-radius: var(--sw-radius);
-    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-    color: var(--sw-text);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    box-sizing: border-box;
-}
-
-@media (min-width: 821px) {
-    .sw-modal-panel {
-        width: min(90vw, 520px);
-        max-height: min(84vh, 740px);
-    }
-}
-
-@media (max-width: 820px) {
-    #sw-btn-recenter {
-        display: none;
-    }
-}
-
-.sw-modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--sw-border);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent);
-    flex-shrink: 0;
-    user-select: none;
-    -webkit-touch-callout: none;
-}
-
-.sw-header-identity {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    flex: 1;
-}
-
-.sw-header-avatar {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    object-fit: cover;
-    flex-shrink: 0;
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 55%, transparent);
-    background: #111827;
-}
-
-.sw-header-titles {
-    min-width: 0;
-    flex: 1;
-}
-
-.sw-header-name-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-#sw-header-name {
-    font-size: 15px;
-    font-weight: 700;
-    color: #f8fafc;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.sw-header-sub {
-    font-size: 11px;
-    color: var(--sw-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    margin-top: 2px;
-}
-
-.sw-wb-badge {
-    font-size: 10px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.16);
-    color: #cbd5e1;
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    white-space: nowrap;
-}
-
-.sw-wb-badge.is-live {
-    background: rgba(16, 185, 129, 0.16);
-    color: #6ee7b7;
-    border-color: rgba(16, 185, 129, 0.4);
-}
-
-.sw-wb-badge.is-lilith {
-    background: rgba(244, 63, 94, 0.16);
-    color: #fda4af;
-    border-color: rgba(244, 63, 94, 0.35);
-}
-
-.sw-wb-badge.is-custom {
-    background: rgba(212, 168, 83, 0.16);
-    color: #fde68a;
-    border-color: rgba(212, 168, 83, 0.4);
-}
-
-.sw-header-controls {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-.sw-icon-btn {
-    min-width: 38px;
-    min-height: 38px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: #cbd5e1;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s ease, color 0.15s ease;
-    -webkit-touch-callout: none;
-    user-select: none;
-}
-
-.sw-icon-btn:hover,
-.sw-icon-btn:active {
-    background: var(--sw-surface-hover);
-    color: #fff;
-}
-
-.sw-icon-btn.sw-busy {
-    color: var(--sw-accent);
-    animation: sw-pulse-dot 1.2s ease-in-out infinite;
-}
-
-/* --- Non-blocking Toast Bar inside Modal --- */
-.sw-toast-bar {
-    padding: 7px 14px;
-    font-size: 12px;
-    line-height: 1.4;
-    border-bottom: 1px solid var(--sw-border);
-    background: rgba(56, 189, 248, 0.14);
-    color: #e0f2fe;
-    flex-shrink: 0;
-}
-
-.sw-toast-bar.is-success {
-    background: rgba(16, 185, 129, 0.16);
-    color: #d1fae5;
-}
-
-.sw-toast-bar.is-warning {
-    background: rgba(245, 158, 11, 0.16);
-    color: #fef3c7;
-}
-
-.sw-toast-bar.is-error {
-    background: rgba(244, 63, 94, 0.18);
-    color: #ffe4e6;
-}
-
-/* --- 5-Tab Bar (>= 38px Touch Targets) --- */
-.sw-tab-bar {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--sw-border);
-    background: rgba(0, 0, 0, 0.18);
-    flex-shrink: 0;
-}
-
-.sw-tab-btn {
-    min-height: 38px;
-    padding: 4px 2px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--sw-muted);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-    -webkit-touch-callout: none;
-    user-select: none;
-}
-
-.sw-tab-btn.active {
-    background: color-mix(in srgb, var(--sw-accent) 18%, transparent);
-    border-color: color-mix(in srgb, var(--sw-accent) 45%, transparent);
-    color: #fff;
-    font-weight: 600;
-}
-
-/* --- Main Tab Content Area --- */
-.sw-tab-body,
-.sw-submodal-body {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding: 12px;
-    box-sizing: border-box;
-    -webkit-overflow-scrolling: touch;
-}
-
-.sw-section-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.sw-card {
-    background: var(--sw-surface);
-    border: 1px solid var(--sw-border);
-    border-radius: 12px;
-    padding: 11px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.sw-card-head-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.sw-label {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f1f5f9;
-}
-
-.sw-muted {
-    font-size: 12px;
-    color: var(--sw-muted);
-    line-height: 1.45;
-}
-
-.sw-error-text {
-    font-size: 12px;
-    color: #fda4af;
-}
-
-.sw-empty-box {
-    padding: 20px 14px;
-    text-align: center;
-    color: var(--sw-muted);
-    font-size: 12px;
-    border: 1px dashed var(--sw-border);
-    border-radius: 12px;
-}
-
-/* --- Inputs & Buttons (>= 38px interactive height) --- */
-.sw-input,
-.sw-select,
-.sw-textarea {
-    width: 100%;
-    min-height: 38px;
-    padding: 7px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--sw-border);
-    background: rgba(7, 10, 16, 0.72);
-    color: var(--sw-text);
-    font-size: 13px;
-    font-family: var(--sw-font);
-    box-sizing: border-box;
-    outline: none;
-}
-
-.sw-input:focus,
-.sw-select:focus,
-.sw-textarea:focus {
-    border-color: color-mix(in srgb, var(--sw-accent) 70%, #fff);
-}
-
-.sw-input-sm {
-    width: 84px;
-    min-height: 34px;
-    padding: 4px 8px;
-}
-
-.sw-textarea {
-    resize: vertical;
-    line-height: 1.45;
-}
-
-.sw-color-input {
-    width: 44px;
-    height: 38px;
-    padding: 2px;
-    border-radius: 8px;
-    border: 1px solid var(--sw-border);
-    background: transparent;
-    cursor: pointer;
-}
-
-.sw-btn-primary,
-.sw-btn-sm {
-    min-height: 38px;
-    padding: 6px 12px;
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    transition: opacity 0.15s ease, background 0.15s ease;
-    -webkit-touch-callout: none;
-    user-select: none;
-    white-space: nowrap;
-}
-
-.sw-btn-primary {
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 75%, transparent);
-    background: color-mix(in srgb, var(--sw-accent) 26%, rgba(15, 18, 26, 0.9));
-    color: #fff;
-}
-
-.sw-btn-primary:hover {
-    background: color-mix(in srgb, var(--sw-accent) 38%, rgba(15, 18, 26, 0.9));
-}
-
-.sw-btn-sm {
-    border: 1px solid var(--sw-border);
-    background: rgba(255, 255, 255, 0.05);
-    color: #e2e8f0;
-}
-
-.sw-btn-sm:hover {
-    background: var(--sw-surface-hover);
-}
-
-.sw-field-row,
-.sw-action-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.sw-field-row > .sw-select,
-.sw-field-row > .sw-input {
-    flex: 1;
-    min-width: 140px;
-}
-
-.sw-inline-check {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    color: #dbe3ef;
-    min-height: 30px;
-    cursor: pointer;
-}
-
-.sw-switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    cursor: pointer;
-}
-
-/* --- Tab 1: Chat --- */
-.sw-chat-wrap {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 320px;
-    gap: 8px;
-}
-
-.sw-chat-toolbar {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    flex-shrink: 0;
-}
-
-.sw-stats-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.sw-stat-chip {
-    font-size: 11px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--sw-border);
-    color: #cbd5e1;
-}
-
-.sw-chat-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-.sw-chat-messages {
-    flex: 1;
-    min-height: 180px;
-    max-height: 380px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 4px 2px;
-}
-
-.sw-msg-row {
-    display: flex;
-}
-
-.sw-msg-row.is-user {
-    justify-content: flex-end;
-}
-
-.sw-msg-row.is-ai {
-    justify-content: flex-start;
-}
-
-.sw-msg-bubble {
-    max-width: 88%;
-    padding: 9px 12px;
-    border-radius: 12px;
-    font-size: 13px;
-    line-height: 1.55;
-    word-break: break-word;
-    overflow-wrap: anywhere;
+/* ��������ť��ǿ */
+#lilith-drawer-btn {
     position: relative;
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid var(--sw-border);
-}
-
-.sw-msg-row.is-user .sw-msg-bubble {
-    background: color-mix(in srgb, var(--sw-accent) 22%, rgba(20, 24, 34, 0.9));
-    border-color: color-mix(in srgb, var(--sw-accent) 45%, transparent);
-}
-
-.sw-msg-speak {
-    margin-top: 6px;
-    border: none;
-    background: transparent;
-    color: var(--sw-muted);
-    font-size: 11px;
-    cursor: pointer;
-    padding: 2px 4px;
-}
-
-.sw-chat-composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 8px;
-    flex-shrink: 0;
-    padding-top: 4px;
-    border-top: 1px solid var(--sw-border);
-}
-
-.sw-chat-composer .sw-textarea {
-    flex: 1;
-    min-height: 40px;
-    max-height: 110px;
-    resize: none;
-}
-
-/* --- Tab 2: Personas --- */
-.sw-pill-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.sw-pill-btn {
-    min-height: 34px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid var(--sw-border);
-    background: rgba(255, 255, 255, 0.04);
-    color: var(--sw-muted);
-    font-size: 12px;
-    cursor: pointer;
-    -webkit-touch-callout: none;
-    user-select: none;
-}
-
-.sw-pill-btn.active {
-    background: color-mix(in srgb, var(--sw-accent) 22%, transparent);
-    border-color: color-mix(in srgb, var(--sw-accent) 55%, transparent);
-    color: #fff;
-    font-weight: 600;
-}
-
-.sw-persona-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-    gap: 8px;
-}
-
-.sw-persona-card {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 11px;
-    border: 1px solid var(--sw-border);
-    background: rgba(255, 255, 255, 0.035);
-    cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease;
-    -webkit-touch-callout: none;
-    user-select: none;
-    min-width: 0;
-}
-
-.sw-persona-card:hover {
-    background: var(--sw-surface-hover);
-}
-
-.sw-persona-card.is-active {
-    border-color: var(--sw-p-color, var(--sw-accent));
-    background: color-mix(in srgb, var(--sw-p-color, var(--sw-accent)) 14%, rgba(15, 18, 26, 0.85));
-}
-
-.sw-p-avatar {
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    object-fit: cover;
-    flex-shrink: 0;
-    background: #111827;
-}
-
-.sw-p-info {
-    min-width: 0;
-    flex: 1;
-}
-
-.sw-p-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f8fafc;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+#lilith-drawer-btn::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 0, 85, 0.1), transparent);
+    transform: translateX(-100%);
+    transition: 0.5s;
+}
+#lilith-drawer-btn:hover::before {
+    transform: translateX(100%);
 }
 
-.sw-p-title {
-    font-size: 11px;
-    color: var(--sw-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    margin-top: 2px;
-}
+.l-cfg-box input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; background: rgba(255,255,255,0.1); border-radius: 10px; height: 6px; }
+.l-cfg-box input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #00f3ff; cursor: pointer; box-shadow: 0 0 10px #00f3ff; }
 
-.sw-p-actions {
+.sanity-critical { animation: sanity-shake 0.1s infinite !important; filter: contrast(200%) brightness(150%) hue-rotate(90deg) !important; }
+@keyframes sanity-shake { 0% { transform: translate(0,0); } 25% { transform: translate(2px, 2px); } 50% { transform: translate(-2px, -2px); } 75% { transform: translate(2px, -2px); } 100% { transform: translate(-2px, 2px); } }
+
+/* 
+   === [Lilith] Exclusive Chat UI === 
+*/
+.lilith-chat-ui {
+    width: 100%;
+    max-width: 900px; 
+    margin: 5px 0; 
+    background: linear-gradient(90deg, rgba(48, 13, 28, 0.95) 0%, rgba(128, 20, 60, 0.9) 100%);
+    border-left: 4px solid #FF69B4; 
+    border-right: 4px solid #FF69B4;
+    box-shadow: 0 0 15px rgba(255, 105, 180, 0.5), inset 0 0 10px rgba(0,0,0,0.3);
+    border-radius: 8px;
     display: flex;
     align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-}
-
-.sw-p-edit {
-    border: none;
-    background: transparent;
-    color: #93c5fd;
-    cursor: pointer;
-    padding: 6px;
-}
-
-.sw-p-del {
-    border: none;
-    background: transparent;
-    color: #fda4af;
-    cursor: pointer;
-    padding: 6px;
-}
-
-.sw-extra-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
-}
-
-.sw-extra-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    background: color-mix(in srgb, var(--sw-accent) 16%, rgba(255, 255, 255, 0.04));
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 40%, var(--sw-border));
-    color: #f1f5f9;
-}
-
-.sw-chip-rm {
-    border: none;
-    background: transparent;
-    color: #fda4af;
-    cursor: pointer;
-    font-size: 13px;
-    line-height: 1;
-    padding: 0 2px;
-}
-
-.sw-custom-avatar-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.sw-wb-entries-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-height: 46dvh;
-    overflow-y: auto;
-}
-
-.sw-wb-entry-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--sw-border);
-    border-radius: 10px;
-    background: var(--sw-surface);
-}
-
-.sw-wb-entry-info {
-    min-width: 0;
-    flex: 1;
-}
-
-.sw-wb-entry-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f8fafc;
-    margin-bottom: 3px;
-}
-
-/* --- Tab 3: Tactical Tools, Gacha & Void Core --- */
-.sw-tool-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-}
-
-.sw-tool-card {
-    text-align: left;
-    min-height: 58px;
     padding: 10px;
-    border-radius: 11px;
-    border: 1px solid var(--sw-border);
-    background: var(--sw-surface);
-    color: var(--sw-text);
-    cursor: pointer;
+    overflow: hidden;
+    color: #f0f0f0;
+    font-family: 'Inter', 'Noto Sans SC', sans-serif;
+}
+/* 对话文本 */
+.lilith-chat-text {
+    font-size: 0.95em;
+    line-height: 1.6;
+    font-weight: 500;
+    text-shadow: 0 0 5px rgba(255, 105, 180, 0.5);
+    flex: 1;
+}
+
+/* --- [关键修复] 四维对话气泡排版 --- */
+.msg.lilith.complex-msg {
+    display: flex !important;
+    flex-direction: row !important; 
+    gap: 0 !important;
+    padding: 0 !important;
+    background: var(--l-bubble-bg) !important;
+    border: 1px solid var(--l-main) !important;
+    border-left: 4px solid var(--l-main) !important;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.2) !important;
+    margin-bottom: 10px;
+    min-width: 200px;
+}
+
+.msg.lilith.complex-msg .lilith-chat-avatar {
+    margin: 10px 0 10px 10px;
+    border-color: rgba(255,255,255,0.2);
+}
+
+.msg.lilith.complex-msg .lilith-chat-content {
     display: flex;
     flex-direction: column;
+    flex: 1;
+}
+
+.l-speech-text {
+    padding: 8px 10px;
+    line-height: 1.4;
+}
+
+/* 1. 顶部状态条 */
+.l-status-bar {
+    display: block; width: 100%;
+    font-size: 10px; font-weight: bold; 
+    color: var(--l-main); 
+    background: rgba(0,0,0,0.05);
+    padding: 3px 8px;
+    border-bottom: 1px solid rgba(0,0,0,0.1);
+}
+
+/* 2. 内心独白 */
+.l-inner-thought {
+    display: block; width: 100%;
+    font-size: 11px; font-style: italic;
+    color: var(--l-text); opacity: 0.7;
+    background: rgba(0,0,0,0.02);
+    padding: 5px 8px;
+    border-bottom: 1px dashed rgba(128,128,128,0.3);
+}
+
+/* 3. 动作描写 */
+.l-action-text {
+    display: block; width: 100%;
+    font-size: 12px; color: var(--l-main); 
+    padding: 5px 8px 0 8px;
+    font-weight: bold; opacity: 0.9;
+}
+
+/* 4. 正文对话 */
+.l-speech-text {
+    display: block; width: 100%;
+    font-size: 14px; font-weight: bold;
+    color: var(--l-text);
+    padding: 5px 8px 8px 8px;
+    line-height: 1.5;
+}
+
+/* --- 头像呼吸特效 --- */
+.avatar-breathing { animation: breathing 3s infinite ease-in-out; }
+@keyframes breathing { 0% { transform: scale(1); box-shadow: 0 0 15px var(--l-main); } 50% { transform: scale(1.03); box-shadow: 0 0 25px var(--l-main); } 100% { transform: scale(1); box-shadow: 0 0 15px var(--l-main); } }
+.lilith-jealous { border-color: #ff0000 !important; box-shadow: 0 0 30px #ff0000 !important; filter: sepia(1) hue-rotate(-50deg) saturate(3) !important; }
+
+/* 扫描线背景 */
+.scan-line-bg { height: 2px; width: 100%; background: var(--l-cyan); opacity: 0.3; animation: scan 3s infinite linear; position:absolute; pointer-events:none; z-index:1; top:60px; }
+@keyframes scan { 0%{transform:translateY(0)} 100%{transform:translateY(450px); opacity:0} }
+
+
+
+/* --- 加载动画 --- */
+.loading {
+    display: flex;
+    align-items: center;
     gap: 4px;
-    -webkit-touch-callout: none;
-    user-select: none;
+    padding: 10px 15px !important;
+}
+.loading .dot { 
+    animation: blink 1.4s infinite both; 
+    font-size: 24px; 
+    color: var(--l-cyan); 
+    line-height: 1;
+}
+.loading .dot:nth-child(2) { animation-delay: 0.2s; }
+.loading .dot:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes blink { 
+    0% { opacity: 0.2; } 
+    20% { opacity: 1; } 
+    100% { opacity: 0.2; } 
 }
 
-.sw-tool-card:hover {
-    border-color: color-mix(in srgb, var(--sw-accent) 55%, transparent);
-    background: var(--sw-surface-hover);
+
+/* --- [正式版] 头像进度环/理智条 --- */
+.lilith-avatar-ring {
+    position: absolute;
+    top: -5px; left: -5px; right: -5px; bottom: -5px;
+    border-radius: 50%;
+    /* 默认使用理智值颜色 (红色/主色) */
+    background: conic-gradient(var(--l-main) var(--l-sanity-pct, 0%), transparent var(--l-sanity-pct, 0%));
+    mask: radial-gradient(transparent 65%, black 66%);
+    -webkit-mask: radial-gradient(transparent 65%, black 66%);
+    z-index: 5;
+    opacity: 0.8;
+    transition: all 0.5s ease;
 }
 
-.sw-tool-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f8fafc;
+/* AI 正在回复时的旋转进度条 */
+.lilith-avatar-ring.loading {
+    background: conic-gradient(var(--l-cyan) 30%, transparent 70%) !important;
+    animation: lilith-spin 0.8s linear infinite !important;
+    opacity: 1 !important;
+    filter: drop-shadow(0 0 10px var(--l-cyan)) !important;
+    transition: none !important;
+    display: block !important;
 }
 
-.sw-tool-desc {
-    font-size: 11px;
-    color: var(--sw-muted);
+@keyframes lilith-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
 }
 
-.sw-option-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+/* --- 里世界 (Inner World) 矩阵审美 --- */
+#lilith-inner-world {
+    scrollbar-width: thin;
+    scrollbar-color: var(--l-main) rgba(0,0,0,0.3);
 }
 
-.sw-option-card {
-    text-align: left;
-    padding: 10px;
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 35%, var(--sw-border));
-    background: rgba(255, 255, 255, 0.04);
-    color: var(--sw-text);
-    cursor: pointer;
+#lilith-inner-world::-webkit-scrollbar {
+    width: 4px;
 }
 
-.sw-option-tag {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--sw-accent);
-    margin-bottom: 4px;
+#lilith-inner-world::-webkit-scrollbar-thumb {
+    background: var(--l-main);
+    border-radius: 2px;
 }
 
-.sw-option-text,
-.sw-report-body {
-    font-size: 12.5px;
-    line-height: 1.55;
-    word-break: break-word;
-    overflow-wrap: anywhere;
+.inner-world-container {
+    animation: matrix-fade-in 0.5s ease-out;
 }
 
-.sw-accordion {
-    border: 1px solid var(--sw-border);
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.03);
+/* 手机端适配：虚空最核心头部压缩 */
+@media screen and (max-width: 600px) {
+    .inner-header {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        margin-bottom: 8px !important;
+        padding-left: 6px !important;
+    }
+    .inner-header h3 {
+        font-size: 13px !important;
+        margin-bottom: 4px !important;
+    }
+    .inner-header > div:first-child {
+        width: 100%;
+    }
+    .inner-header > div:last-child {
+        margin-top: 6px;
+        justify-content: flex-end;
+    }
+    .inner-header .toggle-container {
+        flex-wrap: wrap;
+        gap: 6px !important;
+    }
+    .inner-header .toggle-item {
+        padding: 1px 4px !important;
+    }
+    .inner-header .toggle-item span {
+        font-size: 8px !important;
+    }
+    .inner-table-tabs {
+        gap: 3px !important;
+        margin-bottom: 8px !important;
+    }
+    .inner-tab {
+        padding: 2px 6px !important;
+        font-size: 10px !important;
+    }
+}
+
+@keyframes matrix-fade-in {
+    from { opacity: 0; transform: scale(0.98) translateY(5px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.inner-table-wrapper table tr:hover td {
+    background: rgba(255, 0, 85, 0.08) !important;
+    transition: background 0.2s ease;
+}
+
+.inner-header h3 {
+    text-shadow: 0 0 10px var(--l-main);
+}
+
+#lilith-world-toggle:hover {
+    text-shadow: 0 0 12px var(--l-cyan);
+    transform: scale(1.2);
+    transition: all 0.2s;
+}
+
+/* 契约同步时的脉冲动画 */
+#inner-sync-btn:active {
+    box-shadow: 0 0 20px var(--l-main);
+    transform: scale(0.98);
+}
+
+/* 里世界标签切换样式 */
+#lilith-inner-world .inner-tab:hover {
+    border-color: var(--l-cyan) !important;
+    color: var(--l-cyan) !important;
+    background: rgba(0, 229, 255, 0.05) !important;
+}
+
+#lilith-inner-world .inner-tab.active {
+    box-shadow: 0 0 10px rgba(255, 0, 85, 0.2);
+}
+
+#lilith-inner-world .prompt-log::-webkit-scrollbar {
+    width: 3px;
+}
+
+#lilith-inner-world .inner-scroll-area::-webkit-scrollbar {
+    width: 4px;
+}
+
+#lilith-inner-world .inner-scroll-area::-webkit-scrollbar-thumb {
+    background: rgba(255, 0, 85, 0.3);
+    border-radius: 4px;
+}
+
+/* --- [新增] 世界切换切换特效 --- */
+.world-transitioning {
+    pointer-events: none !important;
+}
+
+/* 沉入水底/深层空间的滤镜特效 */
+.world-sink-effect {
+    position: relative;
     overflow: hidden;
 }
 
-.sw-accordion > summary {
-    padding: 10px 12px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    user-select: none;
-    min-height: 38px;
-    box-sizing: border-box;
+.world-sink-effect::after {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle at center, transparent 0%, rgba(0,0,0,0.8) 100%);
+    z-index: 100;
+    pointer-events: none;
+    animation: sink-overlay 1.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes sink-overlay {
+    0% { opacity: 0; backdrop-filter: blur(0px) brightness(1); }
+    30% { opacity: 1; backdrop-filter: blur(10px) brightness(0.3); }
+    100% { opacity: 0; backdrop-filter: blur(0px) brightness(1); }
+}
+
+/* 进入核心：向上浮现感 (从深处沉入后的着陆) */
+.inner-world-sink {
+    animation: sink-deep-in 1.2s cubic-bezier(0.19, 1, 0.22, 1) both;
+}
+
+@keyframes sink-deep-in {
+    0% { opacity: 0; transform: translateY(30px) scale(0.9); filter: blur(5px) desaturate(0); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0) desaturate(1); }
+}
+
+/* 返回表象：向下沉降感 (从虚空坠回现实) */
+.outer-world-sink {
+    animation: sink-surface-in 1.2s cubic-bezier(0.19, 1, 0.22, 1) both;
+}
+
+@keyframes sink-surface-in {
+    0% { opacity: 0; transform: translateY(-30px) scale(1.1); filter: blur(8px) brightness(2); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0) brightness(1); }
+}
+
+#lilith-inner-world table th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+@keyframes pulse-glow {
+    0% { opacity: 0.6; box-shadow: 0 0 2px #0f0; }
+    50% { opacity: 1; box-shadow: 0 0 8px #0f0; }
+    100% { opacity: 0.6; box-shadow: 0 0 2px #0f0; }
+}
+
+
+/* 里世界操作菜单与动画 */
+@keyframes matrix-pop {
+    from { transform: scale(0.8); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+
+.inner-action-menu .menu-item:hover {
+    background: rgba(255, 0, 85, 0.15) !important;
+    color: #fff !important;
+}
+
+.inner-action-menu .menu-item {
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    border-radius: 4px;
+}
+
+.inner-data-card {
+    transition: all 0.2s ease;
+}
+
+.inner-data-card:hover {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border-color: rgba(255, 0, 85, 0.3) !important;
+}
+
+/* --- [自动锁定 & 看板折叠] --- */
+#lilith-lock-overlay {
+    position: fixed;
+    top: 60px; /* 避开ST顶栏 */
+    left: 0;
+    width: 100vw;
+    height: calc(100vh - 60px);
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(8px) grayscale(0.5);
+    z-index: 2147483647;
     display: flex;
     align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    animation: matrix-fade-in 0.5s ease-out;
 }
 
-.sw-accordion-body {
-    padding: 0 12px 12px 12px;
+.lilith-locked-blur {
+    filter: blur(12px) grayscale(0.8) !important;
+    pointer-events: none !important;
+    transition: filter 0.5s ease;
 }
 
-.sw-gacha-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-top: 8px;
-    max-height: 200px;
-    overflow-y: auto;
+.lilith-header-trigger {
+    cursor: pointer;
+    transition: all 0.3s ease;
+    padding: 0 10px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.03);
 }
 
-.sw-gacha-item {
-    padding: 7px 9px;
+.lilith-header-trigger:hover {
+    background: rgba(255, 0, 85, 0.1);
+}
+
+.lilith-header-trigger .pulse-text {
+    animation: pulse 2s infinite;
+    display: inline-block;
+}
+
+@keyframes pulse {
+    0% { transform: scale(1); opacity: 0.8; }
+    50% { transform: scale(1.05); opacity: 1; text-shadow: 0 0 8px var(--l-main); }
+    100% { transform: scale(1); opacity: 0.8; }
+}
+
+/* --- [新增] 锁定保护动画 --- */
+@keyframes slide-up {
+    0% { transform: translateY(30px); opacity: 0; }
+    100% { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes glitch-error {
+    0% { transform: translateX(0); }
+    20% { transform: translateX(-5px); border-color: #ff0055; }
+    40% { transform: translateX(5px); }
+    60% { transform: translateX(-5px); }
+    80% { transform: translateX(5px); }
+    100% { transform: translateX(0); }
+}
+
+/* === 全域链路汇总样式集 (Dashboard Styles) === */
+
+/* 1. 现代莉莉丝粉 (Modern Lilith - Default) */
+.dash-style-modern {
+    background: rgba(30, 5, 15, 0.7) !important;
+    backdrop-filter: blur(12px) !important;
+    border: 1px solid var(--l-main) !important;
+    border-left: 4px solid var(--l-main) !important;
     border-radius: 8px;
-    border: 1px solid var(--sw-border);
-    background: rgba(0, 0, 0, 0.25);
-    font-size: 12px;
+    box-shadow: 0 8px 32px rgba(255, 0, 85, 0.15);
+    color: #eee !important;
+}
+.dash-style-modern .dash-slot-item {
+    background: rgba(255, 0, 85, 0.05);
+    border: 1px solid rgba(255, 0, 85, 0.15);
+    border-radius: 6px;
+}
+.dash-style-modern .dash-slot-title {
+    color: var(--l-main) !important;
+    text-shadow: 0 0 5px rgba(255, 0, 85, 0.3);
+}
+.dash-style-modern .dash-header-text { color: var(--l-main) !important; }
+
+/* 2. 羊皮卷轴风 (Parchment Scroll) */
+.dash-style-parchment {
+    background: #e4d5b7 !important;
+    background-image: url('https://www.transparenttextures.com/patterns/old-map.png') !important;
+    border: 4px double #8b4513 !important;
+    border-radius: 3px;
+    box-shadow: 5px 5px 15px rgba(0,0,0,0.5), inset 0 0 50px rgba(139, 69, 19, 0.2);
+    color: #3d2b1f !important;
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, serif;
+    padding: 20px !important;
+}
+.dash-style-parchment .dash-slot-item {
+    border-bottom: 2px groove rgba(139, 69, 19, 0.3);
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+}
+.dash-style-parchment .dash-slot-title {
+    color: #8b4513 !important;
+    font-variant: small-caps;
+    border-bottom: 2px solid #8b4513 !important;
+    font-size: 14px !important;
+}
+.dash-style-parchment .dash-header-text { color: #5d4037 !important; }
+
+/* 3. 水墨风 (Ink Wash) */
+.dash-style-ink {
+    background: #fff !important;
+    background-image: linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url('https://www.transparenttextures.com/patterns/rice-paper.png') !important;
+    border: 3px solid #000 !important;
+    color: #000 !important;
+    font-family: "Kaiti", "STKaiti", "楷体", serif;
+    box-shadow: 10px 10px 0px rgba(0,0,0,0.1);
+}
+.dash-style-ink .dash-slot-item {
+    border-left: 3px solid #000 !important;
+    padding-left: 10px;
+    margin-bottom: 15px;
+}
+.dash-style-ink .dash-slot-title {
+    color: #000 !important;
+    font-weight: 900;
+    border-bottom: 2px solid #000 !important;
+    font-size: 14px !important;
+}
+.dash-style-ink .dash-header-text { color: #333 !important; }
+
+/* 4. 终端/黑客风 (Terminal/Matrix) */
+.dash-style-terminal {
+    background: #050505 !important;
+    border: 1px solid #00ff41 !important;
+    color: #00ff41 !important;
+    font-family: 'Courier New', Courier, monospace;
+    text-shadow: 0 0 5px #00ff41;
+    box-shadow: inset 0 0 10px rgba(0,255,65,0.2) !important;
+}
+.dash-style-terminal .dash-slot-item {
+    border: 1px dashed #00ff41 !important;
+    padding: 8px;
+    margin-bottom: 10px;
+}
+.dash-style-terminal .dash-slot-title {
+    background: #00ff41 !important;
+    color: #000 !important;
+    padding: 2px 5px;
+    font-size: 13px !important;
+}
+.dash-style-terminal .dash-header-text { color: #008f11 !important; }
+
+/* 5. 极简工业风 (Cyberpunk Industrial) */
+.dash-style-industrial {
+    background: #1a1a1a !important;
+    border-left: 5px solid #bd00ff !important;
+    border-right: 1px solid #333 !important;
+    border-top: 1px solid #333 !important;
+    border-bottom: 1px solid #333 !important;
+    color: #d1d1d1 !important;
+    border-radius: 0 !important;
+}
+.dash-style-industrial .dash-slot-item {
+    background: #222 !important;
+    border: 1px solid #333 !important;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%) !important;
+    margin-bottom: 10px;
 }
 
-.sw-gacha-rank {
-    font-weight: 700;
-    margin-right: 4px;
+/* 公用辅助样式 */
+.dash-avatar-circle {
+    width: 42px; height: 42px; border-radius: 50%; border: 2px solid currentColor;
+    background-size: cover; background-position: center; flex-shrink: 0;
+    box-shadow: 0 0 8px rgba(0,0,0,0.5);
+    background-color: #333;
+}
+.dash-collapse-trigger:hover { filter: brightness(1.2); }
+.dash-style-switcher {
+    display: flex; gap: 4px; margin-top: 10px; padding: 4px;
+    background: rgba(255,255,255,0.05); border-radius: 20px;
+    width: fit-content; margin-left: auto;
+}
+.style-dot {
+    width: 12px; height: 12px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: all 0.2s;
+}
+.style-dot:hover { transform: scale(1.3); }
+.style-dot.active { border-color: #fff; box-shadow: 0 0 5px #fff; }
+
+/* --- 修复：复选框/功能开关可视化增强（严格收敛至插件容器内，绝不污染酒馆全局） --- */
+
+#lilith-wrapper-cn input[type="checkbox"],
+#sigea-world-settings input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px !important;
+    min-width: 18px !important;
+    height: 18px !important;
+    padding: 0 !important;
+    margin-right: 8px;
+    display: inline-block;
+    vertical-align: middle;
+    background: rgba(0, 0, 0, 0.6) !important;
+    border: 1px solid #666 !important;
+    border-radius: 4px;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    flex-shrink: 0;
 }
 
-.sw-gacha-name {
-    font-weight: 600;
-    color: #f8fafc;
+#lilith-wrapper-cn input[type="checkbox"]:hover,
+#sigea-world-settings input[type="checkbox"]:hover {
+    border-color: var(--l-cyan) !important;
+    box-shadow: 0 0 5px rgba(0, 243, 255, 0.3);
 }
 
-/* --- Tab 4: Memory & Previews --- */
-.sw-memory-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+#lilith-wrapper-cn input[type="checkbox"]:checked,
+#sigea-world-settings input[type="checkbox"]:checked {
+    background-color: var(--l-main, #ff0055) !important;
+    border-color: var(--l-main, #ff0055) !important;
+    box-shadow: 0 0 10px var(--l-main, #ff0055), inset 0 0 5px rgba(255,255,255,0.5);
 }
 
-.sw-memory-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 9px;
-    background: rgba(0, 0, 0, 0.24);
-    border: 1px solid var(--sw-border);
+#lilith-wrapper-cn input[type="checkbox"]:checked::after,
+#sigea-world-settings input[type="checkbox"]:checked::after {
+    content: '';
+    position: absolute;
+    left: 5px;
+    top: 1px;
+    width: 5px;
+    height: 10px;
+    border: solid white;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    filter: drop-shadow(0 0 2px rgba(0,0,0,0.5));
 }
 
-.sw-memory-text {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    line-height: 1.5;
-    word-break: break-word;
-}
-
-.sw-pre {
-    margin: 0;
-    padding: 9px 10px;
-    border-radius: 8px;
-    background: rgba(4, 7, 12, 0.78);
-    border: 1px solid var(--sw-border);
-    color: #cbd5e1;
-    font-size: 11.5px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-}
-
-.sw-pre-scroll {
-    max-height: 220px;
-    overflow-y: auto;
-}
-
-/* --- Sidecar Floor Comment Card (Zero msg.mes Mutation, Anti-Squeeze Layout) --- */
-.sigea-world-comment-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 11px;
-    margin: 10px 0;
-    padding: 10px 12px;
-    border-radius: 13px;
-    background: rgba(15, 18, 26, 0.92);
-    border: 1px solid color-mix(in srgb, var(--sw-card-accent, #d4a853) 40%, rgba(255, 255, 255, 0.1));
-    border-left: 3px solid var(--sw-card-accent, #d4a853);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
-    color: #e8ecf4;
-    font-family: var(--sw-font);
-    box-sizing: border-box;
-    max-width: 100%;
-    overflow: hidden;
-}
-
-.sigea-world-comment-card.is-loading {
+/* 6. 针对可能存在的 Toggle 按钮样式增强 */
+.toggle-item {
+    border: 1px solid #444;
+    background: rgba(0,0,0,0.5);
     opacity: 0.6;
 }
 
-.sw-cc-avatar-wrap {
-    width: 46px;
-    height: 46px;
-    flex-shrink: 0;
-}
-
-.sw-cc-avatar {
-    width: 46px;
-    height: 46px;
-    border-radius: 10px;
-    object-fit: cover;
-    display: block;
-    border: 1px solid color-mix(in srgb, var(--sw-card-accent, #d4a853) 55%, transparent);
-    background: #111827;
-}
-
-.sw-cc-body {
-    min-width: 0;
-    flex: 1;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-}
-
-.sw-cc-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 6px;
-    margin-bottom: 5px;
-    flex-wrap: nowrap;
-}
-
-.sw-cc-meta {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-    flex: 1;
-    min-width: 0;
-}
-
-.sw-cc-name {
-    font-size: 13px;
-    font-weight: 700;
-    color: #f8fafc;
-}
-
-.sw-cc-mode {
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--sw-card-accent, #d4a853) 20%, transparent);
-    color: #f1f5f9;
-    border: 1px solid color-mix(in srgb, var(--sw-card-accent, #d4a853) 40%, transparent);
-}
-
-.sw-cc-emotion {
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    color: var(--sw-emo-color, #94a3b8);
-    background: rgba(255, 255, 255, 0.05);
-}
-
-.sw-cc-actions {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-}
-
-.sw-cc-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-    border: none;
-    background: transparent;
-    color: #94a3b8;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    -webkit-touch-callout: none;
-    user-select: none;
-}
-
-.sw-cc-btn:hover {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
-}
-
-.sw-cc-inner {
-    font-size: 12px;
-    color: #94a3b8;
-    margin-bottom: 4px;
-    padding-left: 8px;
-    border-left: 2px solid rgba(148, 163, 184, 0.35);
-    line-height: 1.45;
-}
-
-.sw-cc-status {
-    font-size: 11px;
-    color: #fda4af;
-    margin-bottom: 4px;
-}
-
-.sw-cc-action {
-    font-size: 12px;
-    font-style: italic;
-    color: #cbd5e1;
-    margin-bottom: 4px;
-    line-height: 1.45;
-}
-
-.sw-cc-speech {
-    font-size: 13.5px;
-    line-height: 1.55;
-    color: #f1f5f9;
-}
-
-/* --- Per-Floor Quick Trigger Button --- */
-.sigea-floor-trigger-btn {
-    cursor: pointer;
-    opacity: 0.78;
-    transition: opacity 0.15s ease, color 0.15s ease;
-}
-
-.sigea-floor-trigger-btn:hover {
+.toggle-item.active,
+.toggle-item[data-active="true"] {
+    background: var(--l-main, #ff0055) !important;
+    color: #fff !important;
     opacity: 1;
-    color: var(--sw-accent);
+    box-shadow: 0 0 10px var(--l-main, #ff0055);
+    border-color: #fff !important;
+    font-weight: bold;
+}
+.lilith-width-debug { display: none !important; }
+
+/* ===================== Sigea world additions ===================== */
+
+/* Luker topbar / PC sidebar entry: soft breathing dot while generating */
+#sigea-world-topbar-btn { position: relative; -webkit-touch-callout: none; user-select: none; }
+#sigea-world-topbar-btn.sw-busy::after {
+    content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--l-main, #ff0055); box-shadow: 0 0 8px var(--l-main, #ff0055);
+    animation: sw-pulse-dot 1.4s ease-in-out infinite;
+}
+@keyframes sw-pulse-dot { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.2); } }
+
+/* Clean round orb (decorative rings removed) */
+#lilith-avatar-cn { overflow: hidden; }
+
+/* Centered-mode click-outside backdrop (sits just below the wrapper; uses vw/vh/dvh to survive html height:0) */
+#sigea-world-backdrop {
+    position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh; z-index: 99998; display: none;
+    background: rgba(0, 0, 0, 0.45);
+    -webkit-tap-highlight-color: transparent;
+}
+#sigea-world-backdrop.active { display: block; }
+#lilith-panel-cn .lilith-tab { padding: 9px 3px; white-space: nowrap; font-size: 11px; }
+#lilith-panel-cn.lilith-panel-centered .lilith-resize-handle { display: none; }
+#lilith-panel-cn.lilith-panel-centered .scan-line-bg { top: 48px; }
+#lilith-panel-cn .lilith-panel-header { flex-shrink: 0; gap: 6px; }
+#lilith-panel-cn .lilith-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lilith-title .sw-title-sub { display: block; font-size: 10px; color: var(--l-cyan); font-weight: normal; text-shadow: none; overflow: hidden; text-overflow: ellipsis; }
+
+/* Sigea / external persona theme: dark cyber panel, accent from persona.color */
+.theme-sigea {
+    --l-bubble-bg: rgba(10, 10, 16, 0.92);
+    --l-text: #e8ecf4;
+    --l-shadow: 0 0 25px rgba(0, 0, 0, 0.5);
+}
+.p-sigea {
+    --l-ui-grad: linear-gradient(90deg, rgba(14, 16, 24, 0.96) 0%, rgba(32, 34, 48, 0.92) 100%);
 }
 
-.sigea-floor-trigger-btn.is-busy {
-    color: var(--sw-accent);
-    opacity: 1;
-    animation: sw-pulse-dot 1s ease-in-out infinite;
+/* Inline expandable blocks (replace every secondary popup) */
+.sw-inline-block {
+    margin-top: 8px; padding: 8px; border: 1px dashed rgba(255, 255, 255, 0.18);
+    border-radius: 4px; background: rgba(0, 0, 0, 0.25);
 }
+.sw-inline-list {
+    max-height: 160px; overflow-y: auto; background: rgba(0, 0, 0, 0.2);
+    border: 1px solid #333; border-radius: 4px; padding: 4px; margin-top: 5px;
+}
+.sw-inline-list .wb-entry-item { display: flex; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 12px; }
+.sw-inline-list .wb-entry-item span { flex: 1; min-width: 0; color: #eee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-row { display: flex; gap: 5px; align-items: center; margin-top: 5px; }
+.sw-row > input[type="text"], .sw-row > select { flex: 1; min-width: 0; }
+.sw-src-status { font-size: 10px; color: #888; margin-top: 5px; line-height: 1.4; word-break: break-all; }
+.sw-src-status.ok { color: #00ff88; }
+.sw-src-status.warn { color: #ffaa00; }
+.sw-pane { display: none; }
+.sw-pane.active { display: block; }
+.sw-avatar-preview { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2px solid var(--l-main); flex-shrink: 0; background: #111; }
+.sw-preview-pre {
+    max-height: 200px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+    font-size: 10px; color: #aaa; background: #000; border: 1px solid #333; padding: 6px; margin-top: 5px;
+}
+.tool-btn.sw-confirm-armed, .btn-main.sw-confirm-armed { border-color: #ffaa00 !important; color: #ffaa00 !important; }
+#tool-hack-inline textarea { width: 100%; box-sizing: border-box; min-height: 60px; background: #000; color: #fff; border: 1px solid #bd00ff; font-size: 12px; padding: 5px; }
 
-/* --- Void Core ACU Dashboard --- */
-.sw-iw-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+/* Floor comment bubble: action buttons + anti-squeeze fixes */
+.lilith-chat-ui .l-status-bar { justify-content: space-between; gap: 8px; }
+.lilith-chat-ui .l-status-bar .l-status-left { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lilith-chat-ui .l-status-bar .l-mode-tag { font-weight: normal; opacity: .75; margin-left: 6px; }
+.lilith-chat-ui .l-cc-actions { display: flex; gap: 2px; flex-shrink: 0; }
+.lilith-chat-ui .l-cc-btn {
+    background: transparent; border: none; color: var(--l-ui-border); cursor: pointer;
+    font-size: 12px; padding: 0 5px; line-height: 18px; opacity: .8;
+    -webkit-touch-callout: none; user-select: none;
 }
+.lilith-chat-ui .l-cc-btn:hover { opacity: 1; }
+.lilith-chat-ui .l-speech-text { min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
+.lilith-chat-ui.is-loading { opacity: .55; }
+.lilith-chat-ui-wrapper.is-legacy .l-cc-btn.l-cc-refresh, .lilith-chat-ui-wrapper.is-legacy .l-cc-btn.l-cc-delete { display: none; }
 
-.sw-iw-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-}
+/* Per-floor quick trigger button */
+.sigea-floor-trigger-btn { cursor: pointer; opacity: .78; }
+.sigea-floor-trigger-btn:hover { opacity: 1; color: var(--l-main, #ff0055); }
+.sigea-floor-trigger-btn.is-busy { opacity: 1; color: var(--l-main, #ff0055); animation: sw-pulse-dot 1s ease-in-out infinite; }
 
-.sw-iw-toolbar-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
+/* Inner world inline editor (replaces overlay popups) */
+.sw-iw-inline-editor { margin: 0 0 10px 0; padding: 8px; border: 1px solid var(--l-main); border-radius: 6px; background: rgba(0,0,0,0.6); }
+.sw-iw-inline-editor textarea { width: 100%; box-sizing: border-box; min-height: 70px; background: #000; color: #fff; border: 1px solid #333; font-size: 12px; padding: 6px; }
 
-.sw-badge {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: rgba(148, 163, 184, 0.15);
-    color: #94a3b8;
-}
-
-.sw-badge.is-ok {
-    background: rgba(16, 185, 129, 0.18);
-    color: #6ee7b7;
-}
-
-.sw-iw-card {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--sw-border);
-    border-radius: 10px;
-    padding: 9px 10px;
-    margin-bottom: 8px;
-}
-
-.sw-iw-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    margin-bottom: 6px;
-}
-
-.sw-iw-kv-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-}
-
-.sw-iw-kv-key {
-    font-size: 10px;
-    color: var(--sw-muted);
-}
-
-.sw-iw-kv-val {
-    font-size: 12px;
-    font-weight: 600;
-    word-break: break-word;
-}
-
-.sw-iw-capsule-wrap {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-}
-
-.sw-iw-capsule {
-    padding: 3px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--sw-border);
-    border-left: 2px solid var(--sw-accent);
-    background: rgba(255, 255, 255, 0.06);
-    color: #e2e8f0;
-    font-size: 11px;
-    cursor: pointer;
-}
-
-.sw-iw-row-field {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    font-size: 12px;
-}
-
-.sw-iw-row-label {
-    color: var(--sw-muted);
-    font-size: 11px;
-    flex-shrink: 0;
-}
-
-.sw-iw-cell-btn {
-    border: none;
-    background: rgba(255, 255, 255, 0.06);
-    color: #f1f5f9;
-    padding: 3px 7px;
-    border-radius: 6px;
-    font-size: 11.5px;
-    cursor: pointer;
-    text-align: right;
-    word-break: break-word;
-}
-
-.sw-embedded-dash {
-    margin-top: 10px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background: rgba(15, 18, 26, 0.9);
-    border: 1px solid color-mix(in srgb, var(--sw-accent) 35%, rgba(255, 255, 255, 0.1));
-    color: #e8ecf4;
-}
-
-.sw-dash-trigger {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    cursor: pointer;
-    user-select: none;
-}
-
-.sw-dash-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.sw-dash-avatar {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-    object-fit: cover;
-    flex-shrink: 0;
-}
-
-.sw-dash-title {
-    font-size: 13px;
-    font-weight: 700;
-}
-
-.sw-dash-sub {
-    font-size: 11px;
-    color: var(--sw-muted);
-}
-
-.sw-dash-content {
-    margin-top: 10px;
-}
-
-/* --- SillyTavern Extension Settings Drawer --- */
-.sw-st-drawer-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 6px 2px;
-}
-
-.sw-st-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.sw-st-btn-group {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.sw-st-btn-group .menu_button {
-    flex: 1;
-    min-width: 120px;
-}
-
-.sw-st-compact-btn {
-    width: auto !important;
-    padding: 4px 10px !important;
-}
-
-.sw-st-block {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.sw-update-badge {
-    display: inline-block;
-    margin-left: 8px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 700;
-    background: #f43f5e;
-    color: #fff;
-    cursor: pointer;
-}
+/* SillyTavern extension settings drawer */
+.sw-st-drawer-body { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; }
+.sw-st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sw-st-btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+.sw-st-btn-group .menu_button { flex: 1; min-width: 120px; }
+.sw-st-compact-btn { width: auto !important; padding: 4px 10px !important; }
+.sw-st-block { display: flex; flex-direction: column; gap: 4px; }
+.sw-update-badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #f43f5e; color: #fff; cursor: pointer; }
