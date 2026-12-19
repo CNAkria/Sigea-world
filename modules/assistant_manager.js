@@ -1,9 +1,10 @@
-// modules/assistant_manager.js — Standalone API client, floor comments, panel chat, tactical tools, gacha & heartbeat
+// modules/assistant_manager.js — Standalone API client, soft-refusal watchdog, squad & floor comments, in-thread replies, erotic polish, tactical tools, gacha & unobtrusive cortex pool
 
 import {
     GACHA_CONFIG,
     MAX_HISTORY_TRIGGER,
     HISTORY_KEEP,
+    EMOTION_LIST,
 } from './config.js';
 import {
     userState,
@@ -13,6 +14,8 @@ import {
     updateFavor,
     updateSanity,
     getSTContext,
+    getEffectiveTheaterContext,
+    recordRecentPersona,
 } from './storage.js';
 import {
     purifyMessage,
@@ -26,38 +29,75 @@ import {
     getUserPersona,
 } from './worldbook_bridge.js';
 import {
+    loadSigeaSeed,
     getActivePersona,
     getPersonaById,
     isPersonaPresentInText,
-    pickDispatchPersona,
+    pickDispatchPersonas,
     isStatModeEnabledFor,
 } from './persona.js';
 import {
     buildKunlunRequestPayload,
     extractAndStripModelOutput,
+    isErrorOrEmptyFloor,
+    isSoftRefusalText,
     GOOGLE_SAFETY_FULL,
     GOOGLE_SAFETY_CORE4,
 } from './jailbreak.js';
 import {
     CommentRenderer,
     parseCommentOutput,
+    parseSquadCommentOutput,
+    getCurrentFloorSwipeId,
+    getFloorComments,
     addFloorComment,
     replaceFloorComment,
+    addCommentReply,
 } from './comment_renderer.js';
 import { InnerWorldManager } from './inner_world_manager.js';
-import { AudioSys } from './audio.js';
+
+export class SoftRefusalError extends Error {
+    constructor(message = '伴生通道触发上游安全过滤，已自动拦截废稿未写入聊天') {
+        super(message);
+        this.name = 'SoftRefusalError';
+        this.isSoftRefusal = true;
+    }
+}
+
+const DYNAMIC_LOADING_LINES = [
+    '正在调取命运残片，别催…',
+    '正在翻找异界仓储，稍候片刻…',
+    '正在解析流光铭文，马上就好…',
+    '命运齿轮转动中，请稳住呼吸…',
+];
+
+function getCurrentChatKey() {
+    const ctx = getSTContext();
+    return String(ctx?.chatId || ctx?.chat_id || ctx?.characterId || 'default');
+}
 
 export const assistantManager = {
-    ui: null, // Bound by UIManager / index.js
+    ui: null,
     isBusy: false,
     heartbeatTimer: null,
     heartbeatCounter: 0,
     lastActivityTime: Date.now(),
     isIdleTriggered: false,
     activityAbortController: null,
+    floorInFlight: new Set(),
+    autoEvaluatedSwipes: new Set(),
+    dynamicPoolInFlight: false,
 
     bindUI(uiRef) {
         this.ui = uiRef;
+    },
+
+    getRandomLoadingLine(persona = null) {
+        const p = persona || getActivePersona();
+        if (p?.source === 'lilith') {
+            return '正在翻找命运底仓…稍等。';
+        }
+        return DYNAMIC_LOADING_LINES[Math.floor(Math.random() * DYNAMIC_LOADING_LINES.length)];
     },
 
     notify(message, tone = 'info') {
@@ -74,6 +114,10 @@ export const assistantManager = {
         if (this.ui && typeof this.ui.setLoadingState === 'function') {
             this.ui.setLoadingState(this.isBusy);
         }
+    },
+
+    clearAutoEvaluatedSwipes() {
+        this.autoEvaluatedSwipes.clear();
     },
 
     getApiConfig() {
@@ -153,8 +197,8 @@ export const assistantManager = {
         }
     },
 
-    // --- Low-level standalone API transport (no permanent circuit breaker!) ---
-    async executeApiRequest(payloadMeta, { allowSafetyRetry = true } = {}) {
+    // --- Low-level standalone API transport (with auto reasoning_effort & safetySettings downgrade) ---
+    async executeApiRequest(payloadMeta, { allowSafetyRetry = true, allowReasoningRetry = true } = {}) {
         const cfg = this.getApiConfig();
         const apiKey = String(cfg.apiKey || '').trim();
         if (!apiKey) {
@@ -195,7 +239,23 @@ export const assistantManager = {
 
         if (!response.ok) {
             const errText = await response.text().catch(() => '');
-            // Auto-degrade Google Native safetySettings from 5 categories to 4 if proxy rejects CIVIC_INTEGRITY
+            // Auto-downgrade OpenAI reasoning_effort if upstream proxy/model rejects the field with HTTP 400
+            if (
+                allowReasoningRetry &&
+                payloadMeta.apiType === 'openai' &&
+                response.status === 400 &&
+                payloadMeta.body &&
+                payloadMeta.body.reasoning_effort !== undefined &&
+                /reasoning_effort|unknown|unrecognized|extra_forbidden/i.test(errText)
+            ) {
+                const bodyWithoutReasoning = { ...payloadMeta.body };
+                delete bodyWithoutReasoning.reasoning_effort;
+                return this.executeApiRequest(
+                    { ...payloadMeta, body: bodyWithoutReasoning },
+                    { allowSafetyRetry, allowReasoningRetry: false }
+                );
+            }
+            // Auto-downgrade Google Native safetySettings from 5 categories to 4 if proxy rejects CIVIC_INTEGRITY
             if (
                 allowSafetyRetry &&
                 payloadMeta.apiType === 'native' &&
@@ -209,7 +269,7 @@ export const assistantManager = {
                         safetySettings: GOOGLE_SAFETY_CORE4,
                     },
                 };
-                return this.executeApiRequest(retryMeta, { allowSafetyRetry: false });
+                return this.executeApiRequest(retryMeta, { allowSafetyRetry: false, allowReasoningRetry });
             }
             throw new Error(`HTTP ${response.status}: ${errText.slice(0, 160) || response.statusText}`);
         }
@@ -227,16 +287,45 @@ export const assistantManager = {
             throw new Error(`返回内容不是合法 JSON (${contentType || 'unknown'})`);
         }
 
+        const finishReason = String(
+            data?.candidates?.[0]?.finishReason
+            || data?.choices?.[0]?.finish_reason
+            || data?.promptFeedback?.blockReason
+            || ''
+        ).trim();
+        if (/^(?:SAFETY|PROHIBITED_CONTENT|RECITATION|BLOCKLIST|SPII|IMAGE_SAFETY|content_filter)$/i.test(finishReason)) {
+            throw new SoftRefusalError();
+        }
+
         const output = extractAndStripModelOutput(payloadMeta.apiType, data);
         if (!output) {
-            const finishReason = data?.candidates?.[0]?.finishReason || data?.choices?.[0]?.finish_reason || '';
-            if (finishReason === 'SAFETY' || finishReason === 'PROHIBITED_CONTENT') {
-                throw new Error(`模型上游返回安全拦截 (${finishReason})，可尝试切换模型或重试`);
-            }
             throw new Error('模型返回为空，请检查模型名称或稍后重试');
         }
 
         return output;
+    },
+
+    /**
+     * Soft-refusal watchdog: rebuilds high-entropy <roll_number> payload and retries once automatically
+     * if upstream emits a soft refusal or safety finishReason truncation; throws SoftRefusalError on second hit so drafts are never saved.
+     */
+    async callWithRefusalWatchdog(payloadBuilderFn) {
+        let lastPayload = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            lastPayload = payloadBuilderFn(attempt);
+            try {
+                const reply = await this.executeApiRequest(lastPayload);
+                if (!isSoftRefusalText(reply)) {
+                    return { reply, payload: lastPayload };
+                }
+            } catch (err) {
+                if (!(err instanceof SoftRefusalError)) {
+                    throw err;
+                }
+            }
+            console.warn(`[Sigea world] Soft refusal or safety finish detected on attempt ${attempt + 1}, re-rolling Kunlun entropy seed.`);
+        }
+        throw new SoftRefusalError();
     },
 
     async fetchModels(cfgOverride = null) {
@@ -268,6 +357,7 @@ export const assistantManager = {
     },
 
     async testConnection(cfgOverride = null) {
+        await loadSigeaSeed();
         const prev = userState.apiConfig;
         if (cfgOverride) {
             userState.apiConfig = { ...this.getApiConfig(), ...cfgOverride };
@@ -276,6 +366,7 @@ export const assistantManager = {
             const cfg = this.getApiConfig();
             const payload = buildKunlunRequestPayload({
                 apiConfig: { ...cfg, maxTokens: 128 },
+                allowSmallMaxTokens: true,
                 taskType: 'tool',
                 persona: getActivePersona(),
                 profileText: 'Connection check',
@@ -292,44 +383,47 @@ export const assistantManager = {
         }
     },
 
-    async callRawTaskPrompt(userInput, { taskType = 'tool', customTaskSystem = '', personaOverride = null, contextLimit = 8 } = {}) {
+    async callRawTaskPrompt(userInput, { taskType = 'tool', customTaskSystem = '', personaOverride = null, contextLimit = 8, silentBusy = false } = {}) {
+        await loadSigeaSeed();
         const persona = personaOverride || getActivePersona();
         const resolved = await resolvePersonaProfile(persona);
         const userPersona = getUserPersona();
         const injectSt = userState.injectSTContext !== false;
-        const stChatContext = injectSt ? getPurifiedChatContext(contextLimit, userState) : [];
+        const stChatContext = injectSt && contextLimit > 0 ? getPurifiedChatContext(contextLimit, userState) : [];
         const sceneAnchors = injectSt ? extractSceneAnchors(stChatContext) : '';
         const innerWorldSummary = userState.injectDashboard ? InnerWorldManager.getSummaryContext() : '';
         const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
+        const theaterContext = getEffectiveTheaterContext(persona?.id);
 
-        const payload = buildKunlunRequestPayload({
-            apiConfig: this.getApiConfig(),
-            taskType,
-            persona,
-            profileText: resolved.text,
-            userPersona,
-            sceneAnchors,
-            isPresent: false,
-            perspectiveMode: userState.perspectiveMode || 'auto',
-            stChatContext,
-            memoryArchive: userState.memoryArchive || [],
-            innerWorldSummary,
-            extraWorldbookContext,
-            userInput,
-            customTaskSystem,
-            safetySettings: GOOGLE_SAFETY_FULL,
-        });
-
-        this.setBusy(true);
+        if (!silentBusy) this.setBusy(true);
         try {
-            return await this.executeApiRequest(payload);
+            const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
+                apiConfig: this.getApiConfig(),
+                taskType,
+                persona,
+                profileText: resolved.text,
+                userPersona,
+                sceneAnchors,
+                isPresent: false,
+                perspectiveMode: userState.perspectiveMode || 'auto',
+                theaterContext,
+                stChatContext,
+                memoryArchive: userState.memoryArchive || [],
+                innerWorldSummary,
+                extraWorldbookContext,
+                userInput,
+                customTaskSystem,
+                safetySettings: GOOGLE_SAFETY_FULL,
+            }));
+            return reply;
         } finally {
-            this.setBusy(false);
+            if (!silentBusy) this.setBusy(false);
         }
     },
 
-    // --- Floor Comment Trigger (Unlimited Stacking & Single-Bubble In-Place Refresh) ---
+    // --- Floor Comment Trigger (Solo, Squad Cross-Talk 2~3, + Summon, Swipe Isolation, Concurrency Lock) ---
     async manualComment() {
+        await loadSigeaSeed();
         const ctx = getSTContext();
         const chat = ctx?.chat || [];
         if (chat.length === 0) {
@@ -346,34 +440,68 @@ export const assistantManager = {
         }
         if (lastIdx === -1) lastIdx = chat.length - 1;
 
-        return this.triggerFloorComment(lastIdx);
+        return this.triggerFloorComment(lastIdx, { isAuto: false });
     },
 
-    async triggerFloorComment(mesId, { personaIdOverride = null, replaceCommentId = null } = {}) {
+    async triggerFloorComment(
+        mesId,
+        {
+            personaIdOverride = null,
+            replaceCommentId = null,
+            isAuto = false,
+            replyToExistingFloorComments = false,
+            seatModeOverride = null,
+        } = {}
+    ) {
+        await loadSigeaSeed();
         const ctx = getSTContext();
         const chat = ctx?.chat || [];
         const targetIndex = parseInt(mesId, 10);
         if (Number.isNaN(targetIndex) || !chat[targetIndex]) {
-            this.notify('未找到目标楼层，无法生成吐槽。', 'warning');
+            if (!isAuto) this.notify('未找到目标楼层，无法生成吐槽。', 'warning');
             return null;
         }
 
         const targetMsg = chat[targetIndex];
         if (targetMsg.is_system) return null;
 
-        const cleanTarget = purifyMessage(targetMsg.mes || '', userState);
-        if (!cleanTarget) {
+        const rawTarget = String(targetMsg.mes || '');
+        const cleanTarget = purifyMessage(rawTarget, userState);
+        const swipeId = getCurrentFloorSwipeId(targetIndex);
+        const lockKey = `${getCurrentChatKey()}:${targetIndex}:${swipeId}`;
+
+        // 1. Concurrency lock (same floor + same swipe)
+        if (this.floorInFlight.has(lockKey)) {
+            if (!isAuto) this.notify('该楼层吐槽正在生成中，请稍候。', 'info');
+            return null;
+        }
+
+        // 2. Auto-trigger strict dedupe & error/empty floor filter
+        if (isAuto) {
+            if (typeof document !== 'undefined' && document.hidden) return null;
+            if (this.autoEvaluatedSwipes.has(lockKey)) return null;
+            this.autoEvaluatedSwipes.add(lockKey);
+
+            const existingOnSwipe = getFloorComments(targetIndex, { swipeId });
+            if (existingOnSwipe.length > 0) return null;
+
+            if (isErrorOrEmptyFloor(rawTarget, cleanTarget)) {
+                return null;
+            }
+        } else if (!cleanTarget) {
             this.notify('该楼层净水后正文为空，已跳过。', 'warning');
             return null;
         }
 
-        const persona = pickDispatchPersona(cleanTarget, personaIdOverride);
-        const presence = isPersonaPresentInText(persona, cleanTarget);
-        const { paragraphs, numberedText } = numberParagraphs(cleanTarget);
+        const dispatch = pickDispatchPersonas(cleanTarget, {
+            overrideId: personaIdOverride,
+            seatModeOverride,
+        });
+        const isSquadRun = !personaIdOverride && !replaceCommentId && dispatch.mode === 'squad' && dispatch.personas.length >= 2;
 
+        const { paragraphs, numberedText } = numberParagraphs(cleanTarget);
         const injectSt = userState.injectSTContext !== false;
         const limit = Math.max(2, Math.min(20, parseInt(userState.contextMessageLimit, 10) || 8));
-        // Slice chat up to targetIndex so commenting on an earlier floor gets accurate historical context
         const contextSlice = injectSt
             ? chat
                 .slice(Math.max(0, targetIndex - limit + 1), targetIndex + 1)
@@ -389,76 +517,280 @@ export const assistantManager = {
 
         const sceneAnchors = extractSceneAnchors(contextSlice);
         const userPersona = getUserPersona();
-        const resolved = await resolvePersonaProfile(persona);
         const innerWorldSummary = InnerWorldManager.getSummaryContext();
         const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
+        const existingOnSwipe = replyToExistingFloorComments
+            ? getFloorComments(targetIndex, { swipeId })
+            : [];
 
-        const payload = buildKunlunRequestPayload({
-            apiConfig: this.getApiConfig(),
-            taskType: 'floor_comment',
-            persona,
-            profileText: resolved.text,
-            userPersona,
-            sceneAnchors,
-            isPresent: presence.present,
-            perspectiveMode: userState.perspectiveMode || 'auto',
-            stChatContext: contextSlice,
-            memoryArchive: userState.memoryArchive || [],
-            innerWorldSummary,
-            extraWorldbookContext,
-            targetFloorText: cleanTarget,
-            targetNumberedText: numberedText,
-            safetySettings: GOOGLE_SAFETY_FULL,
-        });
-
+        this.floorInFlight.add(lockKey);
         this.setBusy(true);
         CommentRenderer.setFloorLoading(targetIndex, true);
 
         try {
-            const rawReply = await this.executeApiRequest(payload);
-            const commentObj = parseCommentOutput(rawReply, persona, {
+            if (isSquadRun) {
+                const squadPersonas = dispatch.personas.slice(0, 3);
+                const resolvedList = await Promise.all(squadPersonas.map(p => resolvePersonaProfile(p)));
+                const squadProfiles = resolvedList.map(r => r.text);
+                const modeBadgeMap = {};
+                let anyPresent = false;
+                for (const p of squadPersonas) {
+                    const pr = isPersonaPresentInText(p, cleanTarget);
+                    if (pr.present) anyPresent = true;
+                    modeBadgeMap[p.id] = p.source === 'lilith' ? '第四面墙' : (pr.present ? '在场心声' : '围观席');
+                }
+                const theaterContext = getEffectiveTheaterContext(squadPersonas[0]?.id);
+
+                const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
+                    apiConfig: this.getApiConfig(),
+                    taskType: 'squad_comment',
+                    persona: squadPersonas[0],
+                    squadPersonas,
+                    squadProfiles,
+                    userPersona,
+                    sceneAnchors,
+                    isPresent: anyPresent,
+                    perspectiveMode: userState.perspectiveMode || 'auto',
+                    theaterContext,
+                    stChatContext: contextSlice,
+                    memoryArchive: userState.memoryArchive || [],
+                    innerWorldSummary,
+                    extraWorldbookContext,
+                    targetFloorText: cleanTarget,
+                    targetFloorId: targetIndex,
+                    targetNumberedText: numberedText,
+                    existingFloorComments: existingOnSwipe,
+                    bubbleStyleMode: userState.bubbleStyleMode || 'subtext',
+                    safetySettings: GOOGLE_SAFETY_FULL,
+                }));
+
+                const comments = parseSquadCommentOutput(reply, squadPersonas, {
+                    paragraphs,
+                    userName: userPersona?.name,
+                    swipeId,
+                    modeBadgeMap,
+                });
+
+                if (comments.length === 0) {
+                    throw new Error('围观席解析结果为空，请重试');
+                }
+
+                const savedComments = [];
+                for (const cObj of comments) {
+                    const saved = addFloorComment(targetIndex, cObj);
+                    if (saved) savedComments.push(saved);
+                    recordRecentPersona(cObj.personaId);
+
+                    const pRef = squadPersonas.find(p => p.id === cObj.personaId);
+                    if (pRef && isStatModeEnabledFor(pRef)) {
+                        if (cObj.deltaF) updateFavor(cObj.deltaF, null, pRef.id);
+                        if (cObj.deltaS) updateSanity(cObj.deltaS, null, pRef.id);
+                    }
+                }
+
+                CommentRenderer.renderFloorById(targetIndex);
+                for (const sc of savedComments) {
+                    if (sc.deltaF || sc.deltaS) {
+                        CommentRenderer.showStatFloatOnFloor(targetIndex, sc.id, sc.deltaF, sc.deltaS);
+                        if (sc.personaId === userState.activePersona) {
+                            this.ui?.showHeaderStatFloat?.(sc.deltaF, sc.deltaS);
+                        }
+                    }
+                }
+                this.ui?.refreshHeaderStats?.();
+                this.ui?.updateOrbEmotion?.(savedComments[0]?.emotion || 'normal');
+                const names = savedComments.map(c => c.personaName).join(' · ');
+                this.notify(`围观席（${names}）已同楼接话`, 'success');
+                return savedComments;
+            }
+
+            // Single-persona floor comment
+            const persona = dispatch.personas[0] || getActivePersona();
+            const presence = isPersonaPresentInText(persona, cleanTarget);
+            const resolved = await resolvePersonaProfile(persona);
+            const theaterContext = getEffectiveTheaterContext(persona?.id);
+
+            const { reply, payload } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
+                apiConfig: this.getApiConfig(),
+                taskType: 'floor_comment',
+                persona,
+                profileText: resolved.text,
+                userPersona,
+                sceneAnchors,
+                isPresent: presence.present,
+                perspectiveMode: userState.perspectiveMode || 'auto',
+                theaterContext,
+                stChatContext: contextSlice,
+                memoryArchive: userState.memoryArchive || [],
+                innerWorldSummary,
+                extraWorldbookContext,
+                targetFloorText: cleanTarget,
+                targetFloorId: targetIndex,
+                targetNumberedText: numberedText,
+                existingFloorComments: existingOnSwipe,
+                bubbleStyleMode: userState.bubbleStyleMode || 'subtext',
+                safetySettings: GOOGLE_SAFETY_FULL,
+            }));
+
+            const commentObj = parseCommentOutput(reply, persona, {
                 id: replaceCommentId || undefined,
                 modeBadge: payload.perspective.modeBadge,
                 paragraphs,
                 userName: userPersona?.name,
+                swipeId,
             });
 
-            // Apply Lilith-style stat adjustments if enabled for this persona
-            if (isStatModeEnabledFor(persona) && persona.id === userState.activePersona) {
-                if (commentObj.deltaF) updateFavor(commentObj.deltaF);
-                if (commentObj.deltaS) updateSanity(commentObj.deltaS);
+            if (isStatModeEnabledFor(persona)) {
+                if (commentObj.deltaF) updateFavor(commentObj.deltaF, null, persona.id);
+                if (commentObj.deltaS) updateSanity(commentObj.deltaS, null, persona.id);
                 this.ui?.refreshHeaderStats?.();
             }
 
+            let savedObj = commentObj;
             if (replaceCommentId) {
                 replaceFloorComment(targetIndex, replaceCommentId, commentObj);
             } else {
-                addFloorComment(targetIndex, commentObj);
+                savedObj = addFloorComment(targetIndex, commentObj) || commentObj;
             }
 
+            recordRecentPersona(persona.id);
             CommentRenderer.renderFloorById(targetIndex);
-            this.ui?.updateOrbEmotion?.(commentObj.emotion);
-            AudioSys.speak(commentObj.speech, persona.id);
-            this.notify(`${persona.name}（${commentObj.modeBadge}）已发表吐槽`, 'success');
-            return commentObj;
+            if (savedObj.deltaF || savedObj.deltaS) {
+                CommentRenderer.showStatFloatOnFloor(targetIndex, savedObj.id, savedObj.deltaF, savedObj.deltaS);
+                if (persona.id === userState.activePersona) {
+                    this.ui?.showHeaderStatFloat?.(savedObj.deltaF, savedObj.deltaS);
+                }
+            }
+            this.ui?.updateOrbEmotion?.(savedObj.emotion);
+            this.notify(`${persona.name}（${savedObj.modeBadge}）已发表吐槽`, 'success');
+            return savedObj;
         } catch (err) {
+            if (err?.isSoftRefusal) {
+                this.notify(err.message, 'warning');
+                return null;
+            }
             console.error('[Sigea world] triggerFloorComment error:', err);
-            this.notify(`吐槽生成失败：${err.message}`, 'error');
+            if (!isAuto) {
+                this.notify(`吐槽生成失败：${err.message}`, 'error');
+            }
             return null;
         } finally {
+            this.floorInFlight.delete(lockKey);
             this.setBusy(false);
             CommentRenderer.setFloorLoading(targetIndex, false);
         }
     },
 
-    // --- Panel Private Chat (with purified ST story context injection!) ---
-    async sendPanelMessage(text) {
+    // --- In-Thread Bubble Reply (💬 回嘴) ---
+    async replyToFloorComment(mesId, commentId, replyText) {
+        await loadSigeaSeed();
+        const trimmed = String(replyText || '').trim();
+        if (!trimmed) return null;
+
+        const ctx = getSTContext();
+        const chat = ctx?.chat || [];
+        const targetIndex = parseInt(mesId, 10);
+        if (Number.isNaN(targetIndex) || !chat[targetIndex]) return null;
+
+        const allFloorComments = getFloorComments(targetIndex);
+        const parentComment = allFloorComments.find(c => c && c.id === commentId);
+        if (!parentComment) return null;
+
+        const persona = getPersonaById(parentComment.personaId, { strict: true }) || getActivePersona();
+        const userPersona = getUserPersona();
+        const resolved = await resolvePersonaProfile(persona);
+        const cleanTarget = purifyMessage(chat[targetIndex].mes || '', userState);
+        const theaterContext = getEffectiveTheaterContext(persona?.id);
+
+        const limit = Math.max(2, Math.min(12, parseInt(userState.contextMessageLimit, 10) || 6));
+        const contextSlice = userState.injectSTContext !== false
+            ? chat
+                .slice(Math.max(0, targetIndex - limit + 1), targetIndex + 1)
+                .filter(m => m && !m.is_system)
+                .map(m => ({
+                    name: m.is_user ? (ctx.name1 || m.name || 'User') : (m.name || ctx.name2 || 'Char'),
+                    isUser: Boolean(m.is_user),
+                    raw: m.mes || '',
+                    message: purifyMessage(m.mes || '', userState),
+                }))
+                .filter(m => m.message)
+            : [];
+
+        this.setBusy(true);
+        try {
+            const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
+                apiConfig: this.getApiConfig(),
+                taskType: 'bubble_reply',
+                persona,
+                profileText: resolved.text,
+                userPersona,
+                sceneAnchors: extractSceneAnchors(contextSlice),
+                isPresent: false,
+                perspectiveMode: userState.perspectiveMode || 'auto',
+                theaterContext,
+                stChatContext: contextSlice,
+                memoryArchive: userState.memoryArchive || [],
+                targetFloorText: cleanTarget,
+                targetFloorId: targetIndex,
+                parentComment,
+                userInput: trimmed,
+                safetySettings: GOOGLE_SAFETY_FULL,
+            }));
+
+            const parsed = parseCommentOutput(reply, persona, {
+                userName: userPersona?.name,
+            });
+            const combinedReply = [
+                parsed.inner ? `(💭 ${parsed.inner})` : '',
+                parsed.action ? `*${parsed.action}*` : '',
+                parsed.speech,
+            ].filter(Boolean).join('\n');
+
+            addCommentReply(targetIndex, commentId, { role: 'user', text: trimmed });
+            const assistantRec = addCommentReply(targetIndex, commentId, {
+                role: 'assistant',
+                text: combinedReply || parsed.speech,
+                personaName: persona.name,
+                emotion: parsed.emotion,
+            });
+
+            if (isStatModeEnabledFor(persona)) {
+                if (parsed.deltaF) updateFavor(parsed.deltaF, null, persona.id);
+                if (parsed.deltaS) updateSanity(parsed.deltaS, null, persona.id);
+                this.ui?.refreshHeaderStats?.();
+            }
+
+            CommentRenderer.renderFloorById(targetIndex);
+            if (parsed.deltaF || parsed.deltaS) {
+                CommentRenderer.showStatFloatOnFloor(targetIndex, commentId, parsed.deltaF, parsed.deltaS);
+                if (persona.id === userState.activePersona) {
+                    this.ui?.showHeaderStatFloat?.(parsed.deltaF, parsed.deltaS);
+                }
+            }
+            return assistantRec;
+        } catch (err) {
+            CommentRenderer.renderFloorById(targetIndex);
+            if (err?.isSoftRefusal) {
+                this.notify(err.message, 'warning');
+                return null;
+            }
+            this.notify(`追评回复失败：${err.message}`, 'error');
+            return null;
+        } finally {
+            this.setBusy(false);
+        }
+    },
+
+    // --- Panel Private Chat (with purified ST context, theater state, optional quoted comment, & refusal watchdog) ---
+    async sendPanelMessage(text, { quotedComment = null } = {}) {
+        await loadSigeaSeed();
         const trimmed = String(text || '').trim();
         if (!trimmed) return null;
 
         const persona = getActivePersona();
         const userPersona = getUserPersona();
         const resolved = await resolvePersonaProfile(persona);
+        const theaterContext = getEffectiveTheaterContext(persona?.id);
 
         const injectSt = userState.injectSTContext !== false;
         const limit = Math.max(2, Math.min(20, parseInt(userState.contextMessageLimit, 10) || 8));
@@ -470,32 +802,38 @@ export const assistantManager = {
         const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
 
         const historySnapshot = [...panelChatHistory];
-        panelChatHistory.push({ role: 'user', content: trimmed, ts: Date.now() });
+        const userDisplay = quotedComment
+            ? `> [引用第 #${quotedComment.mesId ?? '?'} 楼 · ${quotedComment.personaName || persona.name}]: ${String(quotedComment.speech || '').slice(0, 80)}\n${trimmed}`
+            : trimmed;
+        const pendingUserRec = { role: 'user', content: userDisplay, ts: Date.now() };
+        panelChatHistory.push(pendingUserRec);
         saveChat();
         this.ui?.renderChatMessages?.();
 
-        const payload = buildKunlunRequestPayload({
-            apiConfig: this.getApiConfig(),
-            taskType: 'panel_chat',
-            persona,
-            profileText: resolved.text,
-            userPersona,
-            sceneAnchors,
-            isPresent: presence.present,
-            perspectiveMode: userState.perspectiveMode || 'auto',
-            stChatContext,
-            memoryArchive: userState.memoryArchive || [],
-            innerWorldSummary,
-            extraWorldbookContext,
-            panelHistory: historySnapshot,
-            userInput: trimmed,
-            safetySettings: GOOGLE_SAFETY_FULL,
-        });
-
         this.setBusy(true);
         try {
-            const rawReply = await this.executeApiRequest(payload);
-            const parsed = parseCommentOutput(rawReply, persona, {
+            const { reply, payload } = await this.callWithRefusalWatchdog((attempt) => buildKunlunRequestPayload({
+                apiConfig: this.getApiConfig(),
+                taskType: 'panel_chat',
+                persona,
+                profileText: resolved.text,
+                userPersona,
+                sceneAnchors,
+                isPresent: presence.present,
+                perspectiveMode: userState.perspectiveMode || 'auto',
+                theaterContext,
+                // 2nd-stage refusal retry: drop heavy story floors while preserving sceneAnchors & recent panelHistory
+                stChatContext: attempt === 1 ? [] : stChatContext,
+                memoryArchive: userState.memoryArchive || [],
+                innerWorldSummary: attempt === 1 ? '' : innerWorldSummary,
+                extraWorldbookContext: attempt === 1 ? '' : extraWorldbookContext,
+                panelHistory: attempt === 1 ? historySnapshot.slice(-6) : historySnapshot,
+                quotedComment,
+                userInput: trimmed,
+                safetySettings: GOOGLE_SAFETY_FULL,
+            }));
+
+            const parsed = parseCommentOutput(reply, persona, {
                 modeBadge: payload.perspective.modeBadge,
                 userName: userPersona?.name,
             });
@@ -504,10 +842,14 @@ export const assistantManager = {
                 if (parsed.deltaF) updateFavor(parsed.deltaF);
                 if (parsed.deltaS) updateSanity(parsed.deltaS);
                 this.ui?.refreshHeaderStats?.();
+                if (parsed.deltaF || parsed.deltaS) {
+                    this.ui?.showHeaderStatFloat?.(parsed.deltaF, parsed.deltaS);
+                }
             }
 
             const displayBody = [
-                parsed.inner ? `（${parsed.inner}）` : '',
+                parsed.status ? `[🩸 Status: ${parsed.status}]` : '',
+                parsed.inner ? `(💭 ${parsed.inner})` : '',
                 parsed.action ? `*${parsed.action}*` : '',
                 parsed.speech,
             ].filter(Boolean).join('\n');
@@ -520,10 +862,10 @@ export const assistantManager = {
                 ts: Date.now(),
             });
             saveChat();
+            recordRecentPersona(persona.id);
 
             this.ui?.renderChatMessages?.();
             this.ui?.updateOrbEmotion?.(parsed.emotion);
-            AudioSys.speak(parsed.speech, persona.id);
 
             if (panelChatHistory.length >= MAX_HISTORY_TRIGGER) {
                 this.summarizeMemory(false).catch(() => {});
@@ -531,9 +873,65 @@ export const assistantManager = {
 
             return displayBody;
         } catch (err) {
+            // Lossless rollback: remove orphaned pending user message and restore draft + quote banner
+            const idx = panelChatHistory.lastIndexOf(pendingUserRec);
+            if (idx >= 0) {
+                panelChatHistory.splice(idx, 1);
+                saveChat();
+                this.ui?.renderChatMessages?.();
+            }
+            if (typeof document !== 'undefined') {
+                const inputEl = document.getElementById('lilith-chat-input');
+                if (inputEl && !String(inputEl.value || '').trim()) {
+                    inputEl.value = trimmed;
+                }
+            }
+            if (quotedComment) {
+                this.ui?.restorePendingQuote?.(quotedComment);
+            }
+
+            if (err?.isSoftRefusal) {
+                this.notify(err.message, 'warning');
+                return null;
+            }
             console.error('[Sigea world] sendPanelMessage error:', err);
             this.notify(`发送失败：${err.message}`, 'error');
             return null;
+        } finally {
+            this.setBusy(false);
+        }
+    },
+
+    // --- 🔥 Erotic Tension Draft Expansion (瑟瑟魔改) ---
+    async polishEroticDraft(draftText) {
+        await loadSigeaSeed();
+        const raw = String(draftText || '').trim();
+        if (!raw) throw new Error('草稿内容为空');
+
+        const persona = getActivePersona();
+        const userPersona = getUserPersona();
+        const resolved = await resolvePersonaProfile(persona);
+        const theaterContext = getEffectiveTheaterContext(persona?.id);
+        const injectSt = userState.injectSTContext !== false;
+        const stChatContext = injectSt ? getPurifiedChatContext(8, userState) : [];
+        const sceneAnchors = extractSceneAnchors(stChatContext);
+
+        this.setBusy(true);
+        try {
+            const { reply } = await this.callWithRefusalWatchdog((attempt) => buildKunlunRequestPayload({
+                apiConfig: this.getApiConfig(),
+                taskType: 'polish_erotic',
+                persona,
+                profileText: resolved.text,
+                userPersona,
+                sceneAnchors,
+                theaterContext,
+                // 2nd-stage refusal retry: drop heavy story floors while preserving sceneAnchors & fresh roll entropy
+                stChatContext: attempt === 1 ? [] : stChatContext,
+                userInput: raw,
+                safetySettings: GOOGLE_SAFETY_FULL,
+            }));
+            return reply.trim();
         } finally {
             this.setBusy(false);
         }
@@ -579,13 +977,15 @@ export const assistantManager = {
         return null;
     },
 
-    // --- Tactical Toolbox ---
+    // --- Tactical Toolbox (restored kink 3-lines, 80-floor XP report, FP setvar hack) ---
     async runTool(rawToolName, customInput = '') {
+        await loadSigeaSeed();
         const TOOL_ALIASES = {
             '替你回复': '替我回复',
             '催眠洗脑': '催眠暗示指令',
-            '恶作剧推演': '局势推演',
-            '废物体检报告': '人物深度剖析',
+            '局势推演': '恶作剧推演',
+            '废物体检报告': '深度性癖与表现体检报告',
+            '人物深度剖析': '深度性癖与表现体检报告',
         };
         const toolName = TOOL_ALIASES[rawToolName] || rawToolName;
         const persona = getActivePersona();
@@ -593,6 +993,7 @@ export const assistantManager = {
         let customTaskSystem = '';
         let userPrompt = '';
         let isOptionCards = false;
+        let contextLimit = 8;
 
         if (toolName === '局势嘲讽') {
             customTaskSystem = `以「${persona.name}」的口吻，对当前剧情局势和 ${userPersona.name} 的表现做一段辛辣、带个人情绪的点评（120–220 字）。只输出点评正文。`;
@@ -619,28 +1020,34 @@ export const assistantManager = {
 - 【情绪与破绽】：点出对方此刻未说出口的顾虑、软肋或情绪波动点
 - 【我的建议】：给 ${userPersona.name} 一句贴合你人设风格的应对提示`;
             userPrompt = '请分析最近一两楼中在场角色的潜台词、真实动机与玩家可能忽略的盲区。';
-        } else if (toolName === '局势推演') {
+        } else if (toolName === '恶作剧推演') {
             isOptionCards = true;
-            customTaskSystem = `以玩家「${userPersona.name}」的第一人称行动视角，基于当前局势推演 3 条截然不同的下一步行动路线（每条可直接作为行动指令输入酒馆）：
-1. [强攻/破局] （主动打破僵局或施加压迫感）
-2. [试探/套话] （不动声色地探听情报或试探底线）
-3. [越界/升温] （极具亲密张力或大胆越界的险招）`;
-            userPrompt = '请基于近期剧情生成三条行动路线。';
+            customTaskSystem = `以玩家「${userPersona.name}」的第一人称行动视角，基于当前局势推演 3 条风格反差极强的下一步行动指令（每条 50–130 字，可直接作为输入发给酒馆推进剧情，禁止说教与古风套词）：
+严格按以下 3 行输出：
+1. [作死 / 越界R18] （大胆挑衅、踩线升温、直接把张力拉爆的险招）
+2. [稳健推进] （顺势控场、自然推进剧情与关系的扎实选择）
+3. [恶趣味 / 癖好拉满] （坏心眼捉弄、精准戳中对方反差或癖好的恶趣味玩法）`;
+            userPrompt = '请基于近期剧情生成三条鲜明对比的行动路线。';
         } else if (toolName === '强制福利事件') {
             isOptionCards = true;
-            customTaskSystem = `请以玩家「${userPersona.name}」第一人称视角，顺着当前场景与在场成年角色自然触发一段高张力、具象细腻的亲密/福利意外桥段（120–240 字，可直接填入输入框推进剧情）。严禁使用古风艳情套词与说教，直接输出剧情正文。`;
+            customTaskSystem = `请以玩家「${userPersona.name}」第一人称视角，顺着当前场景与在场成年角色自然触发一段高张力、具象细腻的亲密/福利意外桥段（140–260 字，可直接填入输入框推进剧情）。严禁使用古风艳情套词与说教，直接输出剧情正文。`;
             userPrompt = '请顺应当前场景直接写出一段可发送的剧情推进文本。';
         } else if (toolName === '催眠暗示指令') {
             if (!customInput.trim()) return { type: 'cancelled' };
             customTaskSystem = '你是 SillyTavern 指令转换器。将用户的剧情微调/暗示意图转为一条精炼、可直接生效的 [System Note: ...] 隐藏导演指令（中文或双语），只输出这一条 [System Note: ...] 本身，不要加代码块或多余解释。';
             userPrompt = `意图：${customInput.trim()}`;
-        } else if (toolName === '人物深度剖析') {
-            customTaskSystem = `请严格保持「${persona.name}」的性格与说话口吻，结合最近聊天记录，写一份简明犀利的观察评估：
-【观察对象】${userPersona.name}
-【行为倾向与偏好】...
-【当前局面优势与隐患】...
-【${persona.name}的私下评价】...`;
-            userPrompt = '请结合最近的互动记录，输出这份观察报告。';
+        } else if (toolName === '深度性癖与表现体检报告') {
+            contextLimit = 80;
+            const serial = `SG-${String(Math.floor(1000 + Math.random() * 9000))}`;
+            customTaskSystem = `请严格保持「${persona.name}」的性格、观察视角与说话口吻，深度扫描上方所有已挂载的历史剧情记录，为 ${userPersona.name} 出具一份犀利、带私人情绪的【深度性癖与表现体检报告】。
+严格包含以下固定栏目：
+【📋 深度性癖与表现体检报告 · 编号 ${serial}】
+- **观察对象**：${userPersona.name}
+- **嗜好暴露度**：（结合历史记录中反复出现的交互偏好、关注部位、关系张力给出精准侧写与百分比）
+- **惯用套路拆穿**：（点破他最常用来试探、掌控或推拉对方的招数）
+- **高危破绽**：（指出最容易让他失控、动摇或被反向拿捏的软肋）
+- **伴生私密评语**：（以「${persona.name}」的真实口吻收尾点评）`;
+            userPrompt = '请深度扫描最近历史剧情记录，输出完整的编号体检报告。';
         } else {
             return null;
         }
@@ -648,7 +1055,7 @@ export const assistantManager = {
         const reply = await this.callRawTaskPrompt(userPrompt, {
             taskType: 'tool',
             customTaskSystem,
-            contextLimit: toolName === '人物深度剖析' ? 16 : 8,
+            contextLimit,
         });
 
         if (toolName === '催眠暗示指令') {
@@ -684,7 +1091,105 @@ export const assistantManager = {
         return { type: 'report', toolName, text: reply.trim() };
     },
 
-    // --- Fate Points Gacha (Preserved) ---
+    // --- Unobtrusive Dynamic Cortex Pool (🧠 大脑皮层 — default OFF, visible-only, non-intrusive) ---
+    async generateDynamicPool({ force = false } = {}) {
+        await loadSigeaSeed();
+        if (this.dynamicPoolInFlight) return null;
+        if (!force) {
+            if (userState.enableDynamicPool !== true) return null;
+            if (typeof document !== 'undefined' && document.hidden) return null;
+            if (this.ui?.isLocked) return null;
+            if (!String(this.getApiConfig()?.apiKey || '').trim()) return null;
+        }
+
+        const persona = getActivePersona();
+        const count = Math.max(2, Math.min(4, parseInt(userState.dynamicPoolCount, 10) || 3));
+        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的日常伴生碎碎念或轻量互动小插曲。
+要求：
+- 严格返回合法 JSON 数组，每项格式：{"type":"dialogue"|"moment","text":"简短中文内容(20-70字)","emotion":"${EMOTION_LIST.join('|')}"}
+- 禁止生成任何限时考核、惩罚或锁屏内容；语言自然贴合角色本色。`;
+
+        this.dynamicPoolInFlight = true;
+        try {
+            const reply = await this.callRawTaskPrompt(
+                `请生成 ${count} 条伴生碎碎念 JSON 数组。`,
+                {
+                    taskType: 'dynamic_pool',
+                    customTaskSystem,
+                    contextLimit: 12,
+                    silentBusy: !force,
+                }
+            );
+            const start = reply.indexOf('[');
+            const end = reply.lastIndexOf(']');
+            const jsonStr = start !== -1 && end !== -1 ? reply.slice(start, end + 1) : reply;
+            const parsed = JSON.parse(jsonStr);
+            if (!Array.isArray(parsed)) throw new Error('皮层输出格式非数组');
+
+            const items = parsed
+                .filter(it => it && typeof it.text === 'string' && it.text.trim())
+                .slice(0, 6)
+                .map(it => ({
+                    type: it.type === 'moment' ? 'moment' : 'dialogue',
+                    text: it.text.trim(),
+                    emotion: EMOTION_LIST.includes(String(it.emotion || '').toLowerCase())
+                        ? String(it.emotion).toLowerCase()
+                        : 'normal',
+                    ts: Date.now(),
+                }));
+
+            userState.dynamicPool = {
+                lastGenerated: Date.now(),
+                items,
+            };
+            saveState();
+            this.ui?.renderCortexSnapshot?.();
+            if (force) this.notify(`大脑皮层已重构 ${items.length} 条碎碎念。`, 'success');
+            return items;
+        } catch (err) {
+            if (force) {
+                this.notify(`皮层构思失败：${err.message}`, 'error');
+            } else {
+                console.warn('[Sigea world] Background dynamic pool skipped:', err.message);
+            }
+            return null;
+        } finally {
+            this.dynamicPoolInFlight = false;
+        }
+    },
+
+    triggerGentleCortexEvent() {
+        const persona = getActivePersona();
+        // 18% chance of lucky_money (+15~50 FP) when dynamic pool is enabled — strictly non-intrusive
+        if (userState.enableDynamicPool === true && Math.random() < 0.18) {
+            const gain = 15 + Math.floor(Math.random() * 36);
+            userState.fatePoints = (Number(userState.fatePoints) || 0) + gain;
+            saveState();
+            this.ui?.updateFP?.(userState.fatePoints);
+            this.notify(`${persona.name} 顺手替你拾到了一笔零碎命运点数（+${gain} FP）`, 'success');
+            return;
+        }
+
+        const poolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
+        if (userState.enableDynamicPool === true && poolItems.length > 0) {
+            const pick = poolItems[Math.floor(Math.random() * poolItems.length)];
+            if (pick?.text) {
+                this.ui?.updateOrbEmotion?.(pick.emotion || 'normal');
+                this.notify(`${persona.name}：${pick.text}`, 'info');
+                return;
+            }
+        }
+
+        if (!userState.hideAvatar) {
+            const dialogues = Array.isArray(persona.idleDialogues) && persona.idleDialogues.length > 0
+                ? persona.idleDialogues
+                : [`${persona.name} 正在静静注视着当前局势。`];
+            const line = dialogues[Math.floor(Math.random() * dialogues.length)];
+            this.notify(`${persona.name}：${line}`, 'info');
+        }
+    },
+
+    // --- Fate Points Gacha ---
     gachaSystem: {
         calculateTiers(count) {
             const results = [];
@@ -722,7 +1227,7 @@ export const assistantManager = {
             const customTaskSystem = `你是西吉亚与幻想世界命运盲盒生成器。根据给定的阶位清单生成对应数量的道具（武器装备、炼金魔药、魔法饰品、一次性卷轴、战技手札、成人情趣炼金道具或特殊服饰）。
 要求：
 - 严格匹配阶位强度；凡阶为日常物品，史诗/半神阶必须具备鲜明规则级效果。
-- 禁用修仙网文词（丹药/法宝/灵宝/神功），一律使用魔药/炼金造物/魔装/战技手札等自然奇幻命名。
+- 禁用修仙网文词，一律使用魔药/炼金造物/魔装/战技手札等自然奇幻命名。
 - 严格只返回 JSON 数组：[{"name":"名称","desc":"类别：[类型] | 效果与细节描写"}]`;
 
             let items;
@@ -742,7 +1247,6 @@ export const assistantManager = {
                     desc: parsed[idx]?.desc || '铭文磨损，尚待鉴定。',
                 }));
             } catch (err) {
-                // Refund on API failure
                 userState.fatePoints += totalCost;
                 saveState();
                 throw err;
@@ -766,7 +1270,7 @@ export const assistantManager = {
         },
     },
 
-    // --- Luker Background-Aware Idle Heartbeat ---
+    // --- Luker Background-Aware Idle Heartbeat (Strictly pauses when document.hidden) ---
     startHeartbeat() {
         this.stopHeartbeat();
         if (typeof document === 'undefined') return;
@@ -789,19 +1293,29 @@ export const assistantManager = {
         if (typeof document !== 'undefined' && document.hidden) return;
         this.heartbeatTimer = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
+            if (this.ui?.isLocked) return;
             this.heartbeatCounter += 1;
 
-            const idleMs = Date.now() - this.lastActivityTime;
-            if (idleMs > 180000 && !this.isIdleTriggered && !userState.hideAvatar) {
-                this.isIdleTriggered = true;
-                const persona = getActivePersona();
-                const dialogues = Array.isArray(persona.idleDialogues) && persona.idleDialogues.length > 0
-                    ? persona.idleDialogues
-                    : [`${persona.name} 正在静静注视着当前局势。`];
-                const line = dialogues[Math.floor(Math.random() * dialogues.length)];
-                this.notify(`${persona.name}：${line}`, 'info');
+            // Optional Dynamic Cortex Pool refresh (strictly visible + enabled + idle)
+            if (userState.enableDynamicPool === true && !this.isBusy && !this.dynamicPoolInFlight) {
+                const intervalMs = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60 * 1000;
+                const lastGen = Number(userState.dynamicPool?.lastGenerated) || 0;
+                if (Date.now() - lastGen >= intervalMs) {
+                    this.generateDynamicPool({ force: false }).catch(() => {});
+                }
             }
-        }, 5000);
+
+            const idleMs = Date.now() - this.lastActivityTime;
+            if (idleMs > 180000 && !this.isIdleTriggered) {
+                this.isIdleTriggered = true;
+                const chance = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80));
+                if (userState.enableDynamicPool === true && Math.random() * 100 < chance) {
+                    this.triggerGentleCortexEvent();
+                } else if (!userState.hideAvatar) {
+                    this.triggerGentleCortexEvent();
+                }
+            }
+        }, 10000);
     },
 
     pauseHeartbeatTimer() {

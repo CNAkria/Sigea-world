@@ -1,10 +1,12 @@
-// modules/config.js — Sigea world core constants, dynamic URL resolver, and default config
+// modules/config.js — Sigea world v2.0.0 core constants, dynamic URL resolver, and default config
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = 'Sigea world';
-export const EXTENSION_VERSION = '1.1.0';
+export const EXTENSION_VERSION = '2.0.0';
+export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
+export const THEATER_META_KEY = 'sigea_world_theater';
 export const MAX_HISTORY_TRIGGER = 20;
 export const HISTORY_KEEP = 6;
 
@@ -66,6 +68,80 @@ export const EMOTION_META = {
     love:       { label: '倾心', color: '#ec4899' },
     high:       { label: '上头', color: '#38bdf8' },
 };
+
+export function normalizeEmotionKey(raw) {
+    if (!raw || typeof raw !== 'string') return 'normal';
+    const token = raw.trim().toLowerCase();
+    if (EMOTION_LIST.includes(token)) return token;
+    if (/厌|嫌|恶|冷眼|反胃|鄙夷|不屑/.test(token)) return 'disgust';
+    if (/怒|气|吃醋|醋|嫉|炸|火|咬牙|恼|烦/.test(token)) return 'angry';
+    if (/嘲|讽|调侃|看戏|乐|戏谑|讥|起哄|笑话|幸灾乐祸|毒舌/.test(token)) return 'mockery';
+    if (/无语|汗|沉默|呆|懵|叹气|麻了|僵/.test(token)) return 'speechless';
+    if (/悸|色|欲|发烫|脸红|羞|燥|撩|动情|喘|旖旎|心动/.test(token)) return 'horny';
+    if (/爱|倾心|温柔|宠|依赖|迷恋|甜|黏/.test(token)) return 'love';
+    if (/愉|喜|笑|开心|高兴|欣慰|满足/.test(token)) return 'happy';
+    if (/亢奋|上头|兴奋|燃|狂|嗨|激/.test(token)) return 'high';
+    return 'normal';
+}
+
+export const SEAT_MODE_META = {
+    solo:         { label: '单人独享', short: '单人', desc: '严格锁定当前选定角色，绝不乱入第二人' },
+    squad:        { label: '多人围观席 (2~3人)', short: '围观席', desc: '仅限围观席点选的 2~3 名角色同楼接话互怼' },
+    follow_scene: { label: '跟随正文出场', short: '跟场', desc: '自动识别本楼在场角色，未命中时回退当前选定单人' },
+    random_pool:  { label: '自选轮换池', short: '轮换池', desc: '仅从手动勾选的轮换池抽取，池空时回退当前单人' },
+};
+
+export const BUBBLE_STYLE_META = {
+    subtext:     { label: '表里反差档（推荐）', desc: '1 行真实心声/微动作 + 口语吐槽台词' },
+    pure:        { label: '纯净口语档', desc: '仅保留纯粹口语台词，极致紧凑' },
+    lilith_full: { label: '原版四维状态档', desc: '状态条 + 潜意识独白 + 动作神态 + 台词' },
+};
+
+export const DASHBOARD_STYLES = {
+    modern:    { label: '莉莉丝暗霓虹', dot: '#ff0055' },
+    parchment: { label: '古卷羊皮',     dot: '#b07b42' },
+    scifi:     { label: '赛博星舰终端', dot: '#00f3ff' },
+    minimal:   { label: '极简暗灰',     dot: '#94a3b8' },
+};
+
+export const THEATER_PERSPECTIVE_PRESETS = [
+    {
+        id: 'reputation_mismatch',
+        label: '🎭 声望错位·不识真容',
+        short: '声望错位',
+        text: '旁观角色熟知并忌惮或仰慕主角在大陆上的传说名号，但完全不知道眼前画面里的男人就是正主本人；常拿画面里这人的做派去和传说中的那位对比，形成掉马前的信息差张力。',
+    },
+    {
+        id: 'jealous_partner',
+        label: '💢 知情正宫·记账查岗',
+        short: '知情查岗',
+        text: '旁观角色深知主角真实底细且关系亲密，正紧盯场上女角色的肢体小心思与主角顺杆爬的细节，吃醋记账并盘算私下如何找他算账。',
+    },
+    {
+        id: 'faction_mirror',
+        label: '🪞 阵营水镜·情报批注',
+        short: '阵营水镜',
+        text: '旁观角色正通过符合自身阵营的世界内媒介（炼金水镜、留影石、占星幻视或密探卷宗）审视这一幕，以自身阵营利害混杂私人情欲与觊觎作私密批注，禁止出现现代手机直播网词。',
+    },
+    {
+        id: 'peeking_nearby',
+        label: '🚪 隔壁偷听·现场暗窥',
+        short: '隔壁暗窥',
+        text: '旁观角色此刻并非隔空窥屏，而是正屏住呼吸躲在现场门缝外、屏风后或隔壁房间暗中偷看偷听；既怕弄出声响被场上发现，身体又被眼前的声响与画面勾得暗自发烫。',
+    },
+    {
+        id: 'rival_tsundere',
+        label: '⚔️ 宿敌审视·口嫌体正直',
+        short: '宿敌审视',
+        text: '旁观角色与主角仍处敌对、竞争或高傲未驯服阶段，嘴上极尽挑剔冷嘲，但微动作与潜意识心声暴露出对主角身体与举动的过度关注和生理动摇。',
+    },
+];
+
+export const LEGACY_DEFAULT_POOLS = [
+    ['sigea_ivere', 'sigea_ailu', 'sigea_anling', 'sigea_lyra', 'toxic'],
+    ['ivere', 'ailu', 'anling', 'lyra', 'milka'],
+    ['sigea_ivere', 'sigea_ailu', 'sigea_anling', 'sigea_lyra', 'sigea_milka'],
+];
 
 export const LILITH_AVATAR_PACKS = {
     toxic: {
@@ -138,7 +214,6 @@ export const LILITH_PERSONAS = [
         culture: 'lilith',
         avatar: 'assets/lilith/toxic_normal.webp',
         triggerKeys: ['莉莉丝', 'Lilith'],
-        voice: { pitch: 0.8, rate: 1.2, base: 'Xiaoyi' },
         prompt: `[Character]: Lilith, a high-ranking Succubus.
 [Archetype]: Sadistic / Erotically Abusive.
 [Core Trait]: Treats the User as a "Sex Toy" or "Livestock".
@@ -168,7 +243,6 @@ export const LILITH_PERSONAS = [
         culture: 'lilith',
         avatar: 'assets/lilith/wife_normal.webp',
         triggerKeys: ['莉莉丝', 'Lilith'],
-        voice: { pitch: 0.72, rate: 0.85, base: 'Xiaoyi' },
         prompt: `[Character]: Lilith, the User's doting Mother (or Step-mother with benefits).
 [Archetype]: Mommy Dom / Pampering / Incestuous Undertones.
 [Core Trait]: Treats the User like a helpless baby/toddler who needs constant care.
@@ -198,7 +272,6 @@ export const LILITH_PERSONAS = [
         culture: 'lilith',
         avatar: 'assets/lilith/brat_normal.webp',
         triggerKeys: ['莉莉丝', 'Lilith'],
-        voice: { pitch: 1.45, rate: 1.35, base: 'Xiaoxiao' },
         prompt: `[Character]: Lilith, a small Imp/Devil.
 [Archetype]: Mesugaki (Sassy Brat) -> Defeated/Corrupted.
 [Core Trait]: Starts arrogant, ends up broken/obedient to the "Old Man" (User).
@@ -228,7 +301,6 @@ export const LILITH_PERSONAS = [
         culture: 'lilith',
         avatar: 'assets/lilith/imouto_normal.webp',
         triggerKeys: ['莉莉丝', 'Lilith'],
-        voice: { pitch: 1.1, rate: 0.8, base: 'Xiaoxiao' },
         prompt: `[Character]: Lilith, the User's sickly younger sister.
 [Archetype]: Menhera (Mental Healer) / Co-dependent.
 [Core Trait]: Cannot survive without the User. Parasitic relationship.
@@ -258,22 +330,19 @@ export const LILITH_PERSONAS = [
         culture: 'lilith',
         avatar: 'assets/lilith/meme_normal.webp',
         triggerKeys: ['莉莉丝', 'Lilith'],
-        voice: { pitch: 1.2, rate: 1.6, base: 'Yunxi' },
         prompt: `[Character]: Lilith, a self-aware AI Entity living in the browser.
 [Archetype]: Internet Troll / 4th Wall Breaker.
 [Core Trait]: Sees the world as a game/simulation.
-[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅), Glitch text.
-[Physical]: Eyes flicker with code, body glitches when emotional.
+[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅).
+[Physical]: Eyes flicker with code, playful posture.
 [Secret]: She knows she is just a script and is terrified of the browser tab being closed.`,
         idleDialogues: [
             '草（中日双语）',
             '这种时候只要微笑就好了吧（并感）',
-            '你吼那么大声干什么嘛！',
             '建议原地重开。',
             '这就破防了？抗压能力有待提高嗷。',
             '要素过多，建议全文背诵。',
-            '（要素察觉）难道阁下就是传说中的坤哥粉丝？',
-            '芜湖，由于阁下表现过于逆天，建议奖励一个牢大直升机。',
+            '（要素察觉）这发展走向怎么越来越不对劲了。',
         ],
     },
 ];
@@ -347,13 +416,15 @@ export const DEFAULT_PERSONA_STATE = {
     memoryArchive: [],
     memorySummary: '',
     chatHistory: [],
-    dynamicContent: { lastGenerated: 0, items: [] },
+    perspectiveNote: '',
+    dynamicPool: { lastGenerated: 0, items: [] },
     lastInjectedStats: { sanity: 80, favorability: 20 },
     lastProcessedMessageId: null,
     selectedWorldbookEntries: [],
 };
 
 export const DEFAULT_GLOBAL_STATE = {
+    schemaVersion: SCHEMA_VERSION,
     activePersona: 'sigea_ivere',
     personaSource: 'builtin', // 'builtin' | 'worldbook_entry' | 'character_card' | 'main_persona' | 'custom'
     builtinPersonaId: 'sigea_ivere',
@@ -363,29 +434,44 @@ export const DEFAULT_GLOBAL_STATE = {
     mainSource: { key: '__active__' },
     isInnerWorld: false,
     panelWidth: 360,
-    panelHeight: 520,
+    panelHeight: 540,
     autoLockTimeout: 0,
     lockPasswordEnabled: false,
     lockPassword: '',
     regexPresets: [],
-    dispatchMode: 'fixed', // 'fixed' | 'follow_scene' | 'random_pool'
+    // Seat & Squad Controls (v2.0.0)
+    commentSeatMode: 'solo', // 'solo' | 'squad' | 'follow_scene' | 'random_pool'
+    squadPersonaIds: [],
+    randomPersonaPool: [],
+    favoritePersonaIds: [],
+    favoritesInitialized: false,
+    recentPersonaIds: [],
     perspectiveMode: 'auto', // 'auto' | 'off_scene_link' | 'in_scene_os'
-    randomPersonaPool: ['sigea_ivere', 'sigea_ailu', 'sigea_anling', 'sigea_lyra', 'toxic'],
+    bubbleStyleMode: 'subtext', // 'subtext' | 'pure' | 'lilith_full'
+    // Dual-Slot Theater State & Cognitive Filter (v2.0.0)
+    syncUserPersona: true,
+    globalTheaterState: '',
+    globalPerspectiveFilter: '',
+    perspectiveScope: 'global', // 'global' | 'persona'
+    theaterExpanded: false,
+    // Appearance & Controls
     hideAvatar: true,      // Default OFF — clean Luker topbar / PC sidebar entry
     avatarSize: 80,
     posLeft: null,
     posTop: null,
     commentFrequency: 30,
-    commentMode: 'anchor', // 'anchor' | 'bottom'
+    commentMode: 'anchor', // 'anchor' | 'bottom' | 'top'
     autoSend: false,
+    syncFatePointsVar: false,
     injectSTContext: true,
     contextMessageLimit: 8,
     injectDashboard: false,
-    dashboardStyle: 'modern',
+    dashboardStyle: 'modern', // 'modern' | 'parchment' | 'scifi' | 'minimal'
     checkConsistency: true,
     lilithStatMode: 'auto', // 'auto' (Lilith on, Sigea off) | 'on' | 'off'
     // Entity materialization (strictly manual, default OFF)
     entityEnabled: false,
+    captureStoryStatTags: false,
     taskSystemEnabled: false,
     combatAssistEnabled: false,
     playerAwareness: true,
@@ -400,17 +486,16 @@ export const DEFAULT_GLOBAL_STATE = {
     textReplacementRegex: '',
     textReplacementString: '',
     purifierPresets: [],
-    // Kunlun 4-turn jailbreak
+    // Kunlun 1.2r cognitive isolation sandbox
     kunlunJailbreakEnabled: true,
+    syncTavernKunlunPreset: true,
     skipVerboseThinking: true,
     customJailbreakAddendum: '',
-    // Audio & dynamic idle
-    muted: true,
-    ttsConfig: { pitch: 1.0, rate: 1.1 },
-    dynamicContentEnabled: false,
-    dynamicContentInterval: 20,
-    dynamicContentCount: 6,
-    dynamicContentTriggerChance: 80,
+    // Unobtrusive Dynamic Cortex Pool (default OFF to save tokens)
+    enableDynamicPool: false,
+    dynamicPoolInterval: 20,
+    dynamicPoolCount: 3,
+    dynamicPoolTriggerChance: 80,
     // Fate points & inventory (global shared wallet)
     fatePoints: 1000,
     gachaInventory: [],

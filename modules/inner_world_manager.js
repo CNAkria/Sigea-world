@@ -176,13 +176,12 @@ export const InnerWorldManager = {
                         </div>
                     </div>
                     
-                    <!-- 样式快捷切换 (仅点点) -->
+                    <!-- 样式快捷切换 (4套官方皮肤) -->
                     <div class="dash-style-switcher">
-                        <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝粉" style="background:var(--l-main);"></div>
-                        <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="羊皮卷轴" style="background:#8b4513;"></div>
-                        <div class="style-dot ${styleMode === 'ink' ? 'active' : ''}" data-style="ink" title="水墨风" style="background:#000;"></div>
-                        <div class="style-dot ${styleMode === 'terminal' ? 'active' : ''}" data-style="terminal" title="赛博终端" style="background:#00ff41;"></div>
-                        <div class="style-dot ${styleMode === 'industrial' ? 'active' : ''}" data-style="industrial" title="工业极简" style="background:#bd00ff;"></div>
+                        <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝暗霓虹" style="background:var(--l-main);"></div>
+                        <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="古卷羊皮" style="background:#b07b42;"></div>
+                        <div class="style-dot ${styleMode === 'scifi' ? 'active' : ''}" data-style="scifi" title="赛博星舰终端" style="background:#00f3ff;"></div>
+                        <div class="style-dot ${styleMode === 'minimal' ? 'active' : ''}" data-style="minimal" title="极简暗灰" style="background:#94a3b8;"></div>
                     </div>
                 </div>
                 
@@ -497,11 +496,10 @@ export const InnerWorldManager = {
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:8px;">
                 <span style="font-size:10px; color:#666; font-family:'Share Tech Mono';">VIEW_THEME: ${styleMode.toUpperCase()}</span>
                 <div class="dash-style-switcher">
-                    <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝粉" style="background:var(--l-main);"></div>
-                    <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="羊皮卷轴" style="background:#8b4513;"></div>
-                    <div class="style-dot ${styleMode === 'ink' ? 'active' : ''}" data-style="ink" title="水墨风" style="background:#000;"></div>
-                    <div class="style-dot ${styleMode === 'terminal' ? 'active' : ''}" data-style="terminal" title="赛博终端" style="background:#00ff41;"></div>
-                    <div class="style-dot ${styleMode === 'industrial' ? 'active' : ''}" data-style="industrial" title="工业极简" style="background:#bd00ff;"></div>
+                    <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝暗霓虹" style="background:var(--l-main);"></div>
+                    <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="古卷羊皮" style="background:#b07b42;"></div>
+                    <div class="style-dot ${styleMode === 'scifi' ? 'active' : ''}" data-style="scifi" title="赛博星舰终端" style="background:#00f3ff;"></div>
+                    <div class="style-dot ${styleMode === 'minimal' ? 'active' : ''}" data-style="minimal" title="极简暗灰" style="background:#94a3b8;"></div>
                 </div>
             </div>
         ` : '';

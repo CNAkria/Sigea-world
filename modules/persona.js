@@ -1,4 +1,4 @@
-// modules/persona.js — Unified catalog (41 Sigea built-ins + 5 original Lilith + Worldbook imports + Custom personas)
+// modules/persona.js — Unified catalog (423 Sigea built-ins + 5 Lilith + Worldbook imports + Custom) with strict seat isolation
 
 import {
     LILITH_PERSONAS,
@@ -10,13 +10,18 @@ import { userState, saveState } from './storage.js';
 import { smartTruncateProfile, normalizeBookName } from './worldbook_bridge.js';
 
 let sigeaSeedCache = [];
+let seedLoaded = false;
 let seedLoadPromise = null;
 
+export function isSigeaSeedLoaded() {
+    return seedLoaded;
+}
+
 /**
- * Load built-in 41 Sigea seed personas from assets/sigea_seed.json (browser fetch or Node fs fallback).
+ * Load built-in Sigea seed personas from assets/sigea_seed.json (browser fetch or Node fs fallback).
  */
 export async function loadSigeaSeed() {
-    if (sigeaSeedCache.length > 0) return sigeaSeedCache;
+    if (seedLoaded && sigeaSeedCache.length > 0) return sigeaSeedCache;
     if (seedLoadPromise) return seedLoadPromise;
 
     seedLoadPromise = (async () => {
@@ -31,6 +36,8 @@ export async function loadSigeaSeed() {
                             ...item,
                             source: 'sigea',
                         }));
+                        seedLoaded = true;
+                        initDefaultFavoritesIfNeeded();
                         return sigeaSeedCache;
                     }
                 }
@@ -48,17 +55,63 @@ export async function loadSigeaSeed() {
                             ...item,
                             source: 'sigea',
                         }));
+                        seedLoaded = true;
+                        initDefaultFavoritesIfNeeded();
                         return sigeaSeedCache;
                     }
                 }
             }
         } catch (err) {
             console.warn('[Sigea world] Failed to load sigea_seed.json:', err);
+        } finally {
+            seedLoaded = true;
+            seedLoadPromise = null;
         }
         return sigeaSeedCache;
     })();
 
     return seedLoadPromise;
+}
+
+/**
+ * Initialize default favorite personas once if empty (active + ash + jinyu + milka when present).
+ */
+export function initDefaultFavoritesIfNeeded() {
+    if (userState.favoritesInitialized === true) return;
+    if (Array.isArray(userState.favoritePersonaIds) && userState.favoritePersonaIds.length > 0) {
+        userState.favoritesInitialized = true;
+        return;
+    }
+
+    const all = getAllPersonas();
+    const ids = [];
+    const pushIfExists = (targetId) => {
+        if (!targetId || ids.includes(targetId)) return;
+        if (all.some(p => p.id === targetId) || String(targetId).startsWith('src_')) {
+            ids.push(targetId);
+        }
+    };
+
+    if (userState.activePersona) pushIfExists(userState.activePersona);
+
+    // Match ash (艾什), jinyu (瑾瑜), milka (蜜尔卡) by id or canonical Chinese name
+    const matchByHint = (idHints, nameHints) => {
+        const hit = all.find(p =>
+            idHints.includes(String(p.id || '').toLowerCase()) ||
+            nameHints.includes(String(p.name || '').trim())
+        );
+        if (hit) pushIfExists(hit.id);
+    };
+
+    matchByHint(['ash', 'sigea_ash', 'sigea_wb_f8a7487b'], ['艾什']);
+    matchByHint(['jinyu', 'sigea_jinyu', 'sigea_wb_8132d70a'], ['瑾瑜', '金羽']);
+    matchByHint(['milka', 'sigea_milka', 'sigea_wb_5e086eac', 'sigea_wb_0388aaf0'], ['蜜尔卡', '米尔卡']);
+
+    if (ids.length > 0) {
+        userState.favoritePersonaIds = ids;
+        userState.favoritesInitialized = true;
+        saveState();
+    }
 }
 
 export function getAllPersonas() {
@@ -121,6 +174,28 @@ export function buildVirtualPersona(id) {
 }
 
 /**
+ * Safe placeholder wrapper when a requested persona ID is not yet loaded or absent.
+ * Preserves the exact original ID and NEVER overwrites userState.activePersona.
+ */
+export function makePlaceholderPersona(id) {
+    const safeId = String(id || 'unknown');
+    return {
+        id: safeId,
+        name: safeId,
+        title: '角色载入中',
+        group: '占位',
+        source: 'placeholder',
+        emoji: '✦',
+        color: '#94a3b8',
+        culture: 'west_fantasy',
+        avatar: FALLBACK_AVATAR,
+        triggerKeys: [],
+        fallbackProfile: '',
+        isPlaceholder: true,
+    };
+}
+
+/**
  * Effective persona id for the currently selected persona source.
  */
 export function getSourceTargetId() {
@@ -130,18 +205,141 @@ export function getSourceTargetId() {
     return userState.builtinPersonaId || userState.activePersona || 'sigea_ivere';
 }
 
-export function getPersonaById(id) {
-    if (id && String(id).startsWith('src_')) {
-        const v = buildVirtualPersona(id);
+/**
+ * Look up any persona across all 5 sources.
+ * When an ID is missing, returns null (strict: true) or a placeholder preserving the original ID
+ * rather than substituting an unrelated character or mutating userState.activePersona.
+ */
+export function getPersonaById(id, { strict = false } = {}) {
+    if (!id) {
+        return strict ? null : (getAllPersonas()[0] || LILITH_PERSONAS[0]);
+    }
+    const key = String(id);
+    if (key.startsWith('src_')) {
+        const v = buildVirtualPersona(key);
         if (v) return v;
     }
     const all = getAllPersonas();
-    if (!id) return all[0] || LILITH_PERSONAS[0];
-    return all.find(p => p.id === id) || all[0] || LILITH_PERSONAS[0];
+    const found = all.find(p => p.id === key);
+    if (found) return found;
+    return strict ? null : makePlaceholderPersona(key);
 }
 
+/**
+ * Resolve the currently active persona safely without ever mutating userState.activePersona.
+ */
 export function getActivePersona() {
-    return getPersonaById(userState.activePersona);
+    const targetId = userState.activePersona || 'sigea_ivere';
+    const strictFound = getPersonaById(targetId, { strict: true });
+    if (strictFound) return strictFound;
+    if (!seedLoaded) {
+        return makePlaceholderPersona(targetId);
+    }
+    // Seed loaded but saved ID no longer exists (e.g., deleted custom persona): safe read-only fallback
+    return getAllPersonas()[0] || LILITH_PERSONAS[0];
+}
+
+// --- Favorites (★) & Squad (2~3) Helpers ---
+
+export function isFavoritePersona(id) {
+    return Array.isArray(userState.favoritePersonaIds) && userState.favoritePersonaIds.includes(id);
+}
+
+export function toggleFavoritePersona(id) {
+    if (!id) return false;
+    const list = Array.isArray(userState.favoritePersonaIds) ? [...userState.favoritePersonaIds] : [];
+    const idx = list.indexOf(id);
+    let added = false;
+    if (idx >= 0) {
+        list.splice(idx, 1);
+    } else {
+        list.push(id);
+        added = true;
+    }
+    userState.favoritePersonaIds = list;
+    userState.favoritesInitialized = true;
+    saveState();
+    return added;
+}
+
+export function getFavoritePersonas() {
+    const ids = Array.isArray(userState.favoritePersonaIds) ? userState.favoritePersonaIds : [];
+    const out = [];
+    const seen = new Set();
+    for (const id of ids) {
+        if (!id || seen.has(id)) continue;
+        const p = getPersonaById(id, { strict: true });
+        if (p) {
+            seen.add(id);
+            out.push(p);
+        }
+    }
+    return out;
+}
+
+export function getRecentPersonas(limit = 8) {
+    const ids = Array.isArray(userState.recentPersonaIds) ? userState.recentPersonaIds : [];
+    const out = [];
+    const seen = new Set();
+    for (const id of ids) {
+        if (!id || seen.has(id)) continue;
+        const p = getPersonaById(id, { strict: true });
+        if (p) {
+            seen.add(id);
+            out.push(p);
+        }
+        if (out.length >= limit) break;
+    }
+    return out;
+}
+
+export function isSquadPersona(id) {
+    return Array.isArray(userState.squadPersonaIds) && userState.squadPersonaIds.includes(id);
+}
+
+export function getSquadSlotIndex(id) {
+    if (!Array.isArray(userState.squadPersonaIds)) return -1;
+    return userState.squadPersonaIds.indexOf(id);
+}
+
+export function toggleSquadPersona(id) {
+    if (!id) return { ok: false, reason: 'empty' };
+    const list = Array.isArray(userState.squadPersonaIds) ? [...userState.squadPersonaIds] : [];
+    const idx = list.indexOf(id);
+    if (idx >= 0) {
+        list.splice(idx, 1);
+        userState.squadPersonaIds = list;
+        saveState();
+        return { ok: true, action: 'removed', list };
+    }
+    if (list.length >= 3) {
+        return { ok: false, reason: 'full', list };
+    }
+    list.push(id);
+    userState.squadPersonaIds = list;
+    saveState();
+    return { ok: true, action: 'added', list };
+}
+
+export function removeSquadPersona(id) {
+    if (!Array.isArray(userState.squadPersonaIds)) return;
+    userState.squadPersonaIds = userState.squadPersonaIds.filter(x => x !== id);
+    saveState();
+}
+
+export function getSquadPersonas() {
+    const ids = Array.isArray(userState.squadPersonaIds) ? userState.squadPersonaIds.slice(0, 3) : [];
+    const out = [];
+    const seen = new Set();
+    for (const id of ids) {
+        if (!id || seen.has(id)) continue;
+        const p = getPersonaById(id, { strict: true });
+        if (p) {
+            seen.add(id);
+            out.push(p);
+        }
+    }
+    return out;
 }
 
 /**
@@ -181,6 +379,68 @@ export function getGroupedPersonas() {
         .map(([group, items]) => ({ group, items }));
 }
 
+const MONOGRAM_PALETTE = [
+    '#ff2e7a', '#00e5ff', '#a855f7', '#f59e0b', '#10b981',
+    '#f43f5e', '#38bdf8', '#f97316', '#ec4899', '#22d3ee',
+    '#8b5cf6', '#34d399',
+];
+const GENERIC_COLORS = new Set(['', '#d4a853', '#94a3b8', '#38bdf8']);
+const monogramCache = new Map();
+
+function hashStringDeterministic(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function pickMonogramChar(persona) {
+    const raw = String(persona?.name || persona?.id || '?').trim();
+    const cleaned = raw.replace(/^[\s【\[「『（(《<✦✧★☆·\-—]+/, '').trim();
+    if (!cleaned) return '✦';
+    const cnMatch = cleaned.match(/[\u4e00-\u9fff]/);
+    if (cnMatch) return cnMatch[0];
+    return cleaned[0].toUpperCase();
+}
+
+/**
+ * Generate a deterministic high-contrast circular SVG Data-URI monogram badge for personas
+ * without a dedicated portrait image (eliminates 382 characters sharing the default fallback image).
+ */
+export function buildMonogramAvatarDataUri(persona) {
+    const idKey = String(persona?.id || persona?.name || 'unknown');
+    const char = pickMonogramChar(persona);
+    const rawColor = String(persona?.color || '').trim().toLowerCase();
+    const hash = hashStringDeterministic(idKey);
+    const accent = (/^#[0-9a-f]{6}$/i.test(rawColor) && !GENERIC_COLORS.has(rawColor))
+        ? rawColor
+        : MONOGRAM_PALETTE[hash % MONOGRAM_PALETTE.length];
+
+    const cacheKey = `${idKey}|${char}|${accent}`;
+    if (monogramCache.has(cacheKey)) return monogramCache.get(cacheKey);
+
+    const safeChar = char.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const gradId = `g${hash.toString(36)}`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">`
+        + `<defs><radialGradient id="${gradId}" cx="35%" cy="30%" r="72%">`
+        + `<stop offset="0%" stop-color="${accent}" stop-opacity="0.42"/>`
+        + `<stop offset="68%" stop-color="#121420" stop-opacity="0.96"/>`
+        + `<stop offset="100%" stop-color="#08090f" stop-opacity="1"/>`
+        + `</radialGradient></defs>`
+        + `<circle cx="48" cy="48" r="46" fill="url(#${gradId})" stroke="${accent}" stroke-width="3"/>`
+        + `<circle cx="48" cy="48" r="41" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="1"/>`
+        + `<text x="50%" y="53%" dominant-baseline="middle" text-anchor="middle" `
+        + `font-family="Microsoft YaHei, PingFang SC, Noto Sans SC, sans-serif" font-size="42" font-weight="700" `
+        + `fill="#f8fafc" style="letter-spacing:0">${safeChar}</text></svg>`;
+
+    const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    monogramCache.set(cacheKey, uri);
+    return uri;
+}
+
 export function getPersonaAvatarUrl(persona, emotion = 'normal') {
     if (!persona) return resolveAssetUrl(FALLBACK_AVATAR);
     if (persona.source === 'lilith') {
@@ -189,7 +449,89 @@ export function getPersonaAvatarUrl(persona, emotion = 'normal') {
         const rel = pack[emotion] || pack.normal || FALLBACK_AVATAR;
         return resolveAssetUrl(rel);
     }
-    return resolveAssetUrl(persona.avatar || FALLBACK_AVATAR);
+    const rawAvatar = String(persona.avatar || '').trim();
+    if (!rawAvatar || rawAvatar === FALLBACK_AVATAR || rawAvatar.endsWith('114514.webp')) {
+        return buildMonogramAvatarDataUri(persona);
+    }
+    return resolveAssetUrl(rawAvatar);
+}
+
+/**
+ * Compute the deterministic pinned ID for the current src_wb worldbook selection.
+ */
+export function buildPinnedWorldbookId(bookName, uids = []) {
+    const cleanBook = normalizeBookName(bookName || '').replace(/[^\w\u4e00-\u9fff-]+/g, '_') || 'book';
+    const sortedUids = [...new Set((Array.isArray(uids) ? uids : []).map(String).filter(Boolean))].sort();
+    return `wb_pin_${cleanBook}_${sortedUids.join('_') || '0'}`;
+}
+
+/**
+ * If the current active persona is the singleton virtual source 'src_wb' with a valid worldbook + uids,
+ * automatically pin/update a deterministic importedPersonas entry so multiple worldbook characters
+ * can be starred or added to the squad without overwriting each other.
+ */
+export function pinCurrentWorldbookSourceIfNeeded(fallbackProfileText = '') {
+    if (userState.activePersona !== 'src_wb') {
+        return userState.activePersona;
+    }
+    const cfg = userState.wbSource || {};
+    const bookName = String(cfg.bookName || '').trim();
+    const uids = Array.isArray(cfg.uids) ? [...new Set(cfg.uids.map(String).filter(Boolean))] : [];
+    if (!bookName || uids.length === 0) {
+        return 'src_wb';
+    }
+
+    const pinnedId = buildPinnedWorldbookId(bookName, uids);
+    const displayName = String(cfg.displayName || '世界书角色').trim() || '世界书角色';
+    const normBook = normalizeBookName(bookName);
+    const hash = hashStringDeterministic(pinnedId);
+    const color = MONOGRAM_PALETTE[hash % MONOGRAM_PALETTE.length];
+
+    const list = Array.isArray(userState.importedPersonas) ? [...userState.importedPersonas] : [];
+    const idx = list.findIndex(p => p.id === pinnedId);
+    const existing = idx >= 0 ? list[idx] : {};
+
+    const record = {
+        ...existing,
+        id: pinnedId,
+        name: displayName,
+        title: `世界书 · ${normBook || bookName}`,
+        group: '世界书导入',
+        source: 'imported',
+        emoji: '📖',
+        color: existing.color || color,
+        culture: existing.culture || 'west_fantasy',
+        wbBookName: bookName,
+        bookBaseName: normBook,
+        entryUids: uids,
+        entryCommentPrefixes: [displayName],
+        triggerKeys: [...new Set([displayName, ...(Array.isArray(existing.triggerKeys) ? existing.triggerKeys : [])])],
+        avatar: cfg.avatar || existing.avatar || FALLBACK_AVATAR,
+        fallbackProfile: fallbackProfileText
+            ? smartTruncateProfile(fallbackProfileText, 6500)
+            : (existing.fallbackProfile || ''),
+    };
+
+    if (idx >= 0) list[idx] = record;
+    else list.push(record);
+
+    userState.importedPersonas = list;
+    saveState();
+    return pinnedId;
+}
+
+/**
+ * Return the ID that represents the current selection for ★ favorite / squad status indicators
+ * (maps active valid src_wb to its deterministic wb_pin_ ID without side effects).
+ */
+export function getCurrentPinCandidateId() {
+    if (userState.activePersona === 'src_wb') {
+        const cfg = userState.wbSource || {};
+        if (cfg.bookName && Array.isArray(cfg.uids) && cfg.uids.length > 0) {
+            return buildPinnedWorldbookId(cfg.bookName, cfg.uids);
+        }
+    }
+    return userState.activePersona;
 }
 
 /**
@@ -296,8 +638,6 @@ export function getLilithDynamicPrompt(persona, f = 20, s = 80) {
 /**
  * Check if a persona appears actively in the target purified floor text.
  * Original Lilith personas are always 4th-wall observers (present: false).
- * A single casual offhand mention by someone else (score <= 4 without speaker tag or dialogue/action cue)
- * will NOT falsely trigger in-scene mode; requires direct speech/action cue or score >= 6.
  */
 export function isPersonaPresentInText(persona, cleanText) {
     if (!persona || !cleanText || persona.source === 'lilith') {
@@ -331,7 +671,6 @@ export function isPersonaPresentInText(persona, cleanText) {
         const isAscii = /^[A-Za-z0-9\s.'\-]+$/.test(key);
         if (isAscii && key.length < 3) continue;
 
-        // Direct B1 speaker or inner-thought tag gets immediate strong hit
         if (text.includes(`[${key}]`) || text.includes(`（${key}心声：`)) {
             score += 20;
             directCue = true;
@@ -387,7 +726,7 @@ export function isPersonaPresentInText(persona, cleanText) {
 }
 
 /**
- * For dispatchMode = 'follow_scene': pick the most prominent Sigea/imported/custom character in the floor.
+ * For commentSeatMode = 'follow_scene': pick the most prominent Sigea/imported/custom character in the floor.
  */
 export function detectSceneSpeaker(cleanText) {
     if (!cleanText) return null;
@@ -406,31 +745,60 @@ export function detectSceneSpeaker(cleanText) {
 }
 
 /**
- * Resolve which persona should comment based on dispatchMode ('fixed' | 'follow_scene' | 'random_pool').
+ * Strict persona seat resolver for v2.0.0:
+ * - solo (default): 100% locked to activePersona (zero wild strangers)
+ * - squad: strictly ONLY user-selected 2~3 members in squadPersonaIds (never strangers)
+ * - follow_scene: match active floor speaker, fallback to activePersona
+ * - random_pool: strictly ONLY user-checked randomPersonaPool, fallback to activePersona if pool empty
  */
-export function pickDispatchPersona(cleanText, overrideId = null) {
+export function pickDispatchPersonas(cleanText, { overrideId = null, seatModeOverride = null } = {}) {
     if (overrideId) {
-        return getPersonaById(overrideId);
+        const p = getPersonaById(overrideId, { strict: true }) || getActivePersona();
+        return { mode: 'solo', personas: [p] };
     }
 
-    const mode = userState.dispatchMode || 'fixed';
+    const mode = seatModeOverride || userState.commentSeatMode || 'solo';
+
+    if (mode === 'squad') {
+        const squad = getSquadPersonas();
+        if (squad.length >= 2) {
+            return { mode: 'squad', personas: squad.slice(0, 3) };
+        }
+        const active = getActivePersona();
+        if (squad.length === 1 && squad[0].id !== active.id) {
+            return { mode: 'squad', personas: [squad[0], active] };
+        }
+        return { mode: 'solo', personas: [squad[0] || active] };
+    }
+
     if (mode === 'follow_scene') {
         const detected = detectSceneSpeaker(cleanText);
-        if (detected) return detected;
-        return getActivePersona();
+        return { mode: 'follow_scene', personas: [detected || getActivePersona()] };
     }
 
     if (mode === 'random_pool') {
-        const all = getAllPersonas();
-        const validIds = new Set(all.map(p => p.id));
-        const pool = (Array.isArray(userState.randomPersonaPool) ? userState.randomPersonaPool : [])
-            .filter(id => validIds.has(id));
-        const sourcePool = pool.length > 0 ? pool : all.map(p => p.id);
-        const chosenId = sourcePool[Math.floor(Math.random() * sourcePool.length)];
-        return getPersonaById(chosenId);
+        const poolIds = Array.isArray(userState.randomPersonaPool) ? userState.randomPersonaPool : [];
+        const valid = [];
+        for (const id of poolIds) {
+            const p = getPersonaById(id, { strict: true });
+            if (p) valid.push(p);
+        }
+        if (valid.length === 0) {
+            return { mode: 'random_pool', personas: [getActivePersona()] };
+        }
+        const chosen = valid[Math.floor(Math.random() * valid.length)];
+        return { mode: 'random_pool', personas: [chosen] };
     }
 
-    return getActivePersona();
+    return { mode: 'solo', personas: [getActivePersona()] };
+}
+
+/**
+ * Single-persona convenience wrapper (backward compatible).
+ */
+export function pickDispatchPersona(cleanText, overrideId = null) {
+    const res = pickDispatchPersonas(cleanText, { overrideId });
+    return res.personas[0] || getActivePersona();
 }
 
 /**
@@ -566,6 +934,15 @@ export function deleteUserPersona(id) {
         if (Array.isArray(userState.randomPersonaPool)) {
             userState.randomPersonaPool = userState.randomPersonaPool.filter(x => x !== id);
         }
+        if (Array.isArray(userState.squadPersonaIds)) {
+            userState.squadPersonaIds = userState.squadPersonaIds.filter(x => x !== id);
+        }
+        if (Array.isArray(userState.favoritePersonaIds)) {
+            userState.favoritePersonaIds = userState.favoritePersonaIds.filter(x => x !== id);
+        }
+        if (Array.isArray(userState.recentPersonaIds)) {
+            userState.recentPersonaIds = userState.recentPersonaIds.filter(x => x !== id);
+        }
         if (userState.activePersona === id) {
             userState.activePersona = sigeaSeedCache[0]?.id || 'toxic';
         }
@@ -597,7 +974,6 @@ export function compressImageFileToDataUrl(file, size = 256) {
                     resolve(String(reader.result));
                     return;
                 }
-                // Center-crop square
                 const minSide = Math.min(img.width, img.height);
                 const sx = (img.width - minSide) / 2;
                 const sy = (img.height - minSide) / 2;

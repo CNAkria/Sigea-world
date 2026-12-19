@@ -1,11 +1,13 @@
-// modules/ui_manager.js — Original Lilith panel layout (#lilith-wrapper-cn) restored for Sigea world.
-// All sub-interactions are inline blocks inside the panel; there are no secondary popups.
+// modules/ui_manager.js — Sigea world v2.0.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
     EXTENSION_VERSION,
     DEFAULT_EXCLUSION_TAGS,
-    GACHA_CONFIG,
+    SEAT_MODE_META,
+    BUBBLE_STYLE_META,
+    DASHBOARD_STYLES,
+    THEATER_PERSPECTIVE_PRESETS,
     resolveAssetUrl,
 } from './config.js';
 import {
@@ -15,13 +17,31 @@ import {
     panelChatHistory,
     switchPersonaState,
     getSTContext,
+    getChatTheaterState,
+    setChatTheaterState,
+    setGlobalTheaterDefault,
+    getEffectiveTheaterContext,
+    setPerspectiveFilter,
+    recordRecentPersona,
 } from './storage.js';
 import {
     getActivePersona,
+    getPersonaById,
     getPersonaAvatarUrl,
     getBuiltinGroups,
     getBuiltinPersonas,
+    getAllPersonas,
     getSourceTargetId,
+    getFavoritePersonas,
+    isFavoritePersona,
+    toggleFavoritePersona,
+    getSquadPersonas,
+    isSquadPersona,
+    getSquadSlotIndex,
+    toggleSquadPersona,
+    removeSquadPersona,
+    pinCurrentWorldbookSourceIfNeeded,
+    getCurrentPinCandidateId,
     saveCustomPersona,
     deleteUserPersona,
     compressImageFileToDataUrl,
@@ -34,7 +54,6 @@ import {
     clearWorldbookCache,
     getUserPersona,
     listCharacterCards,
-    characterThumbUrl,
     listUserPersonas,
 } from './worldbook_bridge.js';
 import {
@@ -45,9 +64,9 @@ import {
 } from './purifier.js';
 import { assistantManager } from './assistant_manager.js';
 import { substituteMacros } from './jailbreak.js';
+import { CommentRenderer, formatRichText } from './comment_renderer.js';
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
-import { AudioSys } from './audio.js';
 import { UpdateManager } from './update_manager.js';
 
 const containerId = 'lilith-wrapper-cn';
@@ -75,7 +94,7 @@ function $id(id) {
 }
 
 /**
- * Two-tap confirmation (replaces window.confirm, which Android WebView may silently block).
+ * Two-tap confirmation (Android WebView safe, avoids native modal dialogs).
  */
 function armConfirm(btn, armedText, onConfirm) {
     if (!btn) return;
@@ -106,6 +125,15 @@ function personaAccentStyle(persona) {
     return `--l-ui-border:${c}; --l-ui-shadow:${c}80;`;
 }
 
+function findLatestCommentableFloorId() {
+    const ctx = getSTContext();
+    const chat = ctx?.chat || [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i] && !chat[i].is_user && !chat[i].is_system) return i;
+    }
+    return chat.length > 0 ? chat.length - 1 : -1;
+}
+
 export const UIManager = {
     isLocked: false,
     lastActivity: Date.now(),
@@ -115,6 +143,8 @@ export const UIManager = {
     wbBooksCache: [],
     wbEntriesCache: [],
     builtinFilter: { group: '__all__', query: '' },
+    quotedFloorComment: null,
+    _customAvatarDraft: '',
 
     async init() {
         if (typeof document === 'undefined') return;
@@ -132,7 +162,7 @@ export const UIManager = {
         if (typeof document === 'undefined') return;
         [containerId, backdropId, 'sigea-world-drawer', 'sigea-world-wand-btn', 'sigea-world-settings', 'lilith-lock-overlay']
             .forEach(id => $id(id)?.remove());
-        document.querySelectorAll('.sigea-floor-trigger-btn, .sigea-world-comment-card, .sigea-embedded-dashboard-container').forEach(el => el.remove());
+        document.querySelectorAll('.sigea-floor-trigger-btn, .sigea-floor-summon-btn, .sw-summon-bar, .sigea-world-comment-card, .sigea-embedded-dashboard-container').forEach(el => el.remove());
         if (this.viewportCleanup) { this.viewportCleanup(); this.viewportCleanup = null; }
         if (this.lockTimer) { clearInterval(this.lockTimer); this.lockTimer = null; }
     },
@@ -187,6 +217,18 @@ export const UIManager = {
         node.querySelector('#sw-st-open-panel')?.addEventListener('click', () => this.openModal());
         node.querySelector('#sw-st-manual-comment')?.addEventListener('click', () => assistantManager.manualComment());
         node.querySelector('#sw-st-check-update')?.addEventListener('click', () => UpdateManager.checkUpdate(false));
+
+        node.querySelector('#sw-st-seat-mode')?.addEventListener('change', (e) => {
+            this.setSeatMode(e.target.value);
+        });
+        node.querySelector('#sw-st-bubble-style')?.addEventListener('change', (e) => {
+            userState.bubbleStyleMode = e.target.value;
+            saveState();
+            const cfgSel = $id('cfg-bubble-style');
+            if (cfgSel) cfgSel.value = userState.bubbleStyleMode;
+            CommentRenderer.renderAllFloors();
+        });
+
         const freq = node.querySelector('#sw-st-comment-freq');
         freq?.addEventListener('input', () => {
             userState.commentFrequency = parseInt(freq.value, 10) || 0;
@@ -196,25 +238,62 @@ export const UIManager = {
             const cv = $id('cfg-freq-val'); if (cv) cv.textContent = userState.commentFrequency;
             saveState();
         });
+
+        node.querySelector('#sw-st-inject-dash')?.addEventListener('change', (e) => this.syncDashboardInjection(e.target.checked));
+        node.querySelector('#sw-st-dash-style')?.addEventListener('change', (e) => {
+            userState.dashboardStyle = e.target.value;
+            saveState();
+            const cfgDash = $id('cfg-dash-style');
+            if (cfgDash) cfgDash.value = userState.dashboardStyle;
+            this.injectEmbeddedDashboard();
+        });
+
+        // Live Purifier RegEx Sandbox Tester
+        node.querySelector('#sw-st-purify-run')?.addEventListener('click', () => {
+            const sample = node.querySelector('#sw-st-purify-sample')?.value || '';
+            const outEl = node.querySelector('#sw-st-purify-output');
+            if (!outEl) return;
+            if (!sample.trim()) {
+                outEl.textContent = '（请先输入测试文本）';
+                return;
+            }
+            const purified = purifyMessage(sample, userState);
+            outEl.textContent = purified || '（净化后为空字符串）';
+        });
+
+        node.querySelector('#sw-st-dynamic-pool')?.addEventListener('change', (e) => {
+            userState.enableDynamicPool = e.target.checked;
+            saveState();
+            const c = $id('cfg-dynamic-pool'); if (c) c.checked = userState.enableDynamicPool;
+        });
+
         node.querySelector('#sw-st-show-orb')?.addEventListener('change', (e) => {
             userState.hideAvatar = !e.target.checked;
             const c = $id('cfg-hide-avatar'); if (c) c.checked = userState.hideAvatar;
             this.updateAvatarStyle();
             saveState();
         });
-        node.querySelector('#sw-st-inject-dash')?.addEventListener('change', (e) => this.syncDashboardInjection(e.target.checked));
+
         node.querySelector('#sw-st-entity-enabled')?.addEventListener('change', async (e) => {
             if (e.target.checked) {
                 userState.entityEnabled = true;
                 saveState();
                 const res = await EntityManager.updateWorldbook();
-                this.showToast(res === 'success' ? '实体化条目已写入当前世界书' : `实体化状态：${res}`);
+                this.showToast(res === 'success' ? '实体化 9 模块条目已写入当前世界书' : `实体化状态：${res}`);
             } else {
                 await EntityManager.disableEntity();
                 this.showToast('实体化已关闭，已清理注入条目');
             }
             const c = $id('cfg-entity-enabled'); if (c) c.checked = userState.entityEnabled === true;
         });
+
+        node.querySelector('#sw-st-clear-all-comments')?.addEventListener('click', (e) => {
+            armConfirm(e.currentTarget, '再点一次确认清空本局全部吐槽', () => {
+                const n = CommentRenderer.clearAllChatComments();
+                this.showToast(`已清空本局全部楼层吐槽（共 ${n} 条）`, 'success');
+            });
+        });
+
         this.syncSettingsDrawerValues();
     },
 
@@ -223,6 +302,10 @@ export const UIManager = {
         if (!root) return;
         const ver = root.querySelector('#sw-st-version');
         if (ver) ver.textContent = `v${UpdateManager.localVersion || EXTENSION_VERSION}`;
+        const seat = root.querySelector('#sw-st-seat-mode');
+        if (seat) seat.value = userState.commentSeatMode || 'solo';
+        const bub = root.querySelector('#sw-st-bubble-style');
+        if (bub) bub.value = userState.bubbleStyleMode || 'subtext';
         const freq = root.querySelector('#sw-st-comment-freq');
         if (freq) freq.value = String(userState.commentFrequency ?? 30);
         const fv = root.querySelector('#sw-st-freq-val');
@@ -231,6 +314,10 @@ export const UIManager = {
         if (orb) orb.checked = userState.hideAvatar === false;
         const dash = root.querySelector('#sw-st-inject-dash');
         if (dash) dash.checked = Boolean(userState.injectDashboard);
+        const dStyle = root.querySelector('#sw-st-dash-style');
+        if (dStyle) dStyle.value = userState.dashboardStyle || 'modern';
+        const dyn = root.querySelector('#sw-st-dynamic-pool');
+        if (dyn) dyn.checked = userState.enableDynamicPool === true;
         const ent = root.querySelector('#sw-st-entity-enabled');
         if (ent) ent.checked = userState.entityEnabled === true;
     },
@@ -246,18 +333,15 @@ export const UIManager = {
         wrapper.style.left = `${userState.posLeft ?? 100}px`;
         wrapper.style.top = `${userState.posTop ?? 100}px`;
         let targetWidth = userState.panelWidth || 360;
-        let targetHeight = userState.panelHeight || 520;
+        let targetHeight = userState.panelHeight || 540;
         if (window.innerWidth < 600) {
-            targetWidth = Math.min(targetWidth, window.innerWidth * 0.9);
-            targetHeight = Math.min(targetHeight, window.innerHeight * 0.7);
+            targetWidth = Math.min(targetWidth, window.innerWidth * 0.92);
+            targetHeight = Math.min(targetHeight, window.innerHeight * 0.74);
         }
         wrapper.style.width = `${targetWidth}px`;
 
         const avatar = document.createElement('div');
         avatar.id = avatarId;
-        const ring = document.createElement('div');
-        ring.className = 'lilith-avatar-ring';
-        avatar.appendChild(ring);
 
         const panel = document.createElement('div');
         panel.id = panelId;
@@ -265,21 +349,19 @@ export const UIManager = {
         panel.style.height = `${targetHeight}px`;
         ['mousedown', 'touchstart', 'click'].forEach(evt => panel.addEventListener(evt, e => e.stopPropagation()));
 
-        const muteIcon = AudioSys.muted ? '🔇' : '🔊';
         const ctx = getSTContext();
         const userName = ctx?.name1 || '用户';
 
         panel.innerHTML = `
             <div class="lilith-panel-header">
                 <span class="lilith-title">Sigea world <span style="font-size:10px; color:var(--l-cyan);">v${esc(UpdateManager.localVersion || EXTENSION_VERSION)}</span><span class="sw-title-sub" id="sw-title-sub">…</span></span>
-                <div style="display:flex; align-items:center; gap:10px; padding:5px; flex-shrink:0;">
+                <div style="display:flex; align-items:center; gap:8px; padding:4px 2px; flex-shrink:0;">
                     <span id="lilith-world-toggle" title="虚空核心" style="cursor:pointer; font-size:18px; padding:4px; display:inline-block;">${userState.isInnerWorld ? '🌟' : '👁️'}</span>
-                    <span id="lilith-mute-btn" title="语音开关" style="cursor:pointer; font-size:18px; padding:4px; display:inline-block;">${muteIcon}</span>
-                    <div id="sw-stat-box" style="text-align:right; line-height:1; margin-left:4px;">
+                    <div id="sw-stat-box" style="position:relative; text-align:right; line-height:1.1; margin-left:2px;">
                         <div class="stat-row" style="color:#ff0055">好感 <span id="favor-val">${userState.favorability}</span></div>
                         <div class="stat-row" style="color:#00e5ff">理智 <span id="sanity-val">${userState.sanity}</span></div>
                     </div>
-                    <span id="lilith-panel-close-btn" title="关闭面板" style="cursor:pointer; font-size:18px; padding:4px 2px 4px 8px; display:inline-block; color:#ff5577; font-weight:bold;">✕</span>
+                    <span id="lilith-panel-close-btn" title="关闭面板" style="cursor:pointer; font-size:18px; padding:4px 2px 4px 6px; display:inline-block; color:#ff5577; font-weight:bold;">✕</span>
                 </div>
             </div>
             <div class="scan-line-bg"></div>
@@ -293,11 +375,56 @@ export const UIManager = {
             </div>
             <div class="lilith-content-area" style="${userState.isInnerWorld ? 'display:none;' : ''}">
                 <div id="page-chat" class="lilith-page active">
+                    <div id="sw-fav-dock" class="sw-fav-dock"></div>
+                    <div id="sw-seat-bar" class="sw-seat-bar"></div>
+                    <div id="sw-theater-bar" class="sw-theater-bar ${userState.theaterExpanded ? 'expanded' : ''}">
+                        <div id="sw-theater-summary" class="sw-theater-summary">
+                            <span id="sw-theater-summary-text" class="sw-theater-summary-text">🎬 剧场态势与视角预设（未设置）</span>
+                            <span id="sw-theater-chevron">▾</span>
+                        </div>
+                        <div class="sw-theater-body">
+                            <div class="sw-theater-slot">
+                                <div class="sw-theater-slot-head">
+                                    <span>槽位 A · 当前世界线与主角态势</span>
+                                    <span id="sw-theater-scope-badge" style="color:#94a3b8; font-weight:normal;">本局聊天独立</span>
+                                </div>
+                                <textarea id="sw-theater-slot-a" class="sw-theater-textarea" placeholder="例如：希恩已是威震大陆的破晓者之主，全大陆闻名但几乎无人见过真容，当前正微服行动；或注明当前处于现代线..."></textarea>
+                                <div class="sw-theater-controls">
+                                    <label style="display:flex; align-items:center; gap:4px; margin:0; cursor:pointer;">
+                                        <input type="checkbox" id="sw-sync-user-persona" ${userState.syncUserPersona !== false ? 'checked' : ''} style="width:auto; margin:0;">
+                                        <span>同步酒馆主控人设描述</span>
+                                    </label>
+                                    <div style="display:flex; gap:4px;">
+                                        <button type="button" id="sw-theater-set-global" class="sw-theater-mini-btn">设为全局默认</button>
+                                        <button type="button" id="sw-theater-clear-a" class="sw-theater-mini-btn">清空</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="sw-theater-slot">
+                                <div class="sw-theater-slot-head">
+                                    <span>槽位 B · 旁观角色认知滤镜与窥探媒介</span>
+                                    <select id="sw-persp-scope" style="width:auto; padding:1px 4px; font-size:10px; background:#000; color:#e9d5ff; border:1px solid #5b21b6; border-radius:3px;">
+                                        <option value="global" ${userState.perspectiveScope !== 'persona' ? 'selected' : ''}>跟随全局</option>
+                                        <option value="persona" ${userState.perspectiveScope === 'persona' ? 'selected' : ''}>绑定当前角色专属</option>
+                                    </select>
+                                </div>
+                                <textarea id="sw-theater-slot-b" class="sw-theater-textarea" placeholder="选择下方预设胶囊，或手写当前观察媒介与信息差边界..."></textarea>
+                                <div class="sw-preset-pills" id="sw-theater-presets">
+                                    ${THEATER_PERSPECTIVE_PRESETS.map(p => `<button type="button" class="sw-preset-pill" data-preset="${esc(p.id)}" title="${esc(p.text)}">${esc(p.label)}</button>`).join('')}
+                                    <button type="button" id="sw-theater-clear-b" class="sw-preset-pill" style="color:#fda4af; border-color:rgba(251,113,133,0.4);">清空</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                     <div id="lilith-chat-history"></div>
                     <div class="lilith-chat-footer">
+                        <div id="sw-quote-banner" class="sw-quote-banner">
+                            <span id="sw-quote-text" class="sw-quote-text"></span>
+                            <button type="button" id="sw-quote-close" class="sw-quote-close" title="取消引用">✕</button>
+                        </div>
                         <div class="lilith-input-row">
                             <button id="lilith-manual-comment-chat" title="强制吐槽最新楼层" style="color:var(--l-cyan);"><i class="fa-solid fa-comment-dots"></i></button>
-                            <button id="lilith-polish-btn" title="润色输入" style="color:#ff0055;"><i class="fa-solid fa-wand-magic-sparkles"></i></button>
+                            <button id="lilith-polish-btn" title="🔥 瑟瑟魔改 / 情欲张力扩写（优先读面板输入，空则读酒馆主输入框）" style="color:#ff3366;">🔥</button>
                             <input type="text" id="lilith-chat-input" placeholder="聊天...">
                             <button id="lilith-chat-send" title="发送"><i class="fa-solid fa-paper-plane"></i></button>
                         </div>
@@ -310,11 +437,11 @@ export const UIManager = {
                     <div class="tools-grid">
                         <button class="tool-btn" data-tool="局势嘲讽">🧠 局势嘲讽</button>
                         <button class="tool-btn" data-tool="找茬模式">⚖️ 找茬模式</button>
-                        <button class="tool-btn" data-tool="恶作剧推演" style="grid-column: span 2; border-color:#ffd700;">🔮 恶作剧推演 (我)</button>
+                        <button class="tool-btn" data-tool="恶作剧推演" style="grid-column: span 2; border-color:#ffd700;">🔮 恶作剧推演 (三线)</button>
                         <button class="tool-btn" data-tool="性癖羞辱">💖 性癖羞辱</button>
-                        <button class="tool-btn" data-tool="强制福利事件" style="border-color:#ff0055">💥 强制福利事件 (我)</button>
-                        <button class="tool-btn" data-tool="催眠洗脑" style="border-color:#bd00ff;">💉 催眠洗脑 (纯指令)</button>
-                        <button class="tool-btn" data-tool="废物体检报告" style="border-color:#ff0055;">📋 废物体检报告</button>
+                        <button class="tool-btn" data-tool="强制福利事件" style="border-color:#ff0055">💥 强制福利事件</button>
+                        <button class="tool-btn" data-tool="催眠洗脑" style="border-color:#bd00ff;">💉 催眠洗脑 (指令)</button>
+                        <button class="tool-btn" data-tool="深度性癖与表现体检报告" style="border-color:#ff0055;">📋 深度体检报告 (80楼)</button>
                         <button class="tool-btn" data-tool="替你回复" style="grid-column: span 2; border-color:#00f3ff;">👻 替你回复 (计费)</button>
                         <button class="tool-btn" data-tool="潜台词与盲区透视" style="grid-column: span 2; border-color:#a78bfa;">🕳️ 潜台词与盲区透视</button>
                     </div>
@@ -330,10 +457,11 @@ export const UIManager = {
                 </div>
                 <div id="page-entity" class="lilith-page">
                     <div class="cfg-group">
-                        <label style="color:#00ff88; font-weight:bold;">🧬 实体化核心控制</label>
-                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用实体化功能</span><input type="checkbox" id="cfg-entity-enabled" ${userState.entityEnabled === true ? 'checked' : ''} style="width:auto;"></div>
+                        <label style="color:#00ff88; font-weight:bold;">🧬 实体化核心控制（9 模块增量保留）</label>
+                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用实体化功能（默认关闭）</span><input type="checkbox" id="cfg-entity-enabled" ${userState.entityEnabled === true ? 'checked' : ''} style="width:auto;"></div>
+                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>被动捕获主正文好感/理智标签</span><input type="checkbox" id="cfg-capture-story-stats" ${userState.captureStoryStatTags === true ? 'checked' : ''} style="width:auto;"></div>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用任务系统</span><input type="checkbox" id="cfg-task-enabled" ${userState.taskSystemEnabled ? 'checked' : ''} style="width:auto;"></div>
-                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用战斗力辅助</span><input type="checkbox" id="cfg-combat-enabled" ${userState.combatAssistEnabled ? 'checked' : ''} style="width:auto;"></div>
+                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用战斗力同调</span><input type="checkbox" id="cfg-combat-enabled" ${userState.combatAssistEnabled ? 'checked' : ''} style="width:auto;"></div>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>唯我感知（仅玩家可见）</span><input type="checkbox" id="cfg-player-aware" ${userState.playerAwareness !== false ? 'checked' : ''} style="width:auto;"></div>
                         <button id="btn-start-entity" class="tool-btn" style="width:100%; border-color:#00ff88; color:#00ff88; height:36px; font-weight:bold; margin-top:10px;">🚀 启动实体化</button>
                         <button id="btn-disable-entity" class="tool-btn" style="width:100%; border-color:#ff0055; color:#ff0055; height:36px; font-weight:bold; margin-top:10px;">🚫 彻底关闭并清理实体化</button>
@@ -345,7 +473,7 @@ export const UIManager = {
                             上次同步理智: <span id="sync-san-val" style="color:#00e5ff;">${userState.lastInjectedStats?.sanity ?? '-'}</span><br>
                             上次同步好感: <span id="sync-fav-val" style="color:#ff0055;">${userState.lastInjectedStats?.favorability ?? '-'}</span>
                         </div>
-                        <button id="btn-force-inject" class="tool-btn" style="width:100%; border-color:#00ff88; color:#00ff88; height:36px; font-weight:bold;">⚡ 立即强制同步世界书</button>
+                        <button id="btn-force-inject" class="tool-btn" style="width:100%; border-color:#00ff88; color:#00ff88; height:36px; font-weight:bold;">⚡ 立即强制增量同步世界书</button>
                     </div>
                     <div class="cfg-group">
                         <label style="color:#00e5ff; font-weight:bold;">📖 附加世界书背景条目</label>
@@ -354,8 +482,8 @@ export const UIManager = {
                         <button id="btn-refresh-worldbook" class="tool-btn" style="width:100%; border-color:#00e5ff; color:#00e5ff; height:30px; margin-top:5px; font-size:11px;">🔍 扫描并刷新可用条目</button>
                     </div>
                     <div style="padding:10px; font-size:11px; color:#888; line-height:1.4; border-top:1px solid #333; margin-top:10px;">
-                        * 默认关闭；仅在你手动开启时向当前角色卡绑定的世界书写入伴生实体条目，关闭即清理。<br>
-                        * 好感或理智变化超过 10 点会自动重写条目。
+                        * 默认关闭；手动开启后写入结构化 9 模块词条，后续触发增量更新时自动保留「基本信息 / 外貌与衣着」，仅重写动态关系与张力段落。<br>
+                        * 好感或理智累计变化 ≥ 10 点自动增量更新；被动捕获标签仅只读解析，绝不改写聊天正文。
                     </div>
                 </div>
                 <div id="page-memory" class="lilith-page">
@@ -376,13 +504,13 @@ export const UIManager = {
                         <div class="fp-display">FP: <span id="gacha-fp-val" class="fp-box">${userState.fatePoints}</span></div>
                     </div>
                     <div style="background:rgba(255,255,255,0.05); padding:8px; margin:5px 0; border:1px dashed #444; display:flex; align-items:center; justify-content:space-between;">
-                        <span style="font-size:10px; color:#aaa;">点数作弊:</span>
+                        <span style="font-size:10px; color:#aaa;">点数调节:</span>
                         <div style="display:flex; gap:5px;">
                             <input type="number" id="manual-fp-input" value="${userState.fatePoints}" style="background:#000; border:1px solid #333; color:var(--l-gold); width:70px; font-size:12px; text-align:center;">
                             <button id="btn-sync-fp" style="background:#333; color:#fff; border:none; font-size:10px; cursor:pointer; padding:2px 8px;">强制修改</button>
                         </div>
                     </div>
-                    <div id="gacha-visual-area" class="gacha-stage"><div style="color:#444; margin-top:50px;">[ 准备好你的灵魂了吗？ ]</div></div>
+                    <div id="gacha-visual-area" class="gacha-stage"><div style="color:#444; margin-top:50px;">[ 准备好抽取命运红线了吗？ ]</div></div>
                     <div id="gacha-item-detail" class="sw-inline-block" style="display:none;"></div>
                     <div class="inventory-area">
                         <div style="font-size:10px; color:var(--l-cyan);">📦 待领取物品</div>
@@ -416,20 +544,26 @@ export const UIManager = {
         $id('sw-config-static').innerHTML = this.buildStaticConfigHtml();
 
         this.bindInternalEvents();
+        this.bindTheaterBarEvents();
         this.bindDrag();
         this.bindResize();
         this.bindEvents();
         this.renderPersonaSourceGroup();
+        this.renderFavoritesDock();
+        this.renderSeatBar();
+        this.syncTheaterBar();
+        this.renderCortexSnapshot();
         this.updatePos();
     },
 
     buildStaticConfigHtml() {
         const cfg = userState.apiConfig || {};
-        const tts = userState.ttsConfig || { pitch: 1.0, rate: 1.1 };
         const presets = PurifierPresets.getAll();
         const excl = Array.isArray(userState.exclusionTags) ? userState.exclusionTags : DEFAULT_EXCLUSION_TAGS;
-        const mode = userState.commentMode || 'random';
+        const mode = userState.commentMode || 'anchor';
         const persp = userState.perspectiveMode || 'auto';
+        const bStyle = userState.bubbleStyleMode || 'subtext';
+        const dStyle = userState.dashboardStyle || 'modern';
         return `
             <div class="cfg-group">
                 <label style="color:var(--l-cyan); font-weight:bold;">🔗 链路注入设置 (Injection)</label>
@@ -442,14 +576,20 @@ export const UIManager = {
             </div>
 
             <div class="cfg-group">
-                <label style="color:#ff0055; font-weight:bold;">💬 吐槽设定 (Interjection)</label>
-                <div style="font-size:10px; color:#888;">吐槽概率: <span id="cfg-freq-val">${userState.commentFrequency ?? 30}</span>%</div>
+                <label style="color:#ff0055; font-weight:bold;">💬 吐槽与气泡设定</label>
+                <div style="font-size:10px; color:#888;">自动吐槽概率: <span id="cfg-freq-val">${userState.commentFrequency ?? 30}</span>%</div>
                 <input type="range" id="cfg-freq" min="0" max="100" step="5" value="${userState.commentFrequency ?? 30}" style="accent-color:#ff0055;">
-                <small style="color:#666; font-size:9px; display:block; margin-top:2px;">0% 时也可点每楼顶栏 💬 按钮手动召唤。</small>
+                <small style="color:#666; font-size:9px; display:block; margin-top:2px;">0% 时仍可点每楼顶栏 💬 或 + 按钮手动召唤；同楼同 Swipe 自动防重。</small>
+                <div style="margin-top:8px;">
+                    <label style="font-size:12px; color:#ccc;">气泡表现档位:</label>
+                    <select id="cfg-bubble-style">
+                        ${Object.entries(BUBBLE_STYLE_META).map(([k, v]) => `<option value="${k}" ${bStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                    </select>
+                </div>
                 <div style="margin-top:8px;">
                     <label style="font-size:12px; color:#ccc;">插入模式:</label>
                     <select id="cfg-comment-mode">
-                        <option value="random" ${mode === 'random' || mode === 'anchor' ? 'selected' : ''}>🤖 AI 自动定位 (段落锚定)</option>
+                        <option value="anchor" ${mode === 'anchor' || mode === 'random' ? 'selected' : ''}>🤖 AI 自动定位 (段落锚定)</option>
                         <option value="bottom" ${mode === 'bottom' ? 'selected' : ''}>⬇️ 始终追加在末尾</option>
                         <option value="top" ${mode === 'top' ? 'selected' : ''}>⬆️ 始终置于顶端</option>
                     </select>
@@ -462,15 +602,14 @@ export const UIManager = {
                         <option value="off" ${userState.lilithStatMode === 'off' ? 'selected' : ''}>全部关闭</option>
                     </select>
                 </div>
-            </div>
-
-            <div class="cfg-group">
-                <label style="color:#00f3ff;">🎛️ 语音调校 (TTS)</label>
-                <div style="font-size:10px; color:#888;">音调 (Pitch): <span id="tts-pitch-val">${tts.pitch}</span></div>
-                <input type="range" id="tts-pitch" min="0.1" max="2.0" step="0.1" value="${tts.pitch}">
-                <div style="font-size:10px; color:#888; margin-top:5px;">语速 (Speed): <span id="tts-rate-val">${tts.rate}</span></div>
-                <input type="range" id="tts-rate" min="0.5" max="2.0" step="0.1" value="${tts.rate}">
-                <button id="tts-test-btn" style="width:100%; margin-top:5px; background:#333; color:#fff; border:none; padding:3px; cursor:pointer; font-size:10px;">🔊 发声测试</button>
+                <label style="display:flex; align-items:center; font-size:11px; color:#ccc; margin-top:8px;">
+                    <input type="checkbox" id="cfg-sync-fp-var" ${userState.syncFatePointsVar === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    替你回复填入时附加 /setvar key=fate_points 同步变量
+                </label>
+                <div class="sw-row" style="margin-top:8px;">
+                    <button id="cfg-clear-latest-comments" class="tool-btn" style="flex:1; border-color:#fb7185; color:#fda4af;">🧹 清空最新楼吐槽</button>
+                    <button id="cfg-clear-all-comments" class="tool-btn" style="flex:1; border-color:#f43f5e; color:#fb7185;">🧹 清空本局全部吐槽</button>
+                </div>
             </div>
 
             <div class="cfg-group" style="border-top:1px dashed #444; margin-top:5px; padding-top:5px;">
@@ -507,9 +646,10 @@ export const UIManager = {
             </div>
 
             <div class="cfg-group">
-                <label style="color:#bd00ff; font-weight:bold;">🔓 昆仑四层握手</label>
-                <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-kunlun-jb" ${userState.kunlunJailbreakEnabled !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">启用四层握手</label>
-                <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-skip-think" ${userState.skipVerboseThinking !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">思考精简</label>
+                <label style="color:#bd00ff; font-weight:bold;">🔓 昆仑 1.2r 认知隔离沙盒</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-kunlun-jb" ${userState.kunlunJailbreakEnabled !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">启用昆仑 1.2r 四层隔离握手</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-kunlun-preset" ${userState.syncTavernKunlunPreset !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">自动同步酒馆当前昆仑预设沙盒层</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-user-persona-cfg" ${userState.syncUserPersona !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">同步酒馆主控人设描述（含楼层吐槽）</label>
                 <div style="margin-top:6px;">
                     <label style="font-size:12px; color:#ccc;">视角模式:</label>
                     <select id="cfg-perspective-mode">
@@ -518,6 +658,25 @@ export const UIManager = {
                         <option value="in_scene_os" ${persp === 'in_scene_os' ? 'selected' : ''}>强制在场当事人心声</option>
                     </select>
                 </div>
+            </div>
+
+            <div class="cfg-group">
+                <label style="color:#a78bfa; font-weight:bold;">🧠 大脑皮层（后台动态构思池）</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#ccc; margin-bottom:6px;">
+                    <input type="checkbox" id="cfg-dynamic-pool" ${userState.enableDynamicPool === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    启用后台构思池（默认关闭，仅前台可见且空闲时运行）
+                </label>
+                <div style="font-size:10px; color:#888;">构思间隔: <span id="cfg-pool-interval-val">${userState.dynamicPoolInterval ?? 20}</span> 分钟</div>
+                <input type="range" id="cfg-pool-interval" min="10" max="60" step="5" value="${userState.dynamicPoolInterval ?? 20}" style="accent-color:#a78bfa;">
+                <div class="sw-row" style="margin-top:6px;">
+                    <span style="font-size:11px; color:#aaa; white-space:nowrap;">每次条数 (2~4):</span>
+                    <input type="number" id="cfg-pool-count" min="2" max="4" value="${userState.dynamicPoolCount ?? 3}" style="max-width:70px;">
+                    <button id="cfg-cortex-run" class="tool-btn" style="flex:1; border-color:#a78bfa; color:#ddd6fe;">⚡ 立即重构皮层</button>
+                </div>
+                <details style="margin-top:6px;">
+                    <summary style="font-size:11px; color:#c4b5fd; cursor:pointer;">🧪 查看皮层快照</summary>
+                    <div id="cfg-cortex-snapshot" class="sw-preview-pre">（尚未生成皮层构思条目）</div>
+                </details>
             </div>
 
             <div class="cfg-group">
@@ -535,7 +694,7 @@ export const UIManager = {
                 </div>
             </div>
             <div class="cfg-group">
-                <label>大脑皮层 (Model)</label>
+                <label>模型通道 (Model)</label>
                 <div style="display:flex; gap:5px;">
                     <input type="text" id="cfg-model" value="${esc(cfg.model || '')}" placeholder="gemini-2.5-flash" style="flex:1;">
                     <button id="cfg-get-models" class="tool-btn" style="width:30px;">↻</button>
@@ -546,7 +705,7 @@ export const UIManager = {
                     <span style="font-size:10px; color:#888;">MaxTokens</span><input type="number" id="cfg-max-tokens" step="256" min="256" max="32768" value="${cfg.maxTokens ?? 4096}">
                 </div>
             </div>
-            <div class="cfg-group"><label>神经密钥 (API Key)</label><input type="password" id="cfg-key" value="${esc(cfg.apiKey || '')}"></div>
+            <div class="cfg-group"><label>独立密钥 (API Key)</label><input type="password" id="cfg-key" value="${esc(cfg.apiKey || '')}"></div>
             <div class="cfg-group"><label>接口地址 (Endpoint)</label><input type="text" id="cfg-url" value="${esc(cfg.baseUrl || 'https://generativelanguage.googleapis.com')}"></div>
             <div class="cfg-group">
                 <label>连接协议</label>
@@ -561,6 +720,12 @@ export const UIManager = {
                 <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
                     <label style="display:flex; align-items:center; margin:0; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-hide-avatar" ${userState.hideAvatar !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">隐藏悬浮球</label>
                     <label style="display:flex; align-items:center; margin:0; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-auto-send" ${userState.autoSend ? 'checked' : ''} style="width:auto; margin-right:5px;">自动发送</label>
+                </div>
+                <div style="margin-bottom:8px;">
+                    <label style="font-size:11px; color:#aaa;">ACU 看板视觉皮肤:</label>
+                    <select id="cfg-dash-style">
+                        ${Object.entries(DASHBOARD_STYLES).map(([k, v]) => `<option value="${k}" ${dStyle === k ? 'selected' : ''}>${esc(v.label)} (${k})</option>`).join('')}
+                    </select>
                 </div>
                 <div style="display:flex; align-items:center; gap:10px;">
                     <span style="font-size:12px; color:#ccc; white-space:nowrap;">球体大小: <span id="cfg-size-val">${userState.avatarSize}</span>px</span>
@@ -583,10 +748,16 @@ export const UIManager = {
                 </button>
             </div>
 
-            <div class="cfg-btns" style="display:flex; gap:5px; margin-top:10px;">
-                <button id="cfg-test" class="tool-btn" style="flex:1; border-color:#00f3ff;">测试连接</button>
-                <button id="cfg-clear-mem" class="tool-btn" style="flex:1; border-color:#ff0055; color:#ff0055;">格式化</button>
-                <button id="cfg-save" class="tool-btn" style="flex:1; border-color:#0f0;">保存配置</button>
+            <div class="cfg-group" style="margin-top:8px;">
+                <label style="display:flex; align-items:center; font-size:11px; color:#fda4af; margin-bottom:6px;">
+                    <input type="checkbox" id="cfg-clear-mem-bubbles" style="width:auto; margin-right:5px;">
+                    格式化当前人设记忆时，顺带清空本局全部楼层吐槽气泡
+                </label>
+                <div class="cfg-btns" style="display:flex; gap:5px; margin-top:4px;">
+                    <button id="cfg-test" class="tool-btn" style="flex:1; border-color:#00f3ff;">测试连接</button>
+                    <button id="cfg-clear-mem" class="tool-btn" style="flex:1; border-color:#ff0055; color:#ff0055;">格式化</button>
+                    <button id="cfg-save" class="tool-btn" style="flex:1; border-color:#0f0;">保存配置</button>
+                </div>
             </div>
             <div id="cfg-msg" style="font-size:10px; color:#aaa; margin-top:5px;"></div>
             <div style="font-size:10px; color:#555; margin-top:6px; display:flex; justify-content:space-between; align-items:center;">
@@ -596,12 +767,322 @@ export const UIManager = {
         `;
     },
 
-    // ------------------------------------------------------------------ persona source (5 inline modes)
+    // ------------------------------------------------------------------ Favorites Dock & Seat Bar & Theater Bar
+    renderFavoritesDock() {
+        const dock = $id('sw-fav-dock');
+        if (!dock) return;
+        const favs = getFavoritePersonas();
+        const activeId = userState.activePersona;
+        const isSquadMode = userState.commentSeatMode === 'squad';
+
+        if (favs.length === 0) {
+            dock.innerHTML = '<div class="sw-fav-empty">★ 暂无常用星标角色，可在「设置 → 人格与设定源」点 ☆ 收藏</div>';
+            return;
+        }
+
+        dock.innerHTML = favs.map(p => {
+            const av = getPersonaAvatarUrl(p, 'normal');
+            const isAct = p.id === activeId;
+            const slotIdx = getSquadSlotIndex(p.id);
+            const inSquad = isSquadMode && slotIdx >= 0;
+            const shortName = String(p.name || '').replace(/（.*?）|\(.*?\)/g, '').slice(0, 3);
+            return `<div class="sw-fav-item ${isAct ? 'is-active' : ''} ${inSquad ? 'in-squad' : ''}" data-pid="${esc(p.id)}" title="${esc(p.name)}${isSquadMode ? '（点击入席/移出围观席）' : '（点击一键切换）'}">
+                <img class="sw-fav-avatar" src="${esc(av)}" alt="" />
+                ${inSquad ? `<span class="sw-fav-squad-num">${slotIdx + 1}</span>` : ''}
+                <span class="sw-fav-name">${esc(shortName)}</span>
+            </div>`;
+        }).join('');
+
+        dock.querySelectorAll('.sw-fav-item').forEach(el => {
+            const img = el.querySelector('img');
+            img?.addEventListener('error', () => {
+                const fb = resolveAssetUrl(FALLBACK_AVATAR);
+                if (img.src !== fb) img.src = fb;
+            });
+            el.addEventListener('click', async () => {
+                const pid = el.dataset.pid;
+                if (!pid) return;
+                if (userState.commentSeatMode === 'squad') {
+                    const res = toggleSquadPersona(pid);
+                    if (!res.ok && res.reason === 'full') {
+                        this.showToast('围观席最多同时容纳 3 名角色，请先移出一位。', 'warning');
+                    }
+                    this.renderFavoritesDock();
+                    this.renderSeatBar();
+                    this.renderPersonaSourceGroup();
+                } else {
+                    await this.quickSwitchPersonaById(pid);
+                }
+            });
+        });
+    },
+
+    async quickSwitchPersonaById(pid) {
+        const target = getPersonaById(pid, { strict: true });
+        if (!target) return;
+        if (pid === 'src_wb') {
+            userState.personaSource = 'worldbook_entry';
+        } else if (pid === 'src_card') {
+            userState.personaSource = 'character_card';
+        } else if (pid === 'src_main') {
+            userState.personaSource = 'main_persona';
+        } else if (target.source === 'imported') {
+            userState.personaSource = 'worldbook_entry';
+            if (target.wbBookName && Array.isArray(target.entryUids) && target.entryUids.length > 0) {
+                userState.wbSource = {
+                    bookName: target.wbBookName,
+                    uids: [...target.entryUids],
+                    displayName: target.name,
+                };
+            }
+        } else if (target.source === 'custom') {
+            userState.personaSource = 'custom';
+            userState.customPersonaId = pid;
+        } else {
+            userState.personaSource = 'builtin';
+            userState.builtinPersonaId = pid;
+        }
+        saveState();
+        if (pid !== userState.activePersona) {
+            switchPersonaState(pid);
+        }
+        recordRecentPersona(pid);
+        await this.refreshWorldbookStatus(true);
+        this.updateUI();
+        this.renderPersonaSourceGroup();
+        this.syncTheaterBar();
+        this.showToast(`已切换伴生角色：${target.name}`, 'info');
+    },
+
+    setSeatMode(mode) {
+        if (!SEAT_MODE_META[mode]) return;
+        userState.commentSeatMode = mode;
+        saveState();
+        this.renderSeatBar();
+        this.renderFavoritesDock();
+        this.renderPersonaSourceGroup();
+        this.syncSettingsDrawerValues();
+    },
+
+    renderSeatBar() {
+        const bar = $id('sw-seat-bar');
+        if (!bar) return;
+        const cur = userState.commentSeatMode || 'solo';
+        const pills = Object.entries(SEAT_MODE_META).map(([k, v]) =>
+            `<button type="button" class="sw-seat-pill ${cur === k ? 'active' : ''}" data-seat="${k}" title="${esc(v.desc)}">${esc(v.short)}</button>`
+        ).join('');
+
+        let squadHtml = '';
+        if (cur === 'squad') {
+            const members = getSquadPersonas();
+            const chips = members.map((p, idx) => `
+                <span class="sw-squad-chip">
+                    <img src="${esc(getPersonaAvatarUrl(p, 'normal'))}" alt="" />
+                    <span>#${idx + 1} ${esc(p.name.slice(0, 6))}</span>
+                    <button type="button" class="sw-squad-chip-rm" data-rm="${esc(p.id)}" title="移出围观席">✕</button>
+                </span>`).join('');
+            const needMore = members.length < 2
+                ? `<span class="sw-squad-hint">点上方星标头像入席（当前 ${members.length}/3）</span>`
+                : `<span class="sw-squad-hint">${members.length}/3</span>`;
+            squadHtml = `<div class="sw-squad-slots-row">${chips}${needMore}</div>`;
+        }
+
+        bar.innerHTML = `
+            <div class="sw-seat-pills-row">
+                ${pills}
+                <button type="button" id="sw-seat-clear-latest" class="sw-seat-clear-btn" title="清空最新楼层吐槽">🧹 清最新楼</button>
+            </div>
+            ${squadHtml}
+        `;
+
+        bar.querySelectorAll('.sw-seat-pill').forEach(btn => {
+            btn.addEventListener('click', () => this.setSeatMode(btn.dataset.seat));
+        });
+        bar.querySelectorAll('.sw-squad-chip-rm').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                removeSquadPersona(btn.dataset.rm);
+                this.renderSeatBar();
+                this.renderFavoritesDock();
+                this.renderPersonaSourceGroup();
+            });
+        });
+        bar.querySelector('#sw-seat-clear-latest')?.addEventListener('click', (e) => {
+            armConfirm(e.currentTarget, '再点清空', () => {
+                const idx = findLatestCommentableFloorId();
+                if (idx < 0) { this.showToast('当前没有可清理的楼层'); return; }
+                const removed = CommentRenderer.clearFloorComments(idx, { currentSwipeOnly: true });
+                this.showToast(`已清空第 #${idx} 楼当前分支吐槽（${removed} 条）`, 'success');
+            });
+        });
+    },
+
+    bindTheaterBarEvents() {
+        const bar = $id('sw-theater-bar');
+        const summary = $id('sw-theater-summary');
+        const slotA = $id('sw-theater-slot-a');
+        const slotB = $id('sw-theater-slot-b');
+        const scopeSel = $id('sw-persp-scope');
+
+        summary?.addEventListener('click', () => {
+            userState.theaterExpanded = !userState.theaterExpanded;
+            bar?.classList.toggle('expanded', userState.theaterExpanded);
+            const chev = $id('sw-theater-chevron');
+            if (chev) chev.textContent = userState.theaterExpanded ? '▴' : '▾';
+            saveState();
+        });
+
+        slotA?.addEventListener('input', () => {
+            setChatTheaterState(slotA.value);
+            this.updateTheaterSummaryText();
+        });
+        $id('sw-theater-set-global')?.addEventListener('click', () => {
+            setGlobalTheaterDefault(slotA?.value || '');
+            this.showToast('已将当前世界线态势设为全局默认', 'success');
+            this.updateTheaterSummaryText();
+        });
+        $id('sw-theater-clear-a')?.addEventListener('click', () => {
+            if (slotA) slotA.value = '';
+            setChatTheaterState('');
+            this.updateTheaterSummaryText();
+        });
+
+        $id('sw-sync-user-persona')?.addEventListener('change', (e) => {
+            userState.syncUserPersona = e.target.checked;
+            saveState();
+            const c = $id('cfg-sync-user-persona-cfg');
+            if (c) c.checked = userState.syncUserPersona;
+        });
+
+        scopeSel?.addEventListener('change', (e) => {
+            userState.perspectiveScope = e.target.value === 'persona' ? 'persona' : 'global';
+            saveState();
+            this.syncTheaterBar();
+        });
+
+        slotB?.addEventListener('input', () => {
+            setPerspectiveFilter(slotB.value, userState.perspectiveScope);
+            this.updateTheaterSummaryText();
+        });
+
+        $id('sw-theater-presets')?.querySelectorAll('.sw-preset-pill[data-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const preset = THEATER_PERSPECTIVE_PRESETS.find(p => p.id === btn.dataset.preset);
+                if (!preset) return;
+                if (slotB) slotB.value = preset.text;
+                setPerspectiveFilter(preset.text, userState.perspectiveScope);
+                this.updateTheaterSummaryText();
+            });
+        });
+
+        $id('sw-theater-clear-b')?.addEventListener('click', () => {
+            if (slotB) slotB.value = '';
+            setPerspectiveFilter('', userState.perspectiveScope);
+            this.updateTheaterSummaryText();
+        });
+    },
+
+    syncTheaterBar() {
+        const chatState = getChatTheaterState();
+        const eff = getEffectiveTheaterContext();
+        const slotA = $id('sw-theater-slot-a');
+        const slotB = $id('sw-theater-slot-b');
+        const scopeSel = $id('sw-persp-scope');
+        const scopeBadge = $id('sw-theater-scope-badge');
+        const syncUp = $id('sw-sync-user-persona');
+
+        if (slotA) slotA.value = chatState.worldState || '';
+        if (slotB) {
+            slotB.value = userState.perspectiveScope === 'persona'
+                ? (userState.perspectiveNote || '')
+                : (userState.globalPerspectiveFilter || '');
+        }
+        if (scopeSel) scopeSel.value = userState.perspectiveScope === 'persona' ? 'persona' : 'global';
+        if (scopeBadge) scopeBadge.textContent = chatState.hasChatOverride ? '本局聊天独立保存' : '沿用全局默认';
+        if (syncUp) syncUp.checked = userState.syncUserPersona !== false;
+
+        const bar = $id('sw-theater-bar');
+        if (bar) bar.classList.toggle('expanded', Boolean(userState.theaterExpanded));
+        const chev = $id('sw-theater-chevron');
+        if (chev) chev.textContent = userState.theaterExpanded ? '▴' : '▾';
+
+        this.updateTheaterSummaryText(eff);
+    },
+
+    updateTheaterSummaryText(effOverride = null) {
+        const el = $id('sw-theater-summary-text');
+        if (!el) return;
+        const eff = effOverride || getEffectiveTheaterContext();
+        const parts = [];
+        if (eff.worldState) {
+            parts.push(eff.worldState.replace(/\s+/g, ' ').slice(0, 14) + (eff.worldState.length > 14 ? '…' : ''));
+        }
+        if (eff.perspectiveFilter) {
+            const matchedPreset = THEATER_PERSPECTIVE_PRESETS.find(p => eff.perspectiveFilter.includes(p.text.slice(0, 12)));
+            parts.push(matchedPreset ? matchedPreset.short : eff.perspectiveFilter.replace(/\s+/g, ' ').slice(0, 12) + '…');
+        }
+        el.textContent = parts.length > 0
+            ? `🎬 剧场态势：${parts.join(' · ')}`
+            : '🎬 剧场态势与视角预设（未设置）';
+    },
+
+    // ------------------------------------------------------------------ Quote-to-Chat (↗ 转私聊)
+    async openQuoteToChat(mesId, commentDisplay) {
+        this.quotedFloorComment = {
+            mesId,
+            commentId: commentDisplay?.id || '',
+            personaId: commentDisplay?.personaId || '',
+            personaName: commentDisplay?.personaName || '伴生角色',
+            speech: commentDisplay?.speech || '',
+        };
+
+        // Switch to the commented persona if switchable
+        if (commentDisplay?.personaId && commentDisplay.personaId !== userState.activePersona) {
+            const target = getPersonaById(commentDisplay.personaId, { strict: true });
+            if (target) {
+                await this.quickSwitchPersonaById(commentDisplay.personaId);
+            }
+        }
+
+        // Open centered modal & activate 😈 互动 tab
+        if (userState.isInnerWorld) this.toggleWorld();
+        this.openModal();
+        const p = $id(panelId);
+        if (p) {
+            p.querySelectorAll('.lilith-tab').forEach(t => t.classList.toggle('active', t.dataset.target === 'chat'));
+            p.querySelectorAll('.lilith-content-area > .lilith-page').forEach(pg => pg.classList.toggle('active', pg.id === 'page-chat'));
+        }
+
+        this.renderQuoteBanner();
+        setTimeout(() => $id('lilith-chat-input')?.focus(), 80);
+    },
+
+    renderQuoteBanner() {
+        const banner = $id('sw-quote-banner');
+        const textEl = $id('sw-quote-text');
+        if (!banner || !textEl) return;
+        if (!this.quotedFloorComment) {
+            banner.classList.remove('active');
+            textEl.textContent = '';
+            return;
+        }
+        const q = this.quotedFloorComment;
+        textEl.textContent = `引用 #${q.mesId ?? '?'} 楼 · ${q.personaName}：「${String(q.speech || '').slice(0, 46)}」`;
+        banner.classList.add('active');
+    },
+
+    restorePendingQuote(quotedComment) {
+        if (!quotedComment) return;
+        this.quotedFloorComment = quotedComment;
+        this.renderQuoteBanner();
+    },
+
+    // ------------------------------------------------------------------ persona source (5 inline modes + ★ fav + squad)
     renderPersonaSourceGroup() {
         const host = $id('sw-persona-source-host');
         if (!host) return;
         const src = userState.personaSource || 'builtin';
-        const dispatch = userState.dispatchMode || 'fixed';
+        const seatMode = userState.commentSeatMode || 'solo';
         const groups = getBuiltinGroups();
         const total = groups.reduce((n, g) => n + g.count, 0);
         const wb = userState.wbSource || {};
@@ -609,24 +1090,44 @@ export const UIManager = {
         const main = userState.mainSource || {};
         const customs = Array.isArray(userState.customPersonas) ? userState.customPersonas : [];
         const curCustom = customs.find(p => p.id === userState.customPersonaId) || null;
+        const candidateId = getCurrentPinCandidateId();
+        const isFav = isFavoritePersona(candidateId) || isFavoritePersona(userState.activePersona);
+        const inSquad = isSquadPersona(candidateId) || isSquadPersona(userState.activePersona);
+        const squadMembers = getSquadPersonas();
 
         host.innerHTML = `
-            <label style="color:#bd00ff; font-weight:bold;">🎭 人格与设定源</label>
-            <select id="cfg-persona-source" class="lilith-select" style="background:#111; color:#fff; border:1px solid #bd00ff;">
-                <option value="builtin" ${src === 'builtin' ? 'selected' : ''}>① 内置角色库（莉莉丝 + Sigea 预绑定）</option>
-                <option value="worldbook_entry" ${src === 'worldbook_entry' ? 'selected' : ''}>② 自选世界书条目</option>
-                <option value="character_card" ${src === 'character_card' ? 'selected' : ''}>③ 直接读人物卡</option>
-                <option value="main_persona" ${src === 'main_persona' ? 'selected' : ''}>④ 主控卡 / 玩家人设</option>
-                <option value="custom" ${src === 'custom' ? 'selected' : ''}>⑤ 自己手写人设</option>
+            <label style="color:#bd00ff; font-weight:bold;">🎭 人格、席位与设定源</label>
+            <div style="font-size:10px; color:#888; margin-bottom:3px;">吐槽席位模式:</div>
+            <select id="cfg-seat-mode" class="lilith-select" style="background:#111; color:#fff; border:1px solid var(--l-cyan); margin-bottom:6px;">
+                ${Object.entries(SEAT_MODE_META).map(([k, v]) => `<option value="${k}" ${seatMode === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
             </select>
 
-            <div class="sw-pane ${src === 'builtin' ? 'active' : ''}" data-pane="builtin">
-                <div style="font-size:10px; color:#888; margin-top:6px;">调度方式:</div>
-                <select id="cfg-dispatch-mode">
-                    <option value="fixed" ${dispatch === 'fixed' ? 'selected' : ''}>固定当前选中角色</option>
-                    <option value="follow_scene" ${dispatch === 'follow_scene' ? 'selected' : ''}>🎯 智能跟随本楼出场角色</option>
-                    <option value="random_pool" ${dispatch === 'random_pool' ? 'selected' : ''}>🎲 角色池随机轮换</option>
+            ${seatMode === 'squad' ? `
+                <div class="sw-inline-block" style="margin-top:0; margin-bottom:6px;">
+                    <div style="font-size:10px; color:#7dd3fc; margin-bottom:4px;">围观席名单（2~3 人，支持跨源混编）：</div>
+                    <div class="sw-squad-slots-row" id="cfg-squad-slots">
+                        ${squadMembers.map((p, i) => `
+                            <span class="sw-squad-chip">
+                                <img src="${esc(getPersonaAvatarUrl(p, 'normal'))}" alt="" />
+                                <span>#${i + 1} ${esc(p.name.slice(0, 8))}</span>
+                                <button type="button" class="sw-squad-chip-rm" data-rm="${esc(p.id)}">✕</button>
+                            </span>`).join('') || '<span class="sw-squad-hint">尚未入席，请在下方选中角色后点「+ 入围观席」</span>'}
+                    </div>
+                </div>` : ''}
+
+            <div class="sw-row" style="margin-top:0; margin-bottom:6px;">
+                <select id="cfg-persona-source" class="lilith-select" style="flex:1; background:#111; color:#fff; border:1px solid #bd00ff;">
+                    <option value="builtin" ${src === 'builtin' ? 'selected' : ''}>① 内置角色库（莉莉丝 + Sigea 预绑定）</option>
+                    <option value="worldbook_entry" ${src === 'worldbook_entry' ? 'selected' : ''}>② 自选世界书条目</option>
+                    <option value="character_card" ${src === 'character_card' ? 'selected' : ''}>③ 直接读人物卡</option>
+                    <option value="main_persona" ${src === 'main_persona' ? 'selected' : ''}>④ 主控卡 / 玩家人设</option>
+                    <option value="custom" ${src === 'custom' ? 'selected' : ''}>⑤ 自己手写人设</option>
                 </select>
+                <button type="button" id="cfg-fav-toggle" class="tool-btn sw-fav-toggle-btn ${isFav ? 'is-fav' : ''}" title="收藏 / 取消星标（显示在互动页顶栏）">${isFav ? '★' : '☆'}</button>
+                <button type="button" id="cfg-squad-toggle" class="tool-btn sw-squad-toggle-btn ${inSquad ? 'in-squad' : ''}" title="加入 / 移出多人围观席">${inSquad ? '✓ 在席' : '+ 入席'}</button>
+            </div>
+
+            <div class="sw-pane ${src === 'builtin' ? 'active' : ''}" data-pane="builtin">
                 <div class="sw-row">
                     <select id="cfg-builtin-group">
                         <option value="__all__">全部角色 (${total})</option>
@@ -635,10 +1136,6 @@ export const UIManager = {
                     <input type="text" id="cfg-builtin-search" placeholder="搜索" value="${esc(this.builtinFilter.query)}" style="max-width:90px;">
                 </div>
                 <select id="cfg-persona-select" style="margin-top:5px;"></select>
-                <div id="cfg-random-pool" class="sw-inline-block" style="${dispatch === 'random_pool' ? '' : 'display:none;'}">
-                    <div style="font-size:10px; color:#888; margin-bottom:4px;">勾选参与随机轮换的角色（按上方分组 / 搜索过滤，至少保留 1 个）：</div>
-                    <div id="cfg-random-pool-list" class="sw-inline-list"></div>
-                </div>
             </div>
 
             <div class="sw-pane ${src === 'worldbook_entry' ? 'active' : ''}" data-pane="worldbook_entry">
@@ -691,6 +1188,14 @@ export const UIManager = {
                 </div>
             </div>
 
+            <div id="cfg-random-pool" class="sw-inline-block" style="${seatMode === 'random_pool' ? '' : 'display:none;'}">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+                    <span style="font-size:10px; color:#888;">自选轮换池（池空时自动回退当前单人）：</span>
+                    <button type="button" id="cfg-pool-clear" class="sw-theater-mini-btn" style="color:#fda4af; border-color:rgba(251,113,133,0.4);">清空轮换池</button>
+                </div>
+                <div id="cfg-random-pool-list" class="sw-inline-list"></div>
+            </div>
+
             <div id="cfg-source-status" class="sw-src-status">…</div>
         `;
 
@@ -712,26 +1217,27 @@ export const UIManager = {
 
     fillBuiltinSelect() {
         const sel = $id('cfg-persona-select');
-        if (!sel) return;
         const list = this.filteredBuiltin().slice(0, 500);
-        const cur = userState.builtinPersonaId || userState.activePersona;
-        const hasCur = list.some(p => p.id === cur);
-        const curPersona = hasCur ? null : getBuiltinPersonas().find(p => p.id === cur);
-        sel.innerHTML = (curPersona ? `<option value="${esc(curPersona.id)}" selected>${esc(curPersona.emoji || '')} ${esc(curPersona.name)}（当前）</option>` : '')
-            + list.map(p => `<option value="${esc(p.id)}" ${p.id === cur ? 'selected' : ''}>${esc(p.emoji || '')} ${esc(p.name)}${p.title ? ` · ${esc(p.title)}` : ''}</option>`).join('');
+        if (sel) {
+            const cur = userState.builtinPersonaId || userState.activePersona;
+            const hasCur = list.some(p => p.id === cur);
+            const curPersona = hasCur ? null : getBuiltinPersonas().find(p => p.id === cur);
+            sel.innerHTML = (curPersona ? `<option value="${esc(curPersona.id)}" selected>${esc(curPersona.emoji || '')} ${esc(curPersona.name)}（当前）</option>` : '')
+                + list.map(p => `<option value="${esc(p.id)}" ${p.id === cur ? 'selected' : ''}>${esc(p.emoji || '')} ${esc(p.name)}${p.title ? ` · ${esc(p.title)}` : ''}</option>`).join('');
+        }
 
         const poolBox = $id('cfg-random-pool-list');
         if (poolBox) {
             const pool = new Set(Array.isArray(userState.randomPersonaPool) ? userState.randomPersonaPool : []);
-            poolBox.innerHTML = list.slice(0, 200).map(p => `
+            const allList = [...list, ...(userState.customPersonas || []), ...(userState.importedPersonas || [])].slice(0, 220);
+            poolBox.innerHTML = allList.map(p => `
                 <label class="wb-entry-item" style="margin:0;"><input type="checkbox" class="cfg-pool-chk" value="${esc(p.id)}" ${pool.has(p.id) ? 'checked' : ''} style="width:auto; margin:0;"><span>${esc(p.name)}</span></label>`).join('')
                 || '<div style="color:#666; font-size:11px; padding:6px;">无匹配角色</div>';
             poolBox.querySelectorAll('.cfg-pool-chk').forEach(chk => {
                 chk.addEventListener('change', () => {
                     const set = new Set(Array.isArray(userState.randomPersonaPool) ? userState.randomPersonaPool : []);
                     if (chk.checked) set.add(chk.value);
-                    else if (set.size > 1) set.delete(chk.value);
-                    else { chk.checked = true; this.showToast('至少保留一个角色参与随机轮换'); return; }
+                    else set.delete(chk.value);
                     userState.randomPersonaPool = [...set];
                     saveState();
                 });
@@ -821,12 +1327,60 @@ export const UIManager = {
         if (target !== userState.activePersona) {
             switchPersonaState(target);
         }
+        recordRecentPersona(target);
         await this.refreshWorldbookStatus(true);
         this.updateUI();
+        this.renderFavoritesDock();
+        this.renderSeatBar();
+        this.syncTheaterBar();
+        this.renderPersonaSourceGroup();
         if (userState.entityEnabled === true) EntityManager.updateWorldbook().catch(() => {});
     },
 
     bindPersonaSourceEvents() {
+        $id('cfg-seat-mode')?.addEventListener('change', (e) => {
+            this.setSeatMode(e.target.value);
+        });
+
+        $id('cfg-squad-slots')?.querySelectorAll('.sw-squad-chip-rm').forEach(btn => {
+            btn.addEventListener('click', () => {
+                removeSquadPersona(btn.dataset.rm);
+                this.renderSeatBar();
+                this.renderFavoritesDock();
+                this.renderPersonaSourceGroup();
+            });
+        });
+
+        $id('cfg-fav-toggle')?.addEventListener('click', () => {
+            const targetId = pinCurrentWorldbookSourceIfNeeded(this.currentWorldbookStatus?.text || '');
+            const added = toggleFavoritePersona(targetId);
+            this.renderFavoritesDock();
+            this.renderPersonaSourceGroup();
+            const p = getPersonaById(targetId, { strict: true }) || getActivePersona();
+            this.showToast(added ? `已收藏星标：${p.name}` : `已取消星标：${p.name}`, 'info');
+        });
+
+        $id('cfg-squad-toggle')?.addEventListener('click', () => {
+            const targetId = pinCurrentWorldbookSourceIfNeeded(this.currentWorldbookStatus?.text || '');
+            const res = toggleSquadPersona(targetId);
+            if (!res.ok && res.reason === 'full') {
+                this.showToast('围观席最多容纳 3 名角色，请先移出一位。', 'warning');
+                return;
+            }
+            const p = getPersonaById(targetId, { strict: true }) || getActivePersona();
+            this.showToast(res.action === 'added' ? `已将「${p.name}」加入围观席` : `已将「${p.name}」移出围观席`, 'info');
+            this.renderSeatBar();
+            this.renderFavoritesDock();
+            this.renderPersonaSourceGroup();
+        });
+
+        $id('cfg-pool-clear')?.addEventListener('click', () => {
+            userState.randomPersonaPool = [];
+            saveState();
+            this.fillBuiltinSelect();
+            this.showToast('已清空自选轮换池（池空时自动回退当前单人）', 'info');
+        });
+
         $id('cfg-persona-source')?.addEventListener('change', async (e) => {
             const src = e.target.value;
             document.querySelectorAll('#sw-persona-source-host .sw-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === src));
@@ -840,20 +1394,12 @@ export const UIManager = {
         });
 
         // ① builtin
-        $id('cfg-dispatch-mode')?.addEventListener('change', (e) => {
-            userState.dispatchMode = e.target.value;
-            saveState();
-            const pool = $id('cfg-random-pool');
-            if (pool) pool.style.display = userState.dispatchMode === 'random_pool' ? '' : 'none';
-        });
         $id('cfg-builtin-group')?.addEventListener('change', (e) => { this.builtinFilter.group = e.target.value; this.fillBuiltinSelect(); });
         $id('cfg-builtin-search')?.addEventListener('input', (e) => { this.builtinFilter.query = e.target.value; this.fillBuiltinSelect(); });
         $id('cfg-persona-select')?.addEventListener('change', async (e) => {
             userState.builtinPersonaId = e.target.value;
             await this.applyPersonaSource('builtin');
             const p = getActivePersona();
-            if (p.voice) userState.ttsConfig = { pitch: p.voice.pitch, rate: p.voice.rate };
-            saveState();
             this.showBubble(`已切换至 ${p.name} 的独立数据空间。`);
         });
 
@@ -898,7 +1444,6 @@ export const UIManager = {
             }
             userState.customPersonaId = e.target.value;
             await this.applyPersonaSource('custom');
-            this.renderPersonaSourceGroup();
         });
         $id('cfg-custom-avatar-file')?.addEventListener('change', async (e) => {
             const file = e.target.files?.[0];
@@ -927,7 +1472,6 @@ export const UIManager = {
             this._customAvatarDraft = '';
             userState.customPersonaId = saved.id;
             await this.applyPersonaSource('custom');
-            this.renderPersonaSourceGroup();
             this.showBubble(`已保存并启用「${saved.name}」`);
         });
         $id('cfg-custom-delete')?.addEventListener('click', (e) => {
@@ -953,7 +1497,7 @@ export const UIManager = {
         el.textContent = text;
     },
 
-    // ------------------------------------------------------------------ panel mechanics (original)
+    // ------------------------------------------------------------------ panel mechanics
     bindInternalEvents() {
         const p = $id(panelId);
         if (!p) return;
@@ -968,13 +1512,8 @@ export const UIManager = {
                 if (name === 'entity') this.refreshWorldbookDisplay();
                 if (name === 'memory') this.renderMemoryUI();
                 if (name === 'gacha') this.renderInventory();
+                if (name === 'config') this.renderCortexSnapshot();
             });
-        });
-        const muteBtn = $id('lilith-mute-btn');
-        muteBtn?.addEventListener('click', (e) => {
-            e.preventDefault(); e.stopPropagation();
-            AudioSys.muted = !AudioSys.muted;
-            muteBtn.textContent = AudioSys.muted ? '🔇' : '🔊';
         });
         $id('lilith-panel-close-btn')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.closeModal(); });
         $id('lilith-world-toggle')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleWorld(); });
@@ -992,7 +1531,7 @@ export const UIManager = {
             if (trigger === panel) {
                 if (panel.classList.contains('lilith-panel-centered')) return;
                 if (!e.target.closest('.lilith-panel-header')) return;
-                if (['INPUT', 'BUTTON', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || e.target.closest('#lilith-panel-close-btn, #lilith-mute-btn, #lilith-world-toggle')) return;
+                if (['INPUT', 'BUTTON', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || e.target.closest('#lilith-panel-close-btn, #lilith-world-toggle')) return;
             }
             isDragging = false;
             const ev = e.touches ? e.touches[0] : e;
@@ -1091,7 +1630,6 @@ export const UIManager = {
         wrapper.classList.toggle('bubble-bottom', rect.top < 150);
     },
 
-    // anchored (orb) mode
     togglePanel() {
         const p = $id(panelId);
         if (!p) return;
@@ -1107,7 +1645,6 @@ export const UIManager = {
         }
     },
 
-    // centered mode (topbar / wand / mobile)
     toggleCenteredPanel() {
         const p = $id(panelId);
         if (!p) return;
@@ -1124,6 +1661,7 @@ export const UIManager = {
         setTimeout(() => p.classList.add('active'), 10);
         this.updateViewportMetrics();
         this.updateUI();
+        this.syncTheaterBar();
         this.refreshWorldbookStatus();
     },
 
@@ -1156,9 +1694,6 @@ export const UIManager = {
         };
     },
 
-    /**
-     * Keep the centered panel inside the visible viewport when the Android soft keyboard opens.
-     */
     updateViewportMetrics() {
         const p = $id(panelId);
         if (!p || !p.classList.contains('lilith-panel-centered')) return;
@@ -1172,44 +1707,80 @@ export const UIManager = {
         } else {
             p.style.removeProperty('top');
             p.style.removeProperty('max-height');
-            p.style.height = `${userState.panelHeight || 520}px`;
+            p.style.height = `${userState.panelHeight || 540}px`;
         }
     },
 
     // ------------------------------------------------------------------ page bindings
     bindEvents() {
-        // Chat
         const input = $id('lilith-chat-input');
         const doSend = async () => {
             const txt = (input?.value || '').trim();
             if (!txt) return;
             input.value = '';
+            const quoted = this.quotedFloorComment;
+            this.quotedFloorComment = null;
+            this.renderQuoteBanner();
+
             const h = $id('lilith-chat-history');
             const loading = document.createElement('div');
             loading.className = 'msg lilith loading';
             loading.innerHTML = '<span class="dot">.</span><span class="dot">.</span><span class="dot">.</span>';
-            await assistantManager.sendPanelMessage(txt);
-            loading.remove();
+            h?.appendChild(loading);
+            if (h) h.scrollTop = h.scrollHeight;
+            try {
+                await assistantManager.sendPanelMessage(txt, { quotedComment: quoted });
+            } finally {
+                loading.remove();
+            }
             if (h) h.scrollTop = h.scrollHeight;
         };
         $id('lilith-chat-send')?.addEventListener('click', doSend);
         input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.stopPropagation(); doSend(); } });
+        $id('sw-quote-close')?.addEventListener('click', () => {
+            this.quotedFloorComment = null;
+            this.renderQuoteBanner();
+        });
         $id('lilith-manual-comment-chat')?.addEventListener('click', () => assistantManager.manualComment());
+
+        // 🔥 Erotic Tension Draft Expansion (reads panel input, or falls back to ST #send_textarea)
         $id('lilith-polish-btn')?.addEventListener('click', async () => {
-            const raw = (input?.value || '').trim();
-            if (!raw) return;
-            this.addChatMsg('user', `[润色] ${raw}`, false);
+            const panelDraft = (input?.value || '').trim();
+            const stTextarea = $id('send_textarea');
+            const stDraft = (stTextarea?.value || '').trim();
+            const raw = panelDraft || stDraft;
+            if (!raw) {
+                this.showToast('请先在面板输入框或酒馆主输入框写下草稿再点 🔥 瑟瑟魔改。', 'warning');
+                return;
+            }
+            const sourceLabel = panelDraft ? '面板草稿' : '酒馆主输入框草稿';
+            const h = $id('lilith-chat-history');
+            const waitCard = document.createElement('div');
+            waitCard.className = 'sw-polish-card';
+            waitCard.innerHTML = `<div class="sw-polish-head">🔥 正在扩写${sourceLabel}的情欲张力与感官细节…</div>`;
+            h?.appendChild(waitCard);
+            if (h) h.scrollTop = h.scrollHeight;
+
             try {
-                const refined = await assistantManager.callRawTaskPrompt(raw, {
-                    taskType: 'tool',
-                    customTaskSystem: '把玩家给出的草稿改写成更生动、更有张力的第一人称输入，保留原意与人称，只输出改写结果。',
+                const refined = await assistantManager.polishEroticDraft(raw);
+                waitCard.innerHTML = `
+                    <div class="sw-polish-head">🔥 瑟瑟魔改成品（来源：${sourceLabel}）</div>
+                    <div class="sw-polish-body">${formatRichText(refined)}</div>
+                    <div class="sw-polish-actions">
+                        <button type="button" class="sw-polish-to-st" style="border-color:#00f3ff; color:#7dd3fc;">一键覆写回酒馆输入框</button>
+                        <button type="button" class="sw-polish-to-chat" style="border-color:#f43f5e; color:#fda4af;">发给当前伴生角色</button>
+                    </div>`;
+                waitCard.querySelector('.sw-polish-to-st')?.addEventListener('click', () => {
+                    assistantManager.sendToSillyTavern(refined, false);
+                    this.showToast('已覆写回酒馆主输入框。', 'success');
                 });
-                if (refined) {
-                    input.value = refined.trim();
-                    this.addChatMsg('lilith', refined.trim(), false);
-                }
+                waitCard.querySelector('.sw-polish-to-chat')?.addEventListener('click', () => {
+                    assistantManager.sendPanelMessage(refined);
+                });
+                if (h) h.scrollTop = h.scrollHeight;
             } catch (err) {
-                this.showToast(`润色失败：${err.message}`);
+                waitCard.remove();
+                this.showToast(err?.isSoftRefusal ? err.message : `魔改失败：${err.message}`, 'warning');
             }
         });
 
@@ -1259,18 +1830,19 @@ export const UIManager = {
 
         // Entity
         $id('cfg-entity-enabled')?.addEventListener('change', (e) => { userState.entityEnabled = e.target.checked; saveState(); this.syncSettingsDrawerValues(); });
+        $id('cfg-capture-story-stats')?.addEventListener('change', (e) => { userState.captureStoryStatTags = e.target.checked; saveState(); });
         $id('cfg-task-enabled')?.addEventListener('change', (e) => { userState.taskSystemEnabled = e.target.checked; saveState(); });
         $id('cfg-combat-enabled')?.addEventListener('change', (e) => { userState.combatAssistEnabled = e.target.checked; saveState(); });
         $id('cfg-player-aware')?.addEventListener('change', (e) => { userState.playerAwareness = e.target.checked; saveState(); });
         $id('btn-refresh-worldbook')?.addEventListener('click', () => this.refreshWorldbookDisplay());
         const runEntity = async () => {
             if (userState.entityEnabled !== true) { this.showBubble('请先勾选「启用实体化功能」。', '#ff0055'); return; }
-            this.showBubble('正在实体化…', '#00ff88');
+            this.showBubble('正在增量同步 9 模块实体化词条…', '#00ff88');
             const res = await EntityManager.updateWorldbook();
             if (res === 'success') {
                 const s = $id('sync-san-val'); if (s) s.textContent = userState.lastInjectedStats?.sanity ?? '-';
                 const f = $id('sync-fav-val'); if (f) f.textContent = userState.lastInjectedStats?.favorability ?? '-';
-                this.showBubble('🧬 实体化成功：已写入世界书并同步状态。', '#00ff88');
+                this.showBubble('🧬 实体化成功：已写入 9 模块世界书并同步状态。', '#00ff88');
             } else {
                 this.showBubble(`实体化未完成：${res}`, '#ff0055');
             }
@@ -1300,17 +1872,30 @@ export const UIManager = {
             const v = $id('cfg-freq-val'); if (v) v.textContent = userState.commentFrequency;
             saveState(); this.syncSettingsDrawerValues();
         });
+        on('cfg-bubble-style', 'change', (e) => {
+            userState.bubbleStyleMode = e.target.value;
+            saveState();
+            this.syncSettingsDrawerValues();
+            CommentRenderer.renderAllFloors();
+        });
         on('cfg-comment-mode', 'change', (e) => { userState.commentMode = e.target.value; saveState(); });
         on('cfg-stat-mode', 'change', (e) => { userState.lilithStatMode = e.target.value; saveState(); this.updateUI(); });
-        on('tts-pitch', 'input', (e) => {
-            userState.ttsConfig = { ...(userState.ttsConfig || {}), pitch: parseFloat(e.target.value) };
-            const v = $id('tts-pitch-val'); if (v) v.textContent = e.target.value; saveState();
+        on('cfg-sync-fp-var', 'change', (e) => { userState.syncFatePointsVar = e.target.checked; saveState(); });
+
+        on('cfg-clear-latest-comments', 'click', (e) => {
+            armConfirm(e.currentTarget, '再点清空最新楼', () => {
+                const idx = findLatestCommentableFloorId();
+                if (idx < 0) { this.showToast('当前没有可清理的楼层'); return; }
+                const removed = CommentRenderer.clearFloorComments(idx, { currentSwipeOnly: false });
+                this.showToast(`已清空第 #${idx} 楼吐槽（${removed} 条）`, 'success');
+            });
         });
-        on('tts-rate', 'input', (e) => {
-            userState.ttsConfig = { ...(userState.ttsConfig || {}), rate: parseFloat(e.target.value) };
-            const v = $id('tts-rate-val'); if (v) v.textContent = e.target.value; saveState();
+        on('cfg-clear-all-comments', 'click', (e) => {
+            armConfirm(e.currentTarget, '再点清空本局全部', () => {
+                const removed = CommentRenderer.clearAllChatComments();
+                this.showToast(`已清空本局全部楼层吐槽（共 ${removed} 条）`, 'success');
+            });
         });
-        on('tts-test-btn', 'click', () => AudioSys.speak('这就是现在的语音效果。', null, true));
 
         // Purifier / regex
         on('cfg-regex-preset-select', 'change', (e) => {
@@ -1340,10 +1925,38 @@ export const UIManager = {
         });
         on('cfg-preview-refresh', 'click', () => this.renderContextPreview());
 
-        // Kunlun handshake toggles (existing booleans only)
+        // Kunlun 1.2r toggles
         on('cfg-kunlun-jb', 'change', (e) => { userState.kunlunJailbreakEnabled = e.target.checked; saveState(); });
-        on('cfg-skip-think', 'change', (e) => { userState.skipVerboseThinking = e.target.checked; saveState(); });
+        on('cfg-sync-kunlun-preset', 'change', (e) => { userState.syncTavernKunlunPreset = e.target.checked; saveState(); });
+        on('cfg-sync-user-persona-cfg', 'change', (e) => {
+            userState.syncUserPersona = e.target.checked;
+            saveState();
+            const c = $id('sw-sync-user-persona');
+            if (c) c.checked = userState.syncUserPersona;
+        });
         on('cfg-perspective-mode', 'change', (e) => { userState.perspectiveMode = e.target.value; saveState(); });
+
+        // Dynamic Cortex Pool
+        on('cfg-dynamic-pool', 'change', (e) => {
+            userState.enableDynamicPool = e.target.checked;
+            saveState();
+            this.syncSettingsDrawerValues();
+        });
+        on('cfg-pool-interval', 'input', (e) => {
+            userState.dynamicPoolInterval = Math.max(10, Math.min(60, parseInt(e.target.value, 10) || 20));
+            const v = $id('cfg-pool-interval-val'); if (v) v.textContent = userState.dynamicPoolInterval;
+            saveState();
+        });
+        on('cfg-pool-count', 'change', (e) => {
+            userState.dynamicPoolCount = Math.max(2, Math.min(4, parseInt(e.target.value, 10) || 3));
+            e.target.value = userState.dynamicPoolCount;
+            saveState();
+        });
+        on('cfg-cortex-run', 'click', async () => {
+            this.setCfgMsg('⏳ 正在重构大脑皮层碎碎念…');
+            await assistantManager.generateDynamicPool({ force: true });
+            this.setCfgMsg('大脑皮层同步完成。');
+        });
 
         // API
         const readApi = () => ({
@@ -1407,6 +2020,12 @@ export const UIManager = {
         // Appearance
         on('cfg-hide-avatar', 'change', (e) => { userState.hideAvatar = e.target.checked; this.updateAvatarStyle(); saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-auto-send', 'change', (e) => { userState.autoSend = e.target.checked; saveState(); });
+        on('cfg-dash-style', 'change', (e) => {
+            userState.dashboardStyle = e.target.value;
+            saveState();
+            this.syncSettingsDrawerValues();
+            this.injectEmbeddedDashboard();
+        });
         on('cfg-avatar-size', 'input', (e) => {
             userState.avatarSize = parseInt(e.target.value, 10) || 80;
             const v = $id('cfg-size-val'); if (v) v.textContent = userState.avatarSize;
@@ -1432,18 +2051,27 @@ export const UIManager = {
         });
         on('cfg-clear-mem', 'click', (e) => {
             armConfirm(e.currentTarget, '再点确认格式化', () => {
+                const alsoBubbles = Boolean($id('cfg-clear-mem-bubbles')?.checked);
                 userState.memoryArchive = [];
                 userState.memorySummary = '';
                 userState.favorability = 20;
                 userState.sanity = 80;
                 userState.gachaInventory = [];
+                userState.dynamicPool = { lastGenerated: 0, items: [] };
                 panelChatHistory.length = 0;
                 saveChat();
                 saveState();
+                let removedBubbles = 0;
+                if (alsoBubbles) {
+                    removedBubbles = CommentRenderer.clearAllChatComments();
+                }
                 const t = $id('tool-output-area'); if (t) t.innerHTML = '';
                 this.updateUI();
                 this.renderMemoryUI();
-                this.showBubble('当前角色的记忆、数值与私聊已格式化。');
+                this.renderCortexSnapshot();
+                this.showBubble(alsoBubbles
+                    ? `当前角色记忆已格式化，并清空本局 ${removedBubbles} 条吐槽气泡。`
+                    : '当前角色的记忆、数值与私聊已格式化。');
             });
         });
         on('cfg-check-update', 'click', () => UpdateManager.checkUpdate(false));
@@ -1454,6 +2082,20 @@ export const UIManager = {
         if (!host) return;
         host.innerHTML = this.buildStaticConfigHtml();
         this.bindStaticConfigEvents();
+        this.renderCortexSnapshot();
+    },
+
+    renderCortexSnapshot() {
+        const el = $id('cfg-cortex-snapshot');
+        if (!el) return;
+        const pool = userState.dynamicPool;
+        const items = Array.isArray(pool?.items) ? pool.items : [];
+        if (items.length === 0) {
+            el.textContent = '（尚未生成皮层构思条目）';
+            return;
+        }
+        const tsStr = pool.lastGenerated ? new Date(pool.lastGenerated).toLocaleString() : '-';
+        el.textContent = `上次更新：${tsStr}\n` + items.map((it, idx) => `${idx + 1}. [${it.type}/${it.emotion}] ${it.text}`).join('\n');
     },
 
     refreshLockDisplay() {
@@ -1476,17 +2118,19 @@ export const UIManager = {
         const persona = getActivePersona();
         const resolved = await resolvePersonaProfile(persona);
         const up = getUserPersona();
+        const theater = getEffectiveTheaterContext(persona?.id);
         const msgs = getPurifiedChatContext(Math.max(2, Math.min(20, parseInt(userState.contextMessageLimit, 10) || 8)), userState);
         const anchors = extractSceneAnchors(msgs);
         box.textContent = [
             `【设定源】${persona.name} · ${resolved.source}${resolved.bookName ? ` · ${resolved.bookName}` : ''}${resolved.entryCount ? `（${resolved.entryCount} 条）` : ''}`,
-            (resolved.text || '（无设定文本）').slice(0, 1200),
+            (resolved.text || '（无设定文本）').slice(0, 1000),
             '',
-            `【玩家】${up.name}${anchors ? ` · 场景：${anchors}` : ''}`,
+            `【剧场态势】A: ${theater.worldState || '未设置'} | B: ${theater.perspectiveFilter || '未设置'}`,
+            `【主控人设 (${userState.syncUserPersona !== false ? '同步开' : '同步关'})】${up.name}${anchors ? ` · 场景：${anchors}` : ''}`,
             (up.description || '（未检测到玩家人设）').slice(0, 400),
             '',
             `【净水剧情 ${msgs.length} 楼】`,
-            msgs.map((m, i) => `[${i + 1} · ${m.name}] ${m.message}`).join('\n\n').slice(0, 3000) || '（无）',
+            msgs.map((m, i) => `[${i + 1} · ${m.name}] ${m.message}`).join('\n\n').slice(0, 2800) || '（无）',
         ].join('\n');
     },
 
@@ -1509,24 +2153,31 @@ export const UIManager = {
                 const container = $id('branch-container');
                 res.items.forEach(it => {
                     let color = 'border-color:#444;';
-                    if (it.tag.includes('上策')) color = 'border-color:#00f3ff; background:rgba(0,243,255,0.1);';
-                    else if (it.tag.includes('中策')) color = 'border-color:#00ff00; background:rgba(0,255,0,0.1);';
-                    else if (it.tag.includes('下策')) color = 'border-color:#bd00ff; background:rgba(189,0,255,0.1);';
+                    if (it.tag.includes('上策') || it.tag.includes('稳健')) color = 'border-color:#00f3ff; background:rgba(0,243,255,0.08);';
+                    else if (it.tag.includes('作死') || it.tag.includes('越界') || it.tag.includes('R18')) color = 'border-color:#ff0055; background:rgba(255,0,85,0.1);';
+                    else if (it.tag.includes('中策')) color = 'border-color:#34d399; background:rgba(52,211,153,0.08);';
+                    else if (it.tag.includes('下策') || it.tag.includes('恶趣味') || it.tag.includes('癖好')) color = 'border-color:#bd00ff; background:rgba(189,0,255,0.1);';
+
                     const card = document.createElement('div');
                     card.className = 'branch-card';
                     card.style.cssText = `margin-bottom:8px; padding:10px; border:1px solid; border-left-width:4px; cursor:pointer; transition:0.2s; ${color}`;
-                    card.innerHTML = `<div style="font-size:10px; font-weight:bold; color:#aaa; margin-bottom:4px;">[${esc(it.tag)}${it.cost ? ` (${it.cost > 0 ? '+' : ''}${it.cost}FP)` : ''}]</div><div style="font-size:12px; color:#ddd; line-height:1.4; white-space:pre-wrap;">${esc(it.content)}</div>`;
+                    card.innerHTML = `<div style="font-size:10px; font-weight:bold; color:#aaa; margin-bottom:4px;">[${esc(it.tag)}${it.cost ? ` (${it.cost > 0 ? '+' : ''}${it.cost}FP)` : ''}]</div><div style="font-size:12px; color:#ddd; line-height:1.45;">${formatRichText(it.content)}</div>`;
                     card.onclick = () => {
                         card.style.opacity = '0.5';
                         if (it.cost) this.updateFP(Math.max(0, (userState.fatePoints || 0) + it.cost));
-                        assistantManager.sendToSillyTavern(it.content, Boolean(userState.autoSend));
-                        this.showBubble(userState.autoSend ? `已发送：[${it.tag}]` : `已填入：[${it.tag}]`);
+                        const isAutoSend = Boolean(userState.autoSend);
+                        let finalPayload = it.content;
+                        if (res.toolName === '替我回复' && userState.syncFatePointsVar === true && !isAutoSend) {
+                            finalPayload = `${it.content} | /setvar key=fate_points value=${userState.fatePoints}`;
+                        }
+                        assistantManager.sendToSillyTavern(finalPayload, isAutoSend);
+                        this.showBubble(isAutoSend ? `已发送：[${it.tag}]` : `已填入：[${it.tag}]`);
                     };
                     container.appendChild(card);
                 });
                 return;
             }
-            out.innerHTML = `<div class="tool-result-header">🔰 ${esc(persona.name)}的评价</div><div class="tool-result-body" style="white-space:pre-wrap;">${esc(res.text || '无数据')}</div>`;
+            out.innerHTML = `<div class="tool-result-header">🔰 ${esc(persona.name)}的分析报告</div><div class="tool-result-body">${formatRichText(res.text || '无数据')}</div>`;
         } catch (err) {
             out.innerHTML = `<div style="color:#ff0055;">⚠️ ${esc(err.message)}</div>`;
         }
@@ -1537,11 +2188,32 @@ export const UIManager = {
         const detail = $id('gacha-item-detail');
         if (detail) detail.style.display = 'none';
         if (!stage) return;
-        stage.innerHTML = `<div class="summon-circle"></div><div style="position:absolute; bottom:10px; width:100%; text-align:center; color:var(--l-cyan); font-size:10px;">❤ 正在抽取命运红线...</div>`;
+
+        const loadingLine = assistantManager.getRandomLoadingLine();
+        stage.innerHTML = `
+            <div class="summon-circle"></div>
+            <div style="position:absolute; bottom:10px; width:100%; text-align:center; color:var(--l-cyan); font-size:10px;">✦ ${esc(loadingLine)}</div>
+            <div id="gacha-flash" class="summon-flash"></div>
+        `;
         try {
-            const items = await assistantManager.gachaSystem.doPull(count);
+            const minCharge = new Promise(r => setTimeout(r, 1200));
+            const [items] = await Promise.all([assistantManager.gachaSystem.doPull(count), minCharge]);
             this.updateFP(userState.fatePoints);
+
+            const flash = $id('gacha-flash');
+            if (flash) flash.classList.add('flash-anim');
+
+            await new Promise(r => setTimeout(r, 380));
             stage.innerHTML = '';
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'gacha-close-btn';
+            closeBtn.textContent = '✕';
+            closeBtn.onclick = () => {
+                stage.innerHTML = '<div style="color:#444; margin-top:50px;">[ 准备好抽取命运红线了吗？ ]</div>';
+            };
+            stage.appendChild(closeBtn);
+
             items.forEach((res, i) => {
                 setTimeout(() => {
                     const card = document.createElement('div');
@@ -1552,10 +2224,10 @@ export const UIManager = {
                     card.onclick = () => {
                         if (!detail) return;
                         detail.style.display = 'block';
-                        detail.innerHTML = `<div style="color:${color}; font-weight:bold;">【${esc(res.name)}】 ${esc(res.info?.name || '')}</div><div style="font-size:11px; color:#ccc; margin-top:4px; white-space:pre-wrap;">${esc(res.desc)}</div>`;
+                        detail.innerHTML = `<div style="color:${color}; font-weight:bold;">【${esc(res.name)}】 ${esc(res.info?.name || '')}</div><div style="font-size:11px; color:#ccc; margin-top:4px;">${formatRichText(res.desc)}</div>`;
                     };
                     stage.appendChild(card);
-                }, i * 150);
+                }, i * 140);
             });
             this.renderInventory();
         } catch (err) {
@@ -1591,7 +2263,7 @@ export const UIManager = {
         if (inp) inp.value = userState.fatePoints;
     },
 
-    // ------------------------------------------------------------------ visuals
+    // ------------------------------------------------------------------ visuals (NO sanity ring, NO breathing acceleration)
     setAvatar(emotion = null) {
         const av = $id(avatarId);
         if (!av) return;
@@ -1617,8 +2289,21 @@ export const UIManager = {
 
     setLoadingState(isLoading) {
         $id(avatarId)?.classList.toggle('loading', Boolean(isLoading));
-        document.querySelector('.lilith-avatar-ring')?.classList.toggle('loading', Boolean(isLoading));
         $id('sigea-world-topbar-btn')?.classList.toggle('sw-busy', Boolean(isLoading));
+    },
+
+    showHeaderStatFloat(deltaF = 0, deltaS = 0) {
+        if (!deltaF && !deltaS) return;
+        const box = $id('sw-stat-box');
+        if (!box) return;
+        const parts = [];
+        if (deltaF) parts.push(`<span style="color:#ff4d88">好感 ${deltaF > 0 ? '+' : ''}${deltaF}</span>`);
+        if (deltaS) parts.push(`<span style="color:#00e5ff">理智 ${deltaS > 0 ? '+' : ''}${deltaS}</span>`);
+        const badge = document.createElement('div');
+        badge.className = 'sw-stat-float';
+        badge.innerHTML = parts.join(' ');
+        box.appendChild(badge);
+        setTimeout(() => badge.remove(), 1450);
     },
 
     updateTheme() {
@@ -1647,14 +2332,11 @@ export const UIManager = {
         const fv = $id('favor-val'); if (fv) fv.textContent = `${userState.favorability}%`;
         const sv = $id('sanity-val'); if (sv) sv.textContent = `${userState.sanity}%`;
         const un = $id('sw-user-name'); if (un) un.textContent = getSTContext()?.name1 || '用户';
-        const av = $id(avatarId);
-        if (av) {
-            av.style.opacity = String(0.3 + (userState.favorability / 100) * 0.7);
-            av.style.animationDuration = `${0.6 + (userState.sanity / 100) * 4.4}s`;
-        }
         this.setAvatar();
         this.updateTheme();
         this.updateTitle();
+        this.renderFavoritesDock();
+        this.renderSeatBar();
         this.restoreChatHistory();
         if (userState.isInnerWorld) {
             const iw = $id('lilith-inner-world');
@@ -1708,7 +2390,7 @@ export const UIManager = {
                 }
             } else {
                 if (tabs) tabs.style.display = 'flex';
-                if (content) content.style.display = 'block';
+                if (content) content.style.display = 'flex';
                 if (iw) iw.style.display = 'none';
             }
             setTimeout(() => {
@@ -1754,15 +2436,11 @@ export const UIManager = {
         setTimeout(() => t.remove(), 1500);
     },
 
-    /**
-     * Non-blocking notice: writes into the panel message line when open, otherwise uses toastr.
-     */
     showToast(message, tone = 'info') {
         const p = $id(panelId);
         if (p && p.classList.contains('active')) {
             const msgEl = $id('cfg-msg');
-            const out = document.querySelector(`#${panelId} .lilith-page.active`) ? msgEl : null;
-            if (out) out.textContent = message;
+            if (msgEl) msgEl.textContent = message;
         }
         if (typeof globalThis.toastr !== 'undefined') {
             const fn = globalThis.toastr[tone] || globalThis.toastr.info;
@@ -1770,7 +2448,7 @@ export const UIManager = {
         }
     },
 
-    // ------------------------------------------------------------------ chat history (original msg layout)
+    // ------------------------------------------------------------------ chat history (rich text, zero TTS)
     parseLilithMsg(text) {
         if (!text) return { inner: '', status: '', action: '', speech: '' };
         let inner = ''; let status = ''; let action = ''; let speech = String(text);
@@ -1784,13 +2462,13 @@ export const UIManager = {
             status = statusMatch[0].replace(/^\[(?:🩸\s*)?(?:Status|状态)\s*[:：]\s*|\]$/gi, '').trim();
             speech = speech.replace(statusMatch[0], '');
         }
-        const actions = speech.match(/\*[^*]+\*/g);
+        const actions = speech.match(/(?:^|\n)\s*\*[^*\n]{2,110}\*\s*(?:\n|$)/g);
         if (actions) {
             action = actions.map(a => a.replace(/\*/g, '').trim()).filter(Boolean).join(' ');
-            speech = speech.replace(/\*[^*]+\*/g, '');
+            speech = speech.replace(/(?:^|\n)\s*\*[^*\n]{2,110}\*\s*(?:\n|$)/g, '\n');
         }
         speech = speech
-            .replace(/[\[【]\s*(?:E|F|S|P|Anchor|锚点)\s*[:：][^\]】]*[\]】]/gi, '')
+            .replace(/[\[【]\s*(?:E|Emotion|F|S|P|Anchor|锚点)\s*[:：][^\]】]*[\]】]/gi, '')
             .replace(/[\[【]\s*(?:Anchor|锚点)\s*[\]】][\s\S]*$/i, '')
             .trim();
         const uName = getSTContext()?.name1 || '你';
@@ -1806,34 +2484,30 @@ export const UIManager = {
     addChatMsg(role, text, save = false, meta = {}) {
         const div = $id('lilith-chat-history');
         if (!div) return;
-        const persona = meta.personaId ? (getBuiltinPersonas().find(p => p.id === meta.personaId) || getActivePersona()) : getActivePersona();
+        const persona = meta.personaId ? (getAllPersonas().find(p => p.id === meta.personaId) || getActivePersona()) : getActivePersona();
         const node = document.createElement('div');
         if (role === 'lilith') {
             node.className = `msg lilith ${personaClassFor(persona)}`;
             node.setAttribute('style', personaAccentStyle(persona));
             const { inner, status, action, speech } = this.parseLilithMsg(text);
             const avatarUrl = getPersonaAvatarUrl(persona, meta.emotion || userState.currentFace || 'normal');
-            let html = `<div class="lilith-avatar-wrapper"><img class="lilith-chat-avatar" src="${esc(avatarUrl)}" alt=""><div class="lilith-tts-replay-btn" title="重新朗读">📢</div></div><div class="lilith-chat-content">`;
+            let html = `<div class="lilith-avatar-wrapper"><img class="lilith-chat-avatar" src="${esc(avatarUrl)}" alt=""></div><div class="lilith-chat-content">`;
             if (inner || status || action) {
                 node.className += ' complex-msg';
                 if (status) html += `<div class="l-status-bar">🩸 ${esc(status)}</div>`;
-                if (inner) html += `<div class="l-inner-thought">💭 ${esc(inner)}</div>`;
-                if (action) html += `<div class="l-action-text">* ${esc(action)} *</div>`;
-                if (speech) html += `<div class="l-speech-text" style="position:relative;">${esc(speech)}</div>`;
+                if (inner) html += `<div class="l-inner-thought">💭 ${formatRichText(inner)}</div>`;
+                if (action) html += `<div class="l-action-text">* ${formatRichText(action)} *</div>`;
+                if (speech) html += `<div class="l-speech-text" style="position:relative;">${formatRichText(speech)}</div>`;
             } else {
-                html += `<div style="position:relative; white-space:pre-wrap;">${esc(speech)}</div>`;
+                html += `<div style="position:relative;">${formatRichText(speech)}</div>`;
             }
             html += '</div>';
             node.innerHTML = html;
             const img = node.querySelector('img.lilith-chat-avatar');
             img?.addEventListener('error', () => { const fb = resolveAssetUrl(FALLBACK_AVATAR); if (img.src !== fb) img.src = fb; });
-            node.querySelector('.lilith-tts-replay-btn')?.addEventListener('click', (e) => {
-                e.stopPropagation();
-                AudioSys.speak(speech || text, persona.id, true);
-            });
         } else {
             node.className = `msg user ${personaClassFor(persona)} user-msg-no-avatar`;
-            node.innerHTML = `<div class="lilith-chat-content"><div class="l-speech-text">${esc(text)}</div></div>`;
+            node.innerHTML = `<div class="lilith-chat-content"><div class="l-speech-text">${formatRichText(text)}</div></div>`;
         }
         div.appendChild(node);
         div.scrollTop = div.scrollHeight;
@@ -1902,7 +2576,6 @@ export const UIManager = {
         }
         this.currentWorldbookStatus = resolved;
 
-        // Persist live display name / avatar for virtual sources
         if (persona.source === 'card' && resolved.displayName) {
             userState.cardSource = { ...(userState.cardSource || {}), displayName: resolved.displayName, avatarUrl: resolved.avatarUrl || '' };
             saveState();
@@ -1993,7 +2666,7 @@ export const UIManager = {
         this.syncSettingsDrawerValues();
     },
 
-    // ------------------------------------------------------------------ auto lock (original)
+    // ------------------------------------------------------------------ auto lock
     initAutoLock() {
         if (this.lockTimer) clearInterval(this.lockTimer);
         const reset = () => {
@@ -2014,7 +2687,6 @@ export const UIManager = {
     lockUI() {
         if (this.isLocked) return;
         this.isLocked = true;
-        AudioSys.stop();
         const ov = document.createElement('div');
         ov.id = 'lilith-lock-overlay';
         ov.style.cssText = 'position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.75); backdrop-filter:blur(8px); z-index:2147483647; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--l-main, #ff0055); font-family:var(--l-font);';

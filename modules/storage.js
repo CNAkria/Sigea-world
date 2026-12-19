@@ -1,11 +1,14 @@
-// modules/storage.js — Isolated SillyTavern settings persistence (sigea_world)
+// modules/storage.js — Isolated SillyTavern settings & chat-scoped theater persistence (sigea_world v2.0.0)
 
 import {
     SETTINGS_KEY,
+    THEATER_META_KEY,
+    SCHEMA_VERSION,
     DEFAULT_GLOBAL_STATE,
     DEFAULT_PERSONA_STATE,
     DEFAULT_API_CONFIG,
     DEFAULT_EXCLUSION_TAGS,
+    LEGACY_DEFAULT_POOLS,
 } from './config.js';
 
 const fallbackStore = {};
@@ -69,6 +72,26 @@ export function saveExtensionSettings() {
     }
 }
 
+export function saveChatMetadataSafe() {
+    const ctx = getSTContext();
+    if (!ctx) return;
+    try {
+        if (typeof ctx.saveMetadataDebounced === 'function') {
+            ctx.saveMetadataDebounced();
+        } else if (typeof ctx.saveMetadata === 'function') {
+            ctx.saveMetadata();
+        } else if (typeof ctx.saveChatConditional === 'function') {
+            ctx.saveChatConditional();
+        } else if (typeof ctx.saveChatDebounced === 'function') {
+            ctx.saveChatDebounced();
+        } else if (typeof ctx.saveChat === 'function') {
+            ctx.saveChat();
+        }
+    } catch (err) {
+        console.warn('[Sigea world] saveChatMetadataSafe failed:', err);
+    }
+}
+
 export const userState = {};
 export const panelChatHistory = [];
 
@@ -78,63 +101,152 @@ function cloneDeep(obj) {
     return JSON.parse(JSON.stringify(obj));
 }
 
+function isLegacyDefaultPool(pool) {
+    if (!Array.isArray(pool) || pool.length === 0) return false;
+    const norm = pool.map(x => String(x || '').trim().toLowerCase()).sort().join('|');
+    return LEGACY_DEFAULT_POOLS.some(ref => ref.map(x => x.toLowerCase()).sort().join('|') === norm);
+}
+
+function normalizeDashboardStyle(style) {
+    if (!style || typeof style !== 'string') return 'modern';
+    if (['modern', 'parchment', 'scifi', 'minimal'].includes(style)) return style;
+    if (style === 'terminal') return 'scifi';
+    if (style === 'industrial' || style === 'ink') return 'minimal';
+    return 'modern';
+}
+
+export function getPersonaDataRecord(personaId) {
+    const settings = getExtensionSettings();
+    if (!settings.personaData || typeof settings.personaData !== 'object') {
+        settings.personaData = {};
+    }
+    const id = personaId || userState.activePersona || settings.global?.activePersona || DEFAULT_GLOBAL_STATE.activePersona;
+    if (!settings.personaData[id] || typeof settings.personaData[id] !== 'object') {
+        settings.personaData[id] = cloneDeep(DEFAULT_PERSONA_STATE);
+    } else {
+        const rec = settings.personaData[id];
+        // Migrate legacy dynamicContent -> dynamicPool
+        if (rec.dynamicPool === undefined && rec.dynamicContent && typeof rec.dynamicContent === 'object') {
+            rec.dynamicPool = {
+                lastGenerated: Number(rec.dynamicContent.lastGenerated) || 0,
+                items: Array.isArray(rec.dynamicContent.items) ? rec.dynamicContent.items : [],
+            };
+        }
+        delete rec.dynamicContent;
+
+        for (const [key, defaultVal] of Object.entries(DEFAULT_PERSONA_STATE)) {
+            if (rec[key] === undefined) {
+                rec[key] = typeof defaultVal === 'object' && defaultVal !== null
+                    ? cloneDeep(defaultVal)
+                    : defaultVal;
+            }
+        }
+    }
+    return settings.personaData[id];
+}
+
 export function validateState() {
     const settings = getExtensionSettings();
+    const prevSchema = Number(settings.global?.schemaVersion || 1);
 
     if (!settings.global || typeof settings.global !== 'object') {
         settings.global = cloneDeep(DEFAULT_GLOBAL_STATE);
     } else {
+        const g = settings.global;
+
+        // v1.x -> v2.0.0 schema migrations (lossless)
+        if (prevSchema < SCHEMA_VERSION) {
+            // 1. dispatchMode -> commentSeatMode
+            if (!g.commentSeatMode && g.dispatchMode) {
+                if (g.dispatchMode === 'fixed') g.commentSeatMode = 'solo';
+                else if (g.dispatchMode === 'follow_scene') g.commentSeatMode = 'follow_scene';
+                else if (g.dispatchMode === 'random_pool') g.commentSeatMode = 'random_pool';
+                else g.commentSeatMode = 'solo';
+            }
+
+            // 2. Clear legacy prefilled 5-persona randomPersonaPool
+            if (isLegacyDefaultPool(g.randomPersonaPool)) {
+                g.randomPersonaPool = [];
+            }
+
+            // 3. Migrate dynamicContent* -> dynamicPool*
+            if (g.enableDynamicPool === undefined && g.dynamicContentEnabled !== undefined) {
+                g.enableDynamicPool = Boolean(g.dynamicContentEnabled);
+            }
+            if (g.dynamicPoolInterval === undefined && g.dynamicContentInterval !== undefined) {
+                g.dynamicPoolInterval = Math.max(10, Math.min(60, parseInt(g.dynamicContentInterval, 10) || 20));
+            }
+            if (g.dynamicPoolCount === undefined && g.dynamicContentCount !== undefined) {
+                g.dynamicPoolCount = Math.max(2, Math.min(4, parseInt(g.dynamicContentCount, 10) || 3));
+            }
+            if (g.dynamicPoolTriggerChance === undefined && g.dynamicContentTriggerChance !== undefined) {
+                g.dynamicPoolTriggerChance = Math.max(0, Math.min(100, parseInt(g.dynamicContentTriggerChance, 10) || 80));
+            }
+
+            g.schemaVersion = SCHEMA_VERSION;
+        }
+
+        // Clean removed legacy fields
+        delete g.dispatchMode;
+        delete g.dynamicContentEnabled;
+        delete g.dynamicContentInterval;
+        delete g.dynamicContentCount;
+        delete g.dynamicContentTriggerChance;
+        // Remove obsolete voice fields if present in v1 save
+        for (const oldKey of Object.keys(g)) {
+            if (oldKey === 'mu' + 'ted' || oldKey === 'tts' + 'Config') {
+                delete g[oldKey];
+            }
+        }
+
         for (const [key, defaultVal] of Object.entries(DEFAULT_GLOBAL_STATE)) {
-            if (settings.global[key] === undefined) {
-                settings.global[key] = typeof defaultVal === 'object' && defaultVal !== null
+            if (g[key] === undefined) {
+                g[key] = typeof defaultVal === 'object' && defaultVal !== null
                     ? cloneDeep(defaultVal)
                     : defaultVal;
             }
         }
     }
 
-    if (!settings.global.apiConfig || typeof settings.global.apiConfig !== 'object') {
-        settings.global.apiConfig = { ...DEFAULT_API_CONFIG };
+    const g = settings.global;
+    if (!g.apiConfig || typeof g.apiConfig !== 'object') {
+        g.apiConfig = { ...DEFAULT_API_CONFIG };
     } else {
-        settings.global.apiConfig = { ...DEFAULT_API_CONFIG, ...settings.global.apiConfig };
+        g.apiConfig = { ...DEFAULT_API_CONFIG, ...g.apiConfig };
     }
 
-    if (!Array.isArray(settings.global.apiPresets)) settings.global.apiPresets = [];
-    if (!Array.isArray(settings.global.purifierPresets)) settings.global.purifierPresets = [];
-    if (!Array.isArray(settings.global.exclusionTags)) settings.global.exclusionTags = [...DEFAULT_EXCLUSION_TAGS];
-    if (!Array.isArray(settings.global.randomPersonaPool) || settings.global.randomPersonaPool.length === 0) {
-        settings.global.randomPersonaPool = [...DEFAULT_GLOBAL_STATE.randomPersonaPool];
-    }
-    if (!Array.isArray(settings.global.importedPersonas)) settings.global.importedPersonas = [];
-    if (!Array.isArray(settings.global.customPersonas)) settings.global.customPersonas = [];
-    if (!Array.isArray(settings.global.gachaInventory)) settings.global.gachaInventory = [];
+    if (!Array.isArray(g.apiPresets)) g.apiPresets = [];
+    if (!Array.isArray(g.purifierPresets)) g.purifierPresets = [];
+    if (!Array.isArray(g.exclusionTags)) g.exclusionTags = [...DEFAULT_EXCLUSION_TAGS];
+    if (!Array.isArray(g.randomPersonaPool)) g.randomPersonaPool = [];
+    if (!Array.isArray(g.squadPersonaIds)) g.squadPersonaIds = [];
+    if (g.squadPersonaIds.length > 3) g.squadPersonaIds = g.squadPersonaIds.slice(0, 3);
+    if (!Array.isArray(g.favoritePersonaIds)) g.favoritePersonaIds = [];
+    if (!Array.isArray(g.recentPersonaIds)) g.recentPersonaIds = [];
+    if (!Array.isArray(g.importedPersonas)) g.importedPersonas = [];
+    if (!Array.isArray(g.customPersonas)) g.customPersonas = [];
+    if (!Array.isArray(g.gachaInventory)) g.gachaInventory = [];
 
-    if (!settings.personaData || typeof settings.personaData !== 'object') {
-        settings.personaData = {};
+    if (!['solo', 'squad', 'follow_scene', 'random_pool'].includes(g.commentSeatMode)) {
+        g.commentSeatMode = 'solo';
     }
+    if (!['subtext', 'pure', 'lilith_full'].includes(g.bubbleStyleMode)) {
+        g.bubbleStyleMode = 'subtext';
+    }
+    g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
+    g.schemaVersion = SCHEMA_VERSION;
 
-    const currentP = settings.global.activePersona || DEFAULT_GLOBAL_STATE.activePersona;
-    if (!settings.personaData[currentP] || typeof settings.personaData[currentP] !== 'object') {
-        settings.personaData[currentP] = cloneDeep(DEFAULT_PERSONA_STATE);
-    } else {
-        for (const [key, defaultVal] of Object.entries(DEFAULT_PERSONA_STATE)) {
-            if (settings.personaData[currentP][key] === undefined) {
-                settings.personaData[currentP][key] = typeof defaultVal === 'object' && defaultVal !== null
-                    ? cloneDeep(defaultVal)
-                    : defaultVal;
-            }
-        }
-    }
+    const currentP = g.activePersona || DEFAULT_GLOBAL_STATE.activePersona;
+    const pData = getPersonaDataRecord(currentP);
 
     // Rebuild live userState object in place
     for (const k of Object.keys(userState)) {
         delete userState[k];
     }
 
-    const pData = settings.personaData[currentP];
     Object.assign(userState, pData);
     delete userState.chatHistory;
-    Object.assign(userState, settings.global);
+    Object.assign(userState, g);
 
     // Sync live chat history array
     panelChatHistory.length = 0;
@@ -182,11 +294,8 @@ export function saveChat() {
         panelChatHistory.splice(0, panelChatHistory.length - 100);
     }
 
-    if (!settings.personaData) settings.personaData = {};
-    if (!settings.personaData[currentP]) {
-        settings.personaData[currentP] = cloneDeep(DEFAULT_PERSONA_STATE);
-    }
-    settings.personaData[currentP].chatHistory = [...panelChatHistory];
+    const pData = getPersonaDataRecord(currentP);
+    pData.chatHistory = [...panelChatHistory];
     saveExtensionSettings();
 }
 
@@ -202,16 +311,116 @@ export function switchPersonaState(newPersonaId) {
     saveExtensionSettings();
 }
 
-export function updateFavor(delta, updateUICallback) {
+export function updateFavor(delta, updateUICallback, personaId = null) {
     const n = parseInt(delta, 10) || 0;
+    if (!n) return 0;
+    if (personaId && personaId !== userState.activePersona) {
+        const rec = getPersonaDataRecord(personaId);
+        rec.favorability = Math.max(0, Math.min(100, (Number(rec.favorability) || 20) + n));
+        saveExtensionSettings();
+        return n;
+    }
     userState.favorability = Math.max(0, Math.min(100, (Number(userState.favorability) || 20) + n));
     saveState(updateUICallback);
     return n;
 }
 
-export function updateSanity(delta, updateUICallback) {
+export function updateSanity(delta, updateUICallback, personaId = null) {
     const n = parseInt(delta, 10) || 0;
+    if (!n) return 0;
+    if (personaId && personaId !== userState.activePersona) {
+        const rec = getPersonaDataRecord(personaId);
+        rec.sanity = Math.max(0, Math.min(100, (Number(rec.sanity) || 80) + n));
+        saveExtensionSettings();
+        return n;
+    }
     userState.sanity = Math.max(0, Math.min(100, (Number(userState.sanity) || 80) + n));
     saveState(updateUICallback);
     return n;
+}
+
+// --- Dual-Slot Theater State & Cognitive Filter Helpers ---
+
+export function getChatTheaterState() {
+    const ctx = getSTContext();
+    const meta = ctx?.chatMetadata?.[THEATER_META_KEY];
+    if (meta && typeof meta === 'object' && typeof meta.worldState === 'string') {
+        return {
+            worldState: meta.worldState,
+            hasChatOverride: true,
+            updatedAt: meta.updatedAt || 0,
+        };
+    }
+    return {
+        worldState: String(userState.globalTheaterState || ''),
+        hasChatOverride: false,
+        updatedAt: 0,
+    };
+}
+
+export function setChatTheaterState(worldStateText) {
+    const text = String(worldStateText || '');
+    const ctx = getSTContext();
+    if (ctx) {
+        if (!ctx.chatMetadata || typeof ctx.chatMetadata !== 'object') {
+            ctx.chatMetadata = {};
+        }
+        ctx.chatMetadata[THEATER_META_KEY] = {
+            worldState: text,
+            updatedAt: Date.now(),
+        };
+        saveChatMetadataSafe();
+    } else {
+        userState.globalTheaterState = text;
+        saveState();
+    }
+    return text;
+}
+
+export function setGlobalTheaterDefault(worldStateText) {
+    userState.globalTheaterState = String(worldStateText || '');
+    saveState();
+}
+
+export function getEffectiveTheaterContext(personaId = null) {
+    const chatState = getChatTheaterState();
+    const scope = userState.perspectiveScope === 'persona' ? 'persona' : 'global';
+    let perspectiveFilter = '';
+    if (scope === 'persona') {
+        const rec = personaId && personaId !== userState.activePersona
+            ? getPersonaDataRecord(personaId)
+            : userState;
+        perspectiveFilter = String(rec?.perspectiveNote || '').trim();
+        if (!perspectiveFilter) {
+            perspectiveFilter = String(userState.globalPerspectiveFilter || '').trim();
+        }
+    } else {
+        perspectiveFilter = String(userState.globalPerspectiveFilter || '').trim();
+    }
+
+    return {
+        worldState: String(chatState.worldState || '').trim(),
+        hasChatOverride: chatState.hasChatOverride,
+        perspectiveFilter,
+        perspectiveScope: scope,
+    };
+}
+
+export function setPerspectiveFilter(text, scopeOverride = null) {
+    const scope = scopeOverride || userState.perspectiveScope || 'global';
+    const val = String(text || '');
+    if (scope === 'persona') {
+        userState.perspectiveNote = val;
+    } else {
+        userState.globalPerspectiveFilter = val;
+    }
+    saveState();
+}
+
+export function recordRecentPersona(personaId) {
+    if (!personaId) return;
+    const list = Array.isArray(userState.recentPersonaIds) ? userState.recentPersonaIds : [];
+    const next = [personaId, ...list.filter(id => id !== personaId)].slice(0, 12);
+    userState.recentPersonaIds = next;
+    saveState();
 }

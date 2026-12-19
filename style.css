@@ -814,7 +814,7 @@ div.lilith-chat-ui:hover {
     width: 100%;
 }
 
-/* 莉莉丝头像与语音按钮包装器 */
+/* 伴生头像包装器 */
 .lilith-avatar-wrapper {
     position: relative;
     display: flex;
@@ -822,21 +822,6 @@ div.lilith-chat-ui:hover {
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
-}
-
-.lilith-tts-replay-btn {
-    font-size: 14px;
-    cursor: pointer;
-    opacity: 0.5;
-    transition: all 0.2s;
-    user-select: none;
-    filter: drop-shadow(0 0 2px rgba(0,0,0,0.5));
-}
-
-.lilith-tts-replay-btn:hover {
-    opacity: 1;
-    transform: scale(1.2);
-    text-shadow: 0 0 8px var(--l-main);
 }
 
 .user-chat-bubble:hover {
@@ -1202,9 +1187,6 @@ div.lilith-chat-ui:hover {
 .l-cfg-box input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; background: rgba(255,255,255,0.1); border-radius: 10px; height: 6px; }
 .l-cfg-box input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #00f3ff; cursor: pointer; box-shadow: 0 0 10px #00f3ff; }
 
-.sanity-critical { animation: sanity-shake 0.1s infinite !important; filter: contrast(200%) brightness(150%) hue-rotate(90deg) !important; }
-@keyframes sanity-shake { 0% { transform: translate(0,0); } 25% { transform: translate(2px, 2px); } 50% { transform: translate(-2px, -2px); } 75% { transform: translate(2px, -2px); } 100% { transform: translate(-2px, 2px); } }
-
 /* 
    === [Lilith] Exclusive Chat UI === 
 */
@@ -1336,33 +1318,10 @@ div.lilith-chat-ui:hover {
 }
 
 
-/* --- [正式版] 头像进度环/理智条 --- */
-.lilith-avatar-ring {
-    position: absolute;
-    top: -5px; left: -5px; right: -5px; bottom: -5px;
-    border-radius: 50%;
-    /* 默认使用理智值颜色 (红色/主色) */
-    background: conic-gradient(var(--l-main) var(--l-sanity-pct, 0%), transparent var(--l-sanity-pct, 0%));
-    mask: radial-gradient(transparent 65%, black 66%);
-    -webkit-mask: radial-gradient(transparent 65%, black 66%);
-    z-index: 5;
-    opacity: 0.8;
-    transition: all 0.5s ease;
-}
-
-/* AI 正在回复时的旋转进度条 */
-.lilith-avatar-ring.loading {
-    background: conic-gradient(var(--l-cyan) 30%, transparent 70%) !important;
-    animation: lilith-spin 0.8s linear infinite !important;
-    opacity: 1 !important;
-    filter: drop-shadow(0 0 10px var(--l-cyan)) !important;
-    transition: none !important;
-    display: block !important;
-}
-
-@keyframes lilith-spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+/* --- 悬浮球请求加载描边（纯边框提示，无进度环/呼吸加速） --- */
+#lilith-avatar-cn.loading {
+    border-color: var(--l-cyan) !important;
+    box-shadow: 0 0 18px var(--l-cyan), inset 0 0 8px rgba(0, 243, 255, 0.35) !important;
 }
 
 /* --- 里世界 (Inner World) 矩阵审美 --- */
@@ -1688,44 +1647,48 @@ div.lilith-chat-ui:hover {
 }
 .dash-style-ink .dash-header-text { color: #333 !important; }
 
-/* 4. 终端/黑客风 (Terminal/Matrix) */
+/* 4. 赛博星舰终端 (Sci-Fi Terminal) */
+.dash-style-scifi,
 .dash-style-terminal {
-    background: #050505 !important;
-    border: 1px solid #00ff41 !important;
-    color: #00ff41 !important;
+    background: rgba(4, 12, 20, 0.94) !important;
+    border: 1px solid #00f3ff !important;
+    color: #c8f7ff !important;
     font-family: 'Courier New', Courier, monospace;
-    text-shadow: 0 0 5px #00ff41;
-    box-shadow: inset 0 0 10px rgba(0,255,65,0.2) !important;
+    box-shadow: inset 0 0 14px rgba(0, 243, 255, 0.16), 0 0 12px rgba(0, 243, 255, 0.2) !important;
 }
+.dash-style-scifi .dash-slot-item,
 .dash-style-terminal .dash-slot-item {
-    border: 1px dashed #00ff41 !important;
+    background: rgba(0, 243, 255, 0.05) !important;
+    border: 1px dashed rgba(0, 243, 255, 0.45) !important;
     padding: 8px;
     margin-bottom: 10px;
 }
+.dash-style-scifi .dash-slot-title,
 .dash-style-terminal .dash-slot-title {
-    background: #00ff41 !important;
-    color: #000 !important;
-    padding: 2px 5px;
+    color: #00f3ff !important;
+    border-bottom: 1px solid rgba(0, 243, 255, 0.35) !important;
     font-size: 13px !important;
 }
-.dash-style-terminal .dash-header-text { color: #008f11 !important; }
+.dash-style-scifi .dash-header-text,
+.dash-style-terminal .dash-header-text { color: #00f3ff !important; }
 
-/* 5. 极简工业风 (Cyberpunk Industrial) */
+/* 5. 极简暗灰 (Minimal Slate) */
+.dash-style-minimal,
 .dash-style-industrial {
-    background: #1a1a1a !important;
-    border-left: 5px solid #bd00ff !important;
-    border-right: 1px solid #333 !important;
-    border-top: 1px solid #333 !important;
-    border-bottom: 1px solid #333 !important;
-    color: #d1d1d1 !important;
-    border-radius: 0 !important;
+    background: #16181d !important;
+    border: 1px solid #333842 !important;
+    border-left: 3px solid #94a3b8 !important;
+    color: #d8dee9 !important;
+    border-radius: 6px !important;
 }
+.dash-style-minimal .dash-slot-item,
 .dash-style-industrial .dash-slot-item {
-    background: #222 !important;
-    border: 1px solid #333 !important;
-    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%) !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    border: 1px solid #2b303a !important;
     margin-bottom: 10px;
 }
+.dash-style-minimal .dash-slot-title { color: #cbd5e1 !important; }
+.dash-style-minimal .dash-header-text { color: #e2e8f0 !important; }
 
 /* 公用辅助样式 */
 .dash-avatar-circle {
@@ -1910,3 +1873,265 @@ div.lilith-chat-ui:hover {
 .sw-st-compact-btn { width: auto !important; padding: 4px 10px !important; }
 .sw-st-block { display: flex; flex-direction: column; gap: 4px; }
 .sw-update-badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #f43f5e; color: #fff; cursor: pointer; }
+.sw-st-sandbox { padding: 8px; border: 1px dashed rgba(0, 243, 255, 0.3); border-radius: 6px; background: rgba(0, 0, 0, 0.18); }
+.sw-st-tester-out {
+    margin: 4px 0 0 0; padding: 6px 8px; max-height: 140px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-word; font-size: 11px; line-height: 1.45;
+    background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px;
+    color: #d1fae5; font-family: monospace;
+}
+
+/* ===================== Sigea world v2.0.0 Mobile-First Enhancements ===================== */
+
+/* Prevent Android WebView long-press callout on touch controls */
+#lilith-wrapper-cn button,
+#lilith-wrapper-cn .lilith-tab,
+.sigea-floor-trigger-btn,
+.sigea-floor-summon-btn,
+.l-cc-btn,
+.sw-fav-item,
+.sw-seat-pill,
+.sw-preset-pill {
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Favorites Quick-Switch Dock (★ 常用星标栏) */
+.sw-fav-dock {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px 4px 10px;
+    overflow-x: auto; overflow-y: hidden; flex-shrink: 0;
+    background: rgba(0, 0, 0, 0.45); border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.sw-fav-dock::-webkit-scrollbar { display: none; }
+.sw-fav-item {
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    flex-shrink: 0; width: 42px; cursor: pointer; padding: 2px; border-radius: 8px;
+    border: 1px solid transparent; transition: all 0.18s ease;
+}
+.sw-fav-item:hover { background: rgba(255, 255, 255, 0.06); }
+.sw-fav-item.is-active { border-color: var(--l-main); background: rgba(255, 255, 255, 0.08); }
+.sw-fav-item.in-squad { border-color: var(--l-cyan); }
+.sw-fav-avatar {
+    width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
+    border: 2px solid rgba(255, 255, 255, 0.25); background: #14141c;
+}
+.sw-fav-item.is-active .sw-fav-avatar { border-color: var(--l-main); box-shadow: 0 0 8px var(--l-main); }
+.sw-fav-item.in-squad .sw-fav-avatar { border-color: var(--l-cyan); box-shadow: 0 0 6px var(--l-cyan); }
+.sw-fav-name {
+    font-size: 9px; color: #cbd5e1; max-width: 40px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; text-align: center; line-height: 1.1;
+}
+.sw-fav-squad-num {
+    position: absolute; top: 0; right: 1px; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--l-cyan); color: #000; font-size: 9px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 0 4px #000;
+}
+.sw-fav-empty { font-size: 10px; color: #666; padding: 4px 2px; }
+
+/* Seat Mode & Squad Strip inside 😈 互动 */
+.sw-seat-bar {
+    display: flex; flex-direction: column; gap: 4px; padding: 4px 10px;
+    background: rgba(12, 14, 22, 0.85); border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    flex-shrink: 0;
+}
+.sw-seat-pills-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.sw-seat-pill {
+    flex: 1; padding: 3px 5px; font-size: 10px; text-align: center; cursor: pointer;
+    border-radius: 4px; border: 1px solid #2e3340; background: rgba(255, 255, 255, 0.03);
+    color: #94a3b8; transition: all 0.15s; white-space: nowrap;
+}
+.sw-seat-pill.active {
+    border-color: var(--l-cyan); color: #fff; background: rgba(0, 243, 255, 0.14); font-weight: 700;
+}
+.sw-seat-clear-btn {
+    flex-shrink: 0; padding: 3px 6px; font-size: 10px; cursor: pointer;
+    border-radius: 4px; border: 1px solid rgba(251, 113, 133, 0.35);
+    background: rgba(251, 113, 133, 0.08); color: #fda4af; white-space: nowrap;
+}
+.sw-seat-clear-btn.sw-confirm-armed { border-color: #fbbf24; color: #fbbf24; background: rgba(251, 191, 36, 0.15); }
+.sw-squad-slots-row {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding-top: 2px;
+}
+.sw-squad-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 3px;
+    border-radius: 999px; border: 1px solid rgba(0, 243, 255, 0.4);
+    background: rgba(0, 243, 255, 0.08); font-size: 10px; color: #e2e8f0;
+}
+.sw-squad-chip img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
+.sw-squad-chip-rm {
+    background: none; border: none; color: #fb7185; cursor: pointer; padding: 0 2px; font-size: 10px; line-height: 1;
+}
+.sw-squad-hint { font-size: 10px; color: #888; }
+
+/* Dual-Slot Collapsible Theater Bar (🎬 剧场态势与视角) */
+.sw-theater-bar {
+    flex-shrink: 0; background: rgba(16, 12, 28, 0.92);
+    border-bottom: 1px solid rgba(167, 139, 250, 0.25);
+}
+.sw-theater-summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    height: 30px; padding: 0 10px; cursor: pointer; font-size: 11px; color: #ddd6fe;
+}
+.sw-theater-summary-text {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sw-theater-body {
+    display: none; padding: 8px 10px 10px 10px; border-top: 1px dashed rgba(167, 139, 250, 0.22);
+    max-height: 250px; overflow-y: auto; flex-direction: column; gap: 8px;
+}
+.sw-theater-bar.expanded .sw-theater-body { display: flex; }
+.sw-theater-slot { display: flex; flex-direction: column; gap: 4px; }
+.sw-theater-slot-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 10px; color: #c4b5fd; font-weight: 700;
+}
+.sw-theater-textarea {
+    width: 100%; box-sizing: border-box; min-height: 46px; max-height: 92px; resize: vertical;
+    background: rgba(0, 0, 0, 0.65); color: #f1f5f9; border: 1px solid rgba(167, 139, 250, 0.35);
+    border-radius: 4px; padding: 5px 7px; font-size: 11px; line-height: 1.4; font-family: inherit;
+}
+.sw-theater-controls {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+    font-size: 10px; color: #94a3b8;
+}
+.sw-theater-mini-btn {
+    padding: 2px 7px; font-size: 10px; border-radius: 4px; cursor: pointer;
+    border: 1px solid rgba(167, 139, 250, 0.4); background: rgba(167, 139, 250, 0.12); color: #e9d5ff;
+}
+.sw-preset-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.sw-preset-pill {
+    padding: 2px 6px; font-size: 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: #e2e8f0;
+}
+.sw-preset-pill:hover { border-color: var(--l-cyan); color: #fff; background: rgba(0, 243, 255, 0.12); }
+
+/* Quote Banner & 🔥 Erotic Polish Result Card inside Chat */
+.sw-quote-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 5px 10px; margin-bottom: 6px; border-radius: 6px;
+    border-left: 3px solid var(--l-cyan); background: rgba(0, 243, 255, 0.08);
+    font-size: 11px; color: #cbd5e1;
+}
+.sw-quote-banner.active { display: flex; }
+.sw-quote-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-quote-close { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 12px; padding: 0 4px; }
+
+.sw-polish-card {
+    padding: 10px; border-radius: 8px; border: 1px solid #f43f5e; border-left: 3px solid #f43f5e;
+    background: rgba(244, 63, 94, 0.09); color: #f8fafc; font-size: 12px; line-height: 1.55;
+    display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+}
+.sw-polish-head { font-size: 11px; font-weight: 700; color: #fb7185; }
+.sw-polish-actions { display: flex; gap: 6px; }
+.sw-polish-actions button {
+    flex: 1; padding: 5px 8px; font-size: 11px; border-radius: 4px; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.45); color: #f8fafc;
+}
+
+/* Squad Tag, In-Thread Replies, and Inline + Summon Picker on Floor Bubbles */
+.l-squad-tag {
+    display: inline-block; margin-right: 5px; padding: 1px 5px; border-radius: 3px;
+    font-size: 9px; font-weight: 700; background: rgba(0, 243, 255, 0.18);
+    color: #7dd3fc; border: 1px solid rgba(0, 243, 255, 0.35);
+}
+.l-cc-replies {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px 10px 8px 12px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.22);
+}
+.l-cc-reply-item {
+    display: flex; align-items: flex-start; gap: 4px; font-size: 12px; line-height: 1.45;
+    padding: 3px 6px; border-radius: 4px;
+}
+.l-cc-reply-item.is-user { background: rgba(102, 126, 234, 0.16); color: #dbeafe; }
+.l-cc-reply-item.is-assistant { background: rgba(255, 255, 255, 0.05); color: #f1f5f9; }
+.l-cc-reply-who { font-weight: 700; flex-shrink: 0; opacity: 0.9; }
+.l-cc-reply-body { flex: 1; min-width: 0; word-break: break-word; }
+.l-cc-reply-del {
+    background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 10px;
+    padding: 0 3px; opacity: 0.55; flex-shrink: 0;
+}
+.l-cc-reply-del:hover { opacity: 1; color: #fb7185; }
+.l-cc-reply-box {
+    display: flex; align-items: center; gap: 5px; padding: 6px 10px 8px 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.35);
+}
+.l-cc-reply-input {
+    flex: 1; min-width: 0; background: #090b10; border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #f8fafc; border-radius: 4px; padding: 5px 8px; font-size: 12px; outline: none;
+}
+.l-cc-reply-input:focus { border-color: var(--l-cyan); }
+.l-cc-reply-send, .l-cc-reply-quote {
+    flex-shrink: 0; padding: 5px 8px; font-size: 11px; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--l-ui-border, #00f3ff); background: rgba(0, 0, 0, 0.45); color: #fff;
+}
+.l-cc-reply-quote { border-color: rgba(148, 163, 184, 0.45); color: #cbd5e1; }
+
+.sw-summon-bar {
+    margin-top: 6px; padding: 8px; border-radius: 6px;
+    border: 1px solid rgba(0, 243, 255, 0.45); background: rgba(10, 12, 20, 0.96);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 6px;
+}
+.sw-summon-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #7dd3fc; }
+.sw-summon-search {
+    flex: 1; min-width: 70px; background: #000; border: 1px solid #334155; color: #fff;
+    border-radius: 4px; padding: 3px 6px; font-size: 11px;
+}
+.sw-summon-close { background: none; border: none; color: #fb7185; cursor: pointer; font-size: 12px; padding: 2px 4px; }
+.sw-summon-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; max-height: 110px; overflow-y: auto; }
+.sw-summon-sec { font-size: 10px; color: #fbbf24; margin-right: 2px; }
+.sw-summon-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px 3px 3px;
+    border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06); color: #f1f5f9; font-size: 11px; cursor: pointer;
+}
+.sw-summon-chip:hover { border-color: var(--l-cyan); background: rgba(0, 243, 255, 0.14); }
+.sw-summon-chip img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.sw-summon-empty { font-size: 11px; color: #64748b; }
+
+.sigea-floor-summon-btn { cursor: pointer; opacity: 0.78; margin-right: 2px; }
+.sigea-floor-summon-btn:hover { opacity: 1; color: var(--l-cyan, #00f3ff); }
+
+/* Floating Non-Blocking Stat Delta Micro-Badge (1.4s fade-out) */
+.sw-stat-float {
+    position: absolute; top: -10px; right: 10px; z-index: 60; pointer-events: none;
+    padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;
+    background: rgba(8, 10, 18, 0.9); border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); white-space: nowrap;
+    animation: sw-stat-rise 1.4s ease-out forwards;
+}
+@keyframes sw-stat-rise {
+    0% { opacity: 0; transform: translateY(4px) scale(0.9); }
+    18% { opacity: 1; transform: translateY(-4px) scale(1); }
+    80% { opacity: 1; transform: translateY(-16px) scale(1); }
+    100% { opacity: 0; transform: translateY(-26px) scale(0.95); }
+}
+
+/* Gacha 1.2s Charge Flash (strictly confined inside .gacha-stage) */
+#gacha-flash.summon-flash {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle, #ffffff 0%, #fde68a 45%, rgba(255, 0, 85, 0.75) 100%);
+    opacity: 0; pointer-events: none; z-index: 80;
+}
+#gacha-flash.flash-anim {
+    animation: sw-gacha-burst 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes sw-gacha-burst {
+    0% { opacity: 0; transform: scale(0.85); }
+    25% { opacity: 0.95; transform: scale(1.02); }
+    55% { opacity: 0.55; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1); }
+}
+
+/* Favorite star button next to persona selector */
+.sw-fav-toggle-btn {
+    width: 32px !important; flex-shrink: 0; font-size: 14px; padding: 4px 0 !important;
+    border-color: #475569 !important; color: #94a3b8 !important;
+}
+.sw-fav-toggle-btn.is-fav { border-color: #fbbf24 !important; color: #fbbf24 !important; background: rgba(251, 191, 36, 0.14) !important; }
+.sw-squad-toggle-btn {
+    width: auto !important; flex-shrink: 0; font-size: 10px; padding: 4px 7px !important;
+    border-color: #00f3ff66 !important; color: #7dd3fc !important; white-space: nowrap;
+}
+.sw-squad-toggle-btn.in-squad { border-color: #00f3ff !important; background: rgba(0, 243, 255, 0.18) !important; color: #fff !important; }

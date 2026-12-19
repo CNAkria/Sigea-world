@@ -1,8 +1,42 @@
-// modules/entity_manager.js — Optional manual Entity Materialization for any active persona (default OFF)
+// modules/entity_manager.js — Optional manual Entity Materialization (v2.0.0: 9-module incremental preserve-rewrite & optional passive story stat capture)
 
-import { userState, saveState, panelChatHistory, getSTContext, getRequestHeadersSafe } from './storage.js';
+import {
+    userState,
+    saveState,
+    panelChatHistory,
+    getSTContext,
+    getRequestHeadersSafe,
+    getEffectiveTheaterContext,
+} from './storage.js';
 import { getActivePersona } from './persona.js';
 import { resolvePersonaProfile, resolveSelectedExtraEntries, fetchWorldbook, normalizeEntriesList } from './worldbook_bridge.js';
+
+export const ENTITY_SECTIONS_9 = [
+    '基本信息',
+    '外貌与衣着',
+    '当前与主角关系及知情边界',
+    '性格底色与表里反差',
+    '色情敏感点与私密张力',
+    '伴生记忆锚点',
+    '行动动机与当前目标',
+    '能力与战力同调',
+    '台词与互动示例',
+];
+
+const STATIC_PRESERVE_SECTIONS = new Set(['基本信息', '外貌与衣着', '台词与互动示例']);
+
+function parseMarkdownSections(text) {
+    const map = {};
+    if (!text || typeof text !== 'string') return map;
+    const re = /^###\s+([^\r\n]+)\r?\n([\s\S]*?)(?=^###\s+|\s*$)/gm;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        const title = m[1].trim();
+        const body = m[2].trim();
+        if (title) map[title] = body;
+    }
+    return map;
+}
 
 export const EntityManager = {
     BOOK_NAME: 'Sigea world 实体化系统',
@@ -49,77 +83,119 @@ export const EntityManager = {
             }));
     },
 
-    async buildEntityContent() {
+    /**
+     * Build structured 9-module entity content with incremental preservation of static sections
+     * (基本信息 / 外貌与衣着 / 台词与互动示例) when updating an existing entry for the same persona.
+     */
+    async buildEntityContent(existingContent = '') {
         const persona = getActivePersona();
         const resolved = await resolvePersonaProfile(persona);
         const ctx = getSTContext();
         const userName = ctx?.name1 || '用户';
+        const theater = getEffectiveTheaterContext(persona?.id);
 
         const recentChats = panelChatHistory
             .slice(-6)
             .map(m => `${m.role === 'user' ? userName : persona.name}: ${m.content}`)
             .join('\n');
 
-        const profileSnippet = (resolved.text || persona.fallbackProfile || persona.prompt || '').slice(0, 1800);
+        const profileSnippet = (resolved.text || persona.fallbackProfile || persona.prompt || '').slice(0, 2200);
         const memorySummary = userState.memorySummary || '暂无归档记忆';
 
         let worldbookContext = '';
         if (Array.isArray(userState.selectedWorldbookEntries) && userState.selectedWorldbookEntries.length > 0) {
             const extraText = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries, 1500);
-            if (extraText) {
-                worldbookContext = `\n${extraText}`;
-            }
+            if (extraText) worldbookContext = `\n${extraText}`;
         }
-
-        const taskBlock = userState.taskSystemEnabled
-            ? `\n【特殊能力 - 动态任务引擎】\n- ${persona.name} 可根据当前剧情向 ${userName} 下达私密任务，任务使用 [实体任务] 内容 [/实体任务] 标注。\n- 任务完成后使用 [实体奖励] 好感度+X，理智值+Y，PF+Z [/实体奖励] 结算。`
-            : '';
-
-        const combatBlock = userState.combatAssistEnabled
-            ? `\n【特殊能力 - 协同作战辅助】\n- ${persona.name} 会在危急时刻向 ${userName} 提供战术预警与自身专长范围内的临场支援。`
-            : '';
 
         const awarenessLine = userState.playerAwareness !== false
-            ? `- 感知范围：当前仅 ${userName} 能够感知并与 ${persona.name} 的伴生投影交互，旁人无法察觉。`
-            : `- 感知范围：当前 ${persona.name} 作为真实实体显化在现场，场上所有角色均可直接看到并与之互动。`;
+            ? `仅 ${userName} 可感知并交互，旁人无法察觉其伴生显化。`
+            : `作为真实实体显化在现场，场上角色可直接看到并与之互动。`;
 
-        const staticTemplate = `【核心身份】
-- 名称：${persona.name}${persona.title ? `（${persona.title}）` : ''}
-- 类型：Sigea world 伴生降临实体
+        const taskNote = userState.taskSystemEnabled
+            ? `\n- 动态任务引擎已启用：可按当前局势向 ${userName} 下达 [实体任务]...[/实体任务] 并以 [实体奖励] 好感度+X，理智值+Y，PF+Z [/实体奖励] 结算。`
+            : '';
 
-【角色档案摘要】
-${profileSnippet}
+        const combatNote = userState.combatAssistEnabled
+            ? `\n- 协同战力同调已启用：在危急时刻提供战术预警与自身专长范围内的临场支援（随好感 ${userState.favorability}/理智 ${userState.sanity} 浮动）。`
+            : '';
 
-【近期记忆与互动】
-- 记忆摘要：${memorySummary}
-${recentChats ? `- 近期私聊：\n${recentChats}` : ''}
-${worldbookContext}${taskBlock}${combatBlock}
+        const theaterLines = [
+            theater.worldState ? `- 当前世界线与主角态势：${theater.worldState}` : '',
+            theater.perspectiveFilter ? `- 当前认知滤镜与观察媒介：${theater.perspectiveFilter}` : '',
+        ].filter(Boolean).join('\n');
 
-【关系与显化规则】
-- 绑定对象：${userName}
-${awarenessLine}`.trim();
+        // Detect whether existingContent belongs to the same persona for incremental static preservation
+        const marker = `<!-- sigea-entity-persona:${persona.id} -->`;
+        const isSamePersona = Boolean(existingContent) && (
+            existingContent.includes(marker) ||
+            existingContent.includes(`名称：${persona.name}`)
+        );
+        const oldSections = isSamePersona ? parseMarkdownSections(existingContent) : {};
 
-        // Optionally let AI refine if API is configured
+        const fallbackMap = {
+            '基本信息': `- 名称：${persona.name}${persona.title ? `（${persona.title}）` : ''}\n- 定位：Sigea world 伴生降临实体\n- 显化规则：${awarenessLine}`,
+            '外貌与衣着': `沿用「${persona.name}」本体档案中的外貌特征、身材曲线与日常服饰细节：\n${profileSnippet.slice(0, 420)}`,
+            '当前与主角关系及知情边界': `- 绑定对象：${userName}（好感 ${userState.favorability}/100 · 理智 ${userState.sanity}/100）\n${theaterLines || '- 遵循本局聊天既定关系推进与知情边界，不越界未卜先知。'}`,
+            '性格底色与表里反差': `保持「${persona.name}」的原本防御机制、0.5 秒裂缝与表里反差，在当前好感与理智状态下自然演化。`,
+            '色情敏感点与私密张力': `承接「${persona.name}」本体设定中的亲密敏感情境、心理张力与口嫌体正直反应，随互动推进自然升温。`,
+            '伴生记忆锚点': `- 长期记忆摘要：${memorySummary}${recentChats ? `\n- 近期私聊片段：\n${recentChats}` : ''}`,
+            '行动动机与当前目标': `围绕 ${userName} 的当前处境与局势变化行事。${taskNote}`,
+            '能力与战力同调': `保留「${persona.name}」固有专长与战技风格。${combatNote}${worldbookContext}`,
+            '台词与互动示例': `保持「${persona.name}」原声语感与口癖，禁止串味或使用修仙/红楼套词。`,
+        };
+
+        let aiMap = {};
         if (this.assistant && userState.apiConfig?.apiKey) {
             try {
-                const prompt = `请根据以下基础资料，为伴生角色「${persona.name}」整理一段紧凑、自然、世界内视角的 SillyTavern 世界书实体化设定（严格保留【核心身份】【角色档案摘要】【近期记忆与互动】【关系与显化规则】结构，不使用 Markdown 井号或星号，不超过 900 字）：\n\n${staticTemplate}`;
+                const dynamicOnlyHint = isSamePersona && oldSections['基本信息'] && oldSections['外貌与衣着']
+                    ? '已有静态段落（基本信息、外貌与衣着）将被系统保留；请重点重写以下动态段落：### 当前与主角关系及知情边界、### 性格底色与表里反差、### 色情敏感点与私密张力、### 伴生记忆锚点、### 行动动机与当前目标、### 能力与战力同调。'
+                    : `请完整输出以下全部 9 个 ### 模块（严格保持标题一字不差）：${ENTITY_SECTIONS_9.map(s => `### ${s}`).join('、')}。`;
+
+                const prompt = `请根据以下基础资料，为伴生角色「${persona.name}」整理世界内视角的 SillyTavern 世界书实体化条目。
+${dynamicOnlyHint}
+要求：现代自然书面中文，禁止修仙网文词、禁止红楼艳情套词、禁止场外元说明，总长 700–1300 字。
+
+[本体资料]
+${profileSnippet}
+
+[当前状态]
+好感：${userState.favorability}/100｜理智：${userState.sanity}/100｜绑定对象：${userName}
+${theaterLines}
+记忆摘要：${memorySummary}
+${recentChats ? `近期私聊：\n${recentChats}` : ''}
+${worldbookContext}${taskNote}${combatNote}`;
+
                 const refined = await this.assistant.callRawTaskPrompt(prompt, {
                     taskType: 'tool',
-                    customTaskSystem: '你是设定整理助手，只输出整理后的纯文本世界书条目内容，严禁附加解释。',
+                    customTaskSystem: '你是世界书条目编撰引擎，只输出以 ### 标题开头的 9 模块结构化正文，不加前言与解释。',
+                    contextLimit: 4,
                 });
-                if (refined && refined.length > 60) {
-                    return refined.trim();
+                if (refined && refined.length > 80) {
+                    aiMap = parseMarkdownSections(refined);
                 }
             } catch (err) {
-                console.warn('[Sigea world] AI entity refinement skipped, using template:', err);
+                console.warn('[Sigea world] AI 9-module entity refinement skipped, using template:', err);
             }
         }
 
-        return staticTemplate;
+        const assembled = [marker];
+        for (const title of ENTITY_SECTIONS_9) {
+            let body = '';
+            if (isSamePersona && STATIC_PRESERVE_SECTIONS.has(title) && oldSections[title]) {
+                body = oldSections[title];
+            } else {
+                body = aiMap[title] || fallbackMap[title] || oldSections[title];
+            }
+            assembled.push(`### ${title}\n${body.trim()}`);
+        }
+
+        return assembled.join('\n\n').trim();
     },
 
     /**
-     * Inject or update entity entry in target worldbook. Strictly gated by userState.entityEnabled === true.
+     * Inject or incrementally update the 9-module entity entry in target worldbook.
+     * Strictly gated by userState.entityEnabled === true.
      */
     async updateWorldbook() {
         if (userState.entityEnabled !== true) return 'disabled';
@@ -135,8 +211,6 @@ ${awarenessLine}`.trim();
         const { bookName } = target;
         const headers = getRequestHeadersSafe();
         const persona = getActivePersona();
-        const content = await this.buildEntityContent();
-        this.lastMaterializationContent = content;
 
         try {
             let bookData = { entries: {} };
@@ -154,13 +228,18 @@ ${awarenessLine}`.trim();
             }
 
             let targetUid = null;
+            let existingContent = '';
             for (const uid of Object.keys(bookData.entries)) {
                 const entry = bookData.entries[uid];
                 if (entry && (entry.automation_id === this.AUTOMATION_ID || entry.comment === this.ENTRY_COMMENT)) {
                     targetUid = uid;
+                    existingContent = String(entry.content || '');
                     break;
                 }
             }
+
+            const content = await this.buildEntityContent(existingContent);
+            this.lastMaterializationContent = content;
 
             if (targetUid === null) {
                 let maxId = -1;
@@ -227,9 +306,6 @@ ${awarenessLine}`.trim();
         }
     },
 
-    /**
-     * Cleanly remove the injected entity entry from any linked/chat/dedicated worldbook.
-     */
     async removeEntityEntries() {
         const ctx = getSTContext();
         const headers = getRequestHeadersSafe();
@@ -301,8 +377,14 @@ ${awarenessLine}`.trim();
         await this.removeEntityEntries();
     },
 
+    /**
+     * Passively parse entity reward tags (when entityEnabled) and optional story stat tags
+     * (when captureStoryStatTags === true) without mutating msg.mes.
+     */
     async processTags(message, messageId = null) {
-        if (userState.entityEnabled !== true || !message) return false;
+        const allowEntity = userState.entityEnabled === true;
+        const allowPassiveCapture = userState.captureStoryStatTags === true;
+        if ((!allowEntity && !allowPassiveCapture) || !message) return false;
         if (messageId !== null && userState.lastProcessedMessageId === messageId) return false;
 
         let changed = false;
@@ -310,17 +392,33 @@ ${awarenessLine}`.trim();
         let deltaSan = 0;
         let deltaPF = 0;
 
-        const rewardRegex = /\[(?:实体奖励|莉莉丝奖励)\]([\s\S]*?)\[\/(?:实体奖励|实体任务|莉莉丝奖励|莉莉丝任务)\]/g;
-        let match;
-        while ((match = rewardRegex.exec(message)) !== null) {
-            const body = match[1];
-            const fM = body.match(/好感度?\s*([+-]\d+)/);
-            const sM = body.match(/理智值?\s*([+-]\d+)/);
-            const pfM = body.match(/(?:PF|FP)\s*([+-]\d+)/i);
-            if (fM) deltaFav += parseInt(fM[1], 10);
-            if (sM) deltaSan += parseInt(sM[1], 10);
-            if (pfM) deltaPF += parseInt(pfM[1], 10);
-            changed = true;
+        if (allowEntity) {
+            const rewardRegex = /\[(?:实体奖励|莉莉丝奖励)\]([\s\S]*?)\[\/(?:实体奖励|实体任务|莉莉丝奖励|莉莉丝任务)\]/g;
+            let match;
+            while ((match = rewardRegex.exec(message)) !== null) {
+                const body = match[1];
+                const fM = body.match(/好感度?\s*([+-]\d+)/);
+                const sM = body.match(/理智值?\s*([+-]\d+)/);
+                const pfM = body.match(/(?:PF|FP)\s*([+-]\d+)/i);
+                if (fM) deltaFav += parseInt(fM[1], 10);
+                if (sM) deltaSan += parseInt(sM[1], 10);
+                if (pfM) deltaPF += parseInt(pfM[1], 10);
+                changed = true;
+            }
+        }
+
+        // Optional passive stat tag capture from story reply (strictly read-only on msg.mes)
+        if (allowPassiveCapture && !changed) {
+            const fMatch = message.match(/(?:[\[【]\s*F\s*[:：]\s*([+-]\d+)\s*[\]】]|好感度?\s*([+-]\d+))/i);
+            const sMatch = message.match(/(?:[\[【]\s*S\s*[:：]\s*([+-]\d+)\s*[\]】]|理智值?\s*([+-]\d+))/i);
+            if (fMatch) {
+                deltaFav += Math.max(-15, Math.min(15, parseInt(fMatch[1] || fMatch[2], 10) || 0));
+                if (deltaFav) changed = true;
+            }
+            if (sMatch) {
+                deltaSan += Math.max(-15, Math.min(15, parseInt(sMatch[1] || sMatch[2], 10) || 0));
+                if (deltaSan) changed = true;
+            }
         }
 
         if (changed) {
@@ -330,12 +428,19 @@ ${awarenessLine}`.trim();
             if (messageId !== null) userState.lastProcessedMessageId = messageId;
             saveState();
 
-            const lastStats = userState.lastInjectedStats || { sanity: 80, favorability: 20 };
-            if (
-                Math.abs(userState.sanity - lastStats.sanity) >= 10 ||
-                Math.abs(userState.favorability - lastStats.favorability) >= 10
-            ) {
-                await this.updateWorldbook();
+            this.assistant?.ui?.refreshHeaderStats?.();
+            if (deltaFav || deltaSan) {
+                this.assistant?.ui?.showHeaderStatFloat?.(deltaFav, deltaSan);
+            }
+
+            if (allowEntity) {
+                const lastStats = userState.lastInjectedStats || { sanity: 80, favorability: 20 };
+                if (
+                    Math.abs(userState.sanity - lastStats.sanity) >= 10 ||
+                    Math.abs(userState.favorability - lastStats.favorability) >= 10
+                ) {
+                    await this.updateWorldbook();
+                }
             }
         }
         return changed;

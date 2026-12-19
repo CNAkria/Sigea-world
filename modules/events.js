@@ -1,4 +1,4 @@
-// modules/events.js — SillyTavern & Luker lifecycle hooks, MutationObserver & visibilitychange power-saving
+// modules/events.js — SillyTavern & Luker lifecycle hooks, Swipe sync, MutationObserver & visibilitychange power-saving
 
 import { getSTContext, userState } from './storage.js';
 import { CommentRenderer } from './comment_renderer.js';
@@ -11,6 +11,7 @@ export const EventManager = {
     unsubscribers: [],
     chatObserver: null,
     visibilityHandler: null,
+    swipeClickHandler: null,
     acuHandler: null,
     dashDebounceTimer: null,
     renderDebounceMap: new Map(),
@@ -42,21 +43,26 @@ export const EventManager = {
             }
         };
 
-        // 1. Re-attach sidecar comments & floor trigger button whenever ST renders or updates messages
-        const scheduleFloorRender = (mesId) => {
-            const key = String(mesId ?? 'all');
+        // 1. Re-attach sidecar comments & floor trigger buttons whenever ST renders, updates, or swipes messages
+        const scheduleFloorRender = (mesId, delay = 110) => {
+            const parsedId = typeof mesId === 'object' && mesId !== null
+                ? (mesId.messageId ?? mesId.mesId ?? mesId.id)
+                : mesId;
+            const numId = parsedId !== undefined && parsedId !== null ? Number(parsedId) : NaN;
+            const key = Number.isFinite(numId) ? String(numId) : 'all';
+
             if (this.renderDebounceMap.has(key)) {
                 clearTimeout(this.renderDebounceMap.get(key));
             }
             const timer = setTimeout(() => {
                 this.renderDebounceMap.delete(key);
-                if (typeof mesId === 'number' && !Number.isNaN(mesId)) {
-                    CommentRenderer.renderFloorById(mesId);
+                if (Number.isFinite(numId)) {
+                    CommentRenderer.renderFloorById(numId);
                 } else {
                     CommentRenderer.renderAllFloors();
                 }
                 this.ui?.injectEmbeddedDashboard?.();
-            }, 120);
+            }, delay);
             this.renderDebounceMap.set(key, timer);
         };
 
@@ -65,14 +71,21 @@ export const EventManager = {
             eventTypes.USER_MESSAGE_RENDERED,
             eventTypes.MESSAGE_UPDATED,
             'message_rendered',
-        ].forEach(evt => bindSTEvent(evt, (messageId) => scheduleFloorRender(messageId)));
+        ].forEach(evt => bindSTEvent(evt, (messageId) => scheduleFloorRender(messageId, 110)));
 
-        // 2. Chat changed -> clear stale caches, self-heal Luker topbar/wand entry & re-mount all floor comments
+        // 1b. MESSAGE_SWIPED: immediately filter & re-render comments for the new swipe branch
+        bindSTEvent(eventTypes.MESSAGE_SWIPED || 'message_swiped', (messageId) => {
+            scheduleFloorRender(messageId, 70);
+        });
+
+        // 2. Chat changed -> clear stale caches, reload chat-scoped theater state, self-heal Luker topbar/wand & re-mount floors
         bindSTEvent(eventTypes.CHAT_CHANGED, () => {
             clearWorldbookCache();
+            assistantManager.clearAutoEvaluatedSwipes();
             setTimeout(() => {
                 this.ui?.mountTopbarEntry?.();
                 this.ui?.mountWandMenuEntry?.();
+                this.ui?.syncTheaterBar?.();
                 CommentRenderer.renderAllFloors();
                 this.ui?.injectEmbeddedDashboard?.();
                 this.ui?.refreshWorldbookStatus?.();
@@ -84,13 +97,14 @@ export const EventManager = {
             clearWorldbookCache();
             setTimeout(() => {
                 this.ui?.refreshWorldbookStatus?.();
+                this.ui?.syncTheaterBar?.();
                 if (userState.entityEnabled === true) {
                     EntityManager.updateWorldbook().catch(() => {});
                 }
             }, 400);
         });
 
-        // 4. Generation ended -> process optional entity tags + roll auto comment probability
+        // 4. Generation ended -> optional entity/passive tags + single-shot auto-comment roll with swipe dedupe
         bindSTEvent(eventTypes.GENERATION_ENDED, async () => {
             const currentCtx = getSTContext();
             const chat = currentCtx?.chat || [];
@@ -100,7 +114,7 @@ export const EventManager = {
             const lastMsg = chat[lastIdx];
             if (!lastMsg) return;
 
-            if (userState.entityEnabled === true && lastMsg.mes) {
+            if ((userState.entityEnabled === true || userState.captureStoryStatTags === true) && lastMsg.mes) {
                 await EntityManager.processTags(lastMsg.mes, lastIdx).catch(() => {});
             }
 
@@ -111,7 +125,8 @@ export const EventManager = {
                 const effectiveFreq = Number.isFinite(freq) ? freq : 30;
                 if (effectiveFreq > 0 && Math.random() * 100 < effectiveFreq) {
                     setTimeout(() => {
-                        assistantManager.triggerFloorComment(lastIdx);
+                        if (typeof document !== 'undefined' && document.hidden) return;
+                        assistantManager.triggerFloorComment(lastIdx, { isAuto: true });
                     }, 900);
                 }
             }
@@ -161,7 +176,29 @@ export const EventManager = {
             document.addEventListener('visibilitychange', this.visibilityHandler);
         }
 
-        // 8. MutationObserver on #chat for newly mounted .mes elements
+        // 8. Fallback delegated swipe arrow click sync on #chat (.swipe_left / .swipe_right)
+        if (typeof document !== 'undefined') {
+            const chatEl = document.getElementById('chat');
+            if (chatEl) {
+                this.swipeClickHandler = (e) => {
+                    const arrow = e.target?.closest?.('.swipe_left, .swipe_right');
+                    if (!arrow) return;
+                    const mesEl = arrow.closest('.mes');
+                    const mesId = mesEl ? parseInt(mesEl.getAttribute('mesid'), 10) : NaN;
+                    setTimeout(() => {
+                        if (Number.isFinite(mesId)) {
+                            CommentRenderer.renderFloorById(mesId);
+                        } else {
+                            CommentRenderer.renderAllFloors();
+                        }
+                        this.ui?.injectEmbeddedDashboard?.();
+                    }, 80);
+                };
+                chatEl.addEventListener('click', this.swipeClickHandler, true);
+            }
+        }
+
+        // 9. MutationObserver on #chat for newly mounted .mes elements
         if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
             const chatEl = document.getElementById('chat');
             if (chatEl) {
@@ -170,8 +207,11 @@ export const EventManager = {
                     return (
                         node.classList.contains('sigea-world-comment-card') ||
                         node.classList.contains('sigea-floor-trigger-btn') ||
+                        node.classList.contains('sigea-floor-summon-btn') ||
+                        node.classList.contains('sw-summon-bar') ||
+                        node.classList.contains('sw-stat-float') ||
                         node.classList.contains('sigea-embedded-dashboard-container') ||
-                        Boolean(node.closest?.('.sigea-world-comment-card, .sigea-embedded-dashboard-container'))
+                        Boolean(node.closest?.('.sigea-world-comment-card, .sw-summon-bar, .sigea-embedded-dashboard-container'))
                     );
                 };
 
@@ -215,7 +255,12 @@ export const EventManager = {
             }
         }
 
-        // Initial pass on existing chat messages + Luker topbar self-healing after late theme scripts
+        // Immediate 0ms mount for already-rendered floors + delayed self-healing after late theme scripts
+        this.ui?.mountTopbarEntry?.();
+        this.ui?.mountWandMenuEntry?.();
+        CommentRenderer.renderAllFloors();
+        this.ui?.injectEmbeddedDashboard?.();
+
         setTimeout(() => {
             this.ui?.mountTopbarEntry?.();
             this.ui?.mountWandMenuEntry?.();
@@ -241,6 +286,10 @@ export const EventManager = {
         if (this.visibilityHandler && typeof document !== 'undefined') {
             document.removeEventListener('visibilitychange', this.visibilityHandler);
             this.visibilityHandler = null;
+        }
+        if (this.swipeClickHandler && typeof document !== 'undefined') {
+            document.getElementById('chat')?.removeEventListener('click', this.swipeClickHandler, true);
+            this.swipeClickHandler = null;
         }
         if (this.acuHandler && typeof window !== 'undefined') {
             window.removeEventListener('acu:data_updated', this.acuHandler);

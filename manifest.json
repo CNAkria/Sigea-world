@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "1.1.0",
-  "description": "Sigea world — 西吉亚原生跨界伴生吐槽与心声扩展（适配手机端 Luker 顶栏居中弹窗与 PC 酒馆侧边栏，内置昆仑四层破限握手、昆仑 IDE 正文净水器、Sigea 世界书角色实时直读、原版莉莉丝五人格与自定义人设）",
+  "version": "2.0.0",
+  "description": "Sigea world v2.0.0 — 西吉亚跨界伴生吐槽与心声扩展（适配手机端 Luker 与桌面端 SillyTavern：真昆仑 1.2r 认知隔离沙盒与软拒答看门狗、单人/多人围观席互怼、Swipe 独立绑定、双槽剧场态势与视角滤镜、楼层原地回嘴与点将插嘴、表里反差三档气泡、🔥瑟瑟魔改与 9 模块增量实体化）",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

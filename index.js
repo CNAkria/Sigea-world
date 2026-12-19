@@ -1,4 +1,4 @@
-// index.js — Sigea world native ES module entry point (SillyTavern PC & Luker Android)
+// index.js — Sigea world v2.0.0 native ES module entry point (SillyTavern PC & Luker Android)
 
 import { validateState, getSTContext } from './modules/storage.js';
 import { loadSigeaSeed } from './modules/persona.js';
@@ -34,6 +34,15 @@ async function boot() {
                         personaIdOverride: personaId,
                         replaceCommentId: commentId,
                     }),
+                onReplyComment: (mesId, commentId, replyText) =>
+                    assistantManager.replyToFloorComment(mesId, commentId, replyText),
+                onQuoteToChat: (mesId, commentDisplay) =>
+                    UIManager.openQuoteToChat(mesId, commentDisplay),
+                onSummonPersona: (mesId, pickedId) =>
+                    assistantManager.triggerFloorComment(mesId, {
+                        personaIdOverride: pickedId,
+                        replyToExistingFloorComments: true,
+                    }),
             });
 
             await UIManager.init();
@@ -50,6 +59,8 @@ async function boot() {
                     toggle: () => UIManager.toggleModal(),
                     commentLatest: () => assistantManager.manualComment(),
                     commentFloor: (mesId, opts) => assistantManager.triggerFloorComment(mesId, opts),
+                    clearFloorComments: (mesId, opts) => CommentRenderer.clearFloorComments(mesId, opts),
+                    clearAllChatComments: () => CommentRenderer.clearAllChatComments(),
                     clean,
                     UIManager,
                     assistantManager,
@@ -57,7 +68,7 @@ async function boot() {
                     EntityManager,
                 };
             }
-            console.log('[Sigea world] Initialized successfully.');
+            console.log('[Sigea world] v2.0.0 initialized successfully.');
         } catch (err) {
             console.error('[Sigea world] Boot error:', err);
         } finally {

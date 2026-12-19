@@ -487,6 +487,10 @@ export async function resolvePersonaProfile(persona, { forceRefresh = false } = 
     }
 
     if (persona.source === 'wb_entry') return resolveWorldbookEntryProfile(persona, { forceRefresh });
+    if (persona.source === 'imported' && persona.wbBookName && Array.isArray(persona.entryUids) && persona.entryUids.length > 0) {
+        const livePinned = await resolveWorldbookEntryProfile(persona, { forceRefresh });
+        if (livePinned && livePinned.text) return livePinned;
+    }
     if (persona.source === 'card') return resolveCharacterCardProfile(persona, { forceRefresh });
     if (persona.source === 'main_persona') return resolveMainPersonaProfile(persona);
 
