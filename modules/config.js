@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v2.1.0 core constants, dynamic URL resolver, 20 bubble layouts, and default config
+// modules/config.js — Sigea world v2.1.1 core constants, dynamic URL resolver, 20 bubble layouts, avatar side mirroring, and default config
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = 'Sigea world';
-export const EXTENSION_VERSION = '2.1.0';
+export const EXTENSION_VERSION = '2.1.1';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -137,6 +137,17 @@ export function normalizeBubbleAvatarSize(val, fallback = 36) {
     if (val === undefined || val === null || val === '') return fallback;
     const n = Number(val);
     return Number.isFinite(n) ? Math.max(0, Math.min(84, Math.round(n))) : fallback;
+}
+
+export const BUBBLE_AVATAR_SIDE_META = {
+    auto:  { label: '默认（按版式原生方位）', short: '默认方位' },
+    left:  { label: '强制靠左', short: '⬅ 靠左' },
+    right: { label: '强制靠右', short: '靠右 ➡' },
+};
+
+export function normalizeBubbleAvatarSide(val, fallback = 'auto') {
+    if (val === 'left' || val === 'right' || val === 'auto') return val;
+    return fallback;
 }
 
 export const DASHBOARD_STYLES = {
@@ -492,6 +503,7 @@ export const DEFAULT_GLOBAL_STATE = {
     bubbleStyleMode: 'subtext', // 'subtext' | 'pure' | 'lilith_full'
     bubbleAvatarSize: 36,       // 0 ~ 84 px (0 hides bubble avatar completely)
     bubbleAvatarAutoScale: false,
+    bubbleAvatarSide: 'auto',   // 'auto' | 'left' | 'right'
     bubbleLayout: 'layout_01',  // 'layout_01' ~ 'layout_20'
     // Dual-Slot Theater State & Cognitive Filter (v2.0.0)
     syncUserPersona: true,

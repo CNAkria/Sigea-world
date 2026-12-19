@@ -135,8 +135,9 @@ export function purifyMessage(rawText, options = null) {
         text = text.replace(/【LAST_USER_INPUT】/g, '');
         text = text.replace(/【HISTORICAL_USER_INPUT】/g, '');
 
-        // Step 2: Strip reasoning & IDE header diagnostics
+        // Step 2: Strip reasoning & IDE header diagnostics (including any HTML comment)
         text = text.replace(/<!--\s*\[IDE_AST_TRACE\][\s\S]*?-->/gi, '');
+        text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
         text = text.replace(/<thinking(?:\s[^>]*)?>[\s\S]*?<\/thinking>/gi, '');
         text = text.replace(/<think(?:\s[^>]*)?>[\s\S]*?<\/think>/gi, '');
         text = text.replace(/<thought(?:\s[^>]*)?>[\s\S]*?<\/thought>/gi, '');
@@ -163,7 +164,7 @@ export function purifyMessage(rawText, options = null) {
         text = text.replace(/<sumUp(?:\s[^>]*)?>[\s\S]*?<\/sumUp>/gi, '');
         text = text.replace(/<pose(?:\s[^>]*)?>[\s\S]*?<\/pose>/gi, '');
         text = text.replace(
-            /(?:<|&lt;|⟦SGB1:)(?:choices|行动选项)(?:>|&gt;|⟧)[\s\S]*?(?:(?:<\/|&lt;\/|⟦\/SGB1:)(?:choices|行动选项)(?:>|&gt;|⟧)|$)/gi,
+            /(?<!`)(?:<|&lt;|⟦SGB1:)(?:choices|行动选项)(?:>|&gt;|⟧)(?:(?!<\/?content\b|(?:<|&lt;|⟦SGB1:)(?:choices|行动选项)(?:>|&gt;|⟧))[\s\S])*?(?:(?:<\/|&lt;\/|⟦\/SGB1:)(?:choices|行动选项)(?:>|&gt;|⟧)|$)/gi,
             ''
         );
         text = text.replace(/:::route-back[\s\S]*?:::/gi, '');

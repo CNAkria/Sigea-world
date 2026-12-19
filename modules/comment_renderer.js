@@ -1,4 +1,4 @@
-// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.1.0: inline rich text, 20 layouts, avatar sizing, swipe isolation, squad cross-talk, inline reply, + summon)
+// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.1.1: inline rich text, 20 layouts, left/right avatar mirroring, avatar sizing, swipe isolation, squad cross-talk, inline reply, + summon)
 
 import {
     COMMENT_EXTRA_KEY,
@@ -7,6 +7,7 @@ import {
     FALLBACK_AVATAR,
     BUBBLE_LAYOUT_IDS,
     normalizeBubbleAvatarSize,
+    normalizeBubbleAvatarSide,
     normalizeEmotionKey,
     resolveAssetUrl,
 } from './config.js';
@@ -995,11 +996,12 @@ function buildLayoutInnerHtml(layoutId, p) {
     const innerBlock = showInner ? `<div class="l-inner-thought">${innerHtml}</div>` : '';
     const actionBlock = showAction ? `<div class="l-action-text">${actionHtml}</div>` : '';
 
-    // #01 顶栏微章全宽式 (recommended default: mini avatar inside header bar, 100% full-width body)
+    // #01 顶栏微章全宽式 (recommended default: direct-child avatar in header bar so left/right mirrors cleanly)
     if (layoutId === 'layout_01') {
         return `
             <div class="l-status-bar">
-                <span class="l-status-left">${avDiv('l-av-inline')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-inline')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${innerBlock}
@@ -1227,11 +1229,12 @@ function buildLayoutInnerHtml(layoutId, p) {
             ${repliesHtml}${replyBoxHtml}`;
     }
 
-    // #15 审稿折角便利贴 (top tape + folded right dog-ear corner + square-rounded avatar in header)
+    // #15 审稿折角便利贴 (top tape + folded dog-ear corner + direct-child square-rounded avatar in header)
     if (layoutId === 'layout_15') {
         return `
             <div class="l-status-bar">
-                <span class="l-status-left">${avDiv('l-av-note')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-note')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${innerBlock}
@@ -1260,11 +1263,12 @@ function buildLayoutInnerHtml(layoutId, p) {
             ${repliesHtml}${replyBoxHtml}`;
     }
 
-    // #17 西吉亚炼金水镜框 (alchemical scrying mirror with concentric water-ripple avatar halo)
+    // #17 西吉亚炼金水镜框 (alchemical scrying mirror with direct-child concentric water-ripple avatar halo)
     if (layoutId === 'layout_17') {
         return `
             <div class="l-mirror-head">
-                <span class="l-status-left">${avDiv('l-av-mirror')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-mirror')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${innerBlock}
@@ -1273,11 +1277,12 @@ function buildLayoutInnerHtml(layoutId, p) {
             ${repliesHtml}${replyBoxHtml}`;
     }
 
-    // #18 赛博终端遥测日志 (chamfered corners, micro-grid, square avatar, aligned monospace [OS]/[ACT]/[MSG])
+    // #18 赛博终端遥测日志 (chamfered corners, micro-grid, direct-child square avatar, aligned monospace [OS]/[ACT]/[MSG])
     if (layoutId === 'layout_18') {
         return `
             <div class="l-status-bar">
-                <span class="l-status-left">${avDiv('l-av-cyber')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-cyber')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${showInner ? `<div class="l-inner-thought"><span class="l-cyber-tag">[OS]</span><span class="l-cyber-val">${innerHtml}</span></div>` : ''}
@@ -1286,13 +1291,14 @@ function buildLayoutInnerHtml(layoutId, p) {
             ${repliesHtml}${replyBoxHtml}`;
     }
 
-    // #19 西幻羊皮卷金线框 (gilded vellum double gold rules + 4-corner star ornaments + diamond-crowned avatar)
+    // #19 西幻羊皮卷金线框 (gilded vellum double gold rules + 4-corner star ornaments + direct-child diamond-crowned avatar)
     if (layoutId === 'layout_19') {
         return `
             <span class="l-vellum-corner tl">✦</span><span class="l-vellum-corner tr">✦</span>
             <span class="l-vellum-corner bl">✦</span><span class="l-vellum-corner br">✦</span>
             <div class="l-status-bar">
-                <span class="l-status-left">${avDiv('l-av-vellum')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-vellum')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${innerBlock}
@@ -1301,12 +1307,13 @@ function buildLayoutInnerHtml(layoutId, p) {
             ${repliesHtml}${replyBoxHtml}`;
     }
 
-    // #20 羽化立绘水印毛玻璃 (frosted glass card with feathered right-side portrait watermark + mini clear header avatar)
+    // #20 羽化立绘水印毛玻璃 (frosted glass card with feathered portrait watermark + direct-child mini clear header avatar)
     return `
         ${noAvatar ? '' : `<div class="l-watermark-bg" style="background-image: url('${escapeHtml(avatarSrc)}')"></div>`}
         <div class="l-glass-content">
             <div class="l-status-bar">
-                <span class="l-status-left">${avDiv('l-av-inline')}<span class="l-status-text">${statusLeft}</span></span>
+                ${avDiv('l-av-inline')}
+                <span class="l-status-left"><span class="l-status-text">${statusLeft}</span></span>
                 <span class="l-cc-actions">${actionsHtml}</span>
             </div>
             ${innerBlock}
@@ -1335,6 +1342,11 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     const layoutId = BUBBLE_LAYOUT_IDS.has(rawLayout) ? rawLayout : 'layout_01';
     const layoutCssClass = `sw-${layoutId.replace('_', '-')}`; // sw-layout-01 ~ sw-layout-20
 
+    const avatarSide = normalizeBubbleAvatarSide(renderOptions.avatarSide ?? userState.bubbleAvatarSide, 'auto');
+    const sideCssClass = avatarSide === 'left'
+        ? ' sw-av-side-left'
+        : (avatarSide === 'right' ? ' sw-av-side-right' : '');
+
     const hasOptAv = renderOptions.avatarSize !== undefined && renderOptions.avatarSize !== null && renderOptions.avatarSize !== '';
     const baseAvSize = hasOptAv
         ? normalizeBubbleAvatarSize(renderOptions.avatarSize, 36)
@@ -1356,6 +1368,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     card.dataset.commentId = display.id || '';
     card.dataset.mesId = String(mesId ?? '');
     card.dataset.layout = layoutId;
+    card.dataset.avatarSide = avatarSide;
 
     const isLilith = persona?.source === 'lilith';
     const personaClass = isLilith ? `p-${persona.lilithKey || persona.id}` : 'p-sigea';
@@ -1431,7 +1444,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     });
 
     card.innerHTML = `
-        <div class="lilith-chat-ui ${personaClass} ${layoutCssClass}${noAvatar ? ' sw-no-avatar' : ''}" style="--l-scale:${scaleFactor.toFixed(2)}; --sw-av-size:${effectiveAvPx}px; ${accentVars}">
+        <div class="lilith-chat-ui ${personaClass} ${layoutCssClass}${sideCssClass}${noAvatar ? ' sw-no-avatar' : ''}" style="--l-scale:${scaleFactor.toFixed(2)}; --sw-av-size:${effectiveAvPx}px; ${accentVars}">
             ${uiBody}
         </div>
     `;

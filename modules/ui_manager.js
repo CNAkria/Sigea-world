@@ -1,4 +1,4 @@
-// modules/ui_manager.js — Sigea world v2.1.0 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v2.1.1 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
@@ -7,10 +7,12 @@ import {
     SEAT_MODE_META,
     BUBBLE_STYLE_META,
     BUBBLE_LAYOUT_PRESETS,
+    BUBBLE_AVATAR_SIDE_META,
     REASONING_EFFORT_META,
     DASHBOARD_STYLES,
     THEATER_PERSPECTIVE_PRESETS,
     normalizeBubbleAvatarSize,
+    normalizeBubbleAvatarSide,
     resolveAssetUrl,
 } from './config.js';
 import {
@@ -234,6 +236,12 @@ export const UIManager = {
         node.querySelector('#sw-st-bubble-layout')?.addEventListener('change', (e) => {
             this.setBubbleLayout(e.target.value);
         });
+        node.querySelector('#sw-st-bubble-av-side')?.addEventListener('change', (e) => {
+            this.setBubbleAvatarSide(e.target.value);
+        });
+        node.querySelector('#sw-st-open-layout-workshop')?.addEventListener('click', () => {
+            this.openLayoutWorkshop();
+        });
         const avSizeInp = node.querySelector('#sw-st-bubble-av-size');
         avSizeInp?.addEventListener('input', () => {
             this.setBubbleAvatarSize(parseInt(avSizeInp.value, 10));
@@ -318,6 +326,8 @@ export const UIManager = {
         if (bub) bub.value = userState.bubbleStyleMode || 'subtext';
         const lay = root.querySelector('#sw-st-bubble-layout');
         if (lay) lay.value = userState.bubbleLayout || 'layout_01';
+        const sideSel = root.querySelector('#sw-st-bubble-av-side');
+        if (sideSel) sideSel.value = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
         const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
         const avInp = root.querySelector('#sw-st-bubble-av-size');
         if (avInp) avInp.value = String(avSize);
@@ -581,7 +591,10 @@ export const UIManager = {
         const persp = userState.perspectiveMode || 'auto';
         const bStyle = userState.bubbleStyleMode || 'subtext';
         const bLayout = userState.bubbleLayout || 'layout_01';
+        const bLayoutNum = (BUBBLE_LAYOUT_PRESETS.find(l => l.id === bLayout) || BUBBLE_LAYOUT_PRESETS[0]).num;
         const bAvSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const bAvSide = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
+        const bAvSideShort = BUBBLE_AVATAR_SIDE_META[bAvSide]?.short || '默认方位';
         const rEffort = userState.reasoningEffort || 'auto';
         const dStyle = userState.dashboardStyle || 'modern';
         return `
@@ -615,13 +628,32 @@ export const UIManager = {
                     </label>
                 </div>
                 <div style="margin-top:8px;">
+                    <label style="font-size:12px; color:#ccc;">气泡内头像左右方位:</label>
+                    <div class="sw-av-side-group" id="cfg-bubble-av-side-group">
+                        ${Object.entries(BUBBLE_AVATAR_SIDE_META).map(([k, v]) =>
+                            `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}" title="${esc(v.label)}">${esc(v.short)}</button>`
+                        ).join('')}
+                    </div>
+                </div>
+                <div style="margin-top:8px;">
                     <label style="font-size:12px; color:#ccc;">气泡内排版方案 (#01 ~ #20):</label>
                     <select id="cfg-bubble-layout">
                         ${BUBBLE_LAYOUT_PRESETS.map(l => `<option value="${esc(l.id)}" ${bLayout === l.id ? 'selected' : ''}>${esc(l.name)} · ${esc(l.tag)}</option>`).join('')}
                     </select>
-                    <details id="cfg-layout-gallery-details" style="margin-top:6px;">
-                        <summary style="font-size:11px; color:#fbbf24; cursor:pointer;">🎨 展开 20 套排版可视化预览卡片（点击即切换）</summary>
-                        <div id="cfg-layout-gallery" class="sw-layout-gallery"></div>
+                    <details id="cfg-layout-gallery-details" class="sw-layout-workshop-card">
+                        <summary class="sw-layout-workshop-summary">
+                            <span id="cfg-layout-workshop-title">🎨 预览与点选全部 20 套气泡排版（当前：#${esc(bLayoutNum)} · ${esc(bAvSideShort)}）</span>
+                            <span>▾</span>
+                        </summary>
+                        <div class="sw-layout-workshop-body">
+                            <div class="sw-layout-sticky-bar">
+                                <span style="font-size:10px; color:#94a3b8; white-space:nowrap;">方位预览:</span>
+                                ${Object.entries(BUBBLE_AVATAR_SIDE_META).map(([k, v]) =>
+                                    `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}">${esc(v.short)}</button>`
+                                ).join('')}
+                            </div>
+                            <div id="cfg-layout-gallery" class="sw-layout-gallery"></div>
+                        </div>
                     </details>
                 </div>
                 <div style="margin-top:8px;">
@@ -932,9 +964,11 @@ export const UIManager = {
             squadHtml = `<div class="sw-squad-slots-row">${chips}${needMore}</div>`;
         }
 
+        const curLayoutNum = (BUBBLE_LAYOUT_PRESETS.find(l => l.id === (userState.bubbleLayout || 'layout_01')) || BUBBLE_LAYOUT_PRESETS[0]).num;
         bar.innerHTML = `
             <div class="sw-seat-pills-row">
                 ${pills}
+                <button type="button" id="sw-quick-open-layouts" class="sw-quick-layout-btn" title="预览与切换 20 套气泡排版及头像左右方位">🎨 #${esc(curLayoutNum)}</button>
                 <button type="button" id="sw-seat-clear-latest" class="sw-seat-clear-btn" title="清空最新楼层吐槽">🧹 清最新楼</button>
             </div>
             ${squadHtml}
@@ -942,6 +976,9 @@ export const UIManager = {
 
         bar.querySelectorAll('.sw-seat-pill').forEach(btn => {
             btn.addEventListener('click', () => this.setSeatMode(btn.dataset.seat));
+        });
+        bar.querySelector('#sw-quick-open-layouts')?.addEventListener('click', () => {
+            this.openLayoutWorkshop();
         });
         bar.querySelectorAll('.sw-squad-chip-rm').forEach(btn => {
             btn.addEventListener('click', (e) => {
@@ -1937,6 +1974,11 @@ export const UIManager = {
         on('cfg-bubble-layout', 'change', (e) => {
             this.setBubbleLayout(e.target.value);
         });
+        document.querySelectorAll('#sw-config-static .sw-av-side-btn[data-av-side]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                this.setBubbleAvatarSide(btn.dataset.avSide);
+            });
+        });
         on('cfg-layout-gallery-details', 'toggle', (e) => {
             if (e.currentTarget.open) {
                 this.renderBubbleLayoutGallery();
@@ -2153,19 +2195,72 @@ export const UIManager = {
         this.renderCortexSnapshot();
     },
 
+    updateLayoutWorkshopLabels() {
+        const curLayout = userState.bubbleLayout || 'layout_01';
+        const preset = BUBBLE_LAYOUT_PRESETS.find(l => l.id === curLayout) || BUBBLE_LAYOUT_PRESETS[0];
+        const side = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
+        const sideShort = BUBBLE_AVATAR_SIDE_META[side]?.short || '默认方位';
+
+        const quickBtn = $id('sw-quick-open-layouts');
+        if (quickBtn) quickBtn.textContent = `🎨 #${preset.num}`;
+        const titleEl = $id('cfg-layout-workshop-title');
+        if (titleEl) titleEl.textContent = `🎨 预览与点选全部 20 套气泡排版（当前：#${preset.num} · ${sideShort}）`;
+        document.querySelectorAll('#sw-config-static .sw-av-side-btn[data-av-side]').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.avSide === side);
+        });
+    },
+
+    openLayoutWorkshop() {
+        if (userState.isInnerWorld) this.toggleWorld();
+        const p = $id(panelId);
+        if (p && !p.classList.contains('active')) {
+            this.openModal();
+        }
+        if (p) {
+            p.querySelectorAll('.lilith-tab').forEach(t => t.classList.toggle('active', t.dataset.target === 'config'));
+            p.querySelectorAll('.lilith-content-area > .lilith-page').forEach(pg => pg.classList.toggle('active', pg.id === 'page-config'));
+        }
+        const details = $id('cfg-layout-gallery-details');
+        if (details) {
+            details.open = true;
+            this.renderBubbleLayoutGallery();
+            setTimeout(() => {
+                details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+        }
+    },
+
     setBubbleLayout(layoutId) {
         if (!BUBBLE_LAYOUT_PRESETS.some(l => l.id === layoutId)) return;
         userState.bubbleLayout = layoutId;
         saveState();
         const cfgSel = $id('cfg-bubble-layout');
         if (cfgSel) cfgSel.value = layoutId;
+        this.updateLayoutWorkshopLabels();
         this.syncSettingsDrawerValues();
         CommentRenderer.renderAllFloors();
         const gal = $id('cfg-layout-gallery');
         if (gal && gal.childElementCount > 0) {
             gal.querySelectorAll('.sw-layout-gallery-item').forEach(el => {
-                el.classList.toggle('is-selected', el.dataset.layoutId === layoutId);
+                const isSel = el.dataset.layoutId === layoutId;
+                el.classList.toggle('is-selected', isSel);
+                const tag = el.querySelector('.sw-layout-gallery-tag');
+                const pMeta = BUBBLE_LAYOUT_PRESETS.find(l => l.id === el.dataset.layoutId);
+                if (tag && pMeta) tag.textContent = isSel ? '当前使用' : pMeta.tag;
             });
+        }
+    },
+
+    setBubbleAvatarSide(side) {
+        const norm = normalizeBubbleAvatarSide(side, 'auto');
+        userState.bubbleAvatarSide = norm;
+        saveState();
+        this.updateLayoutWorkshopLabels();
+        this.syncSettingsDrawerValues();
+        CommentRenderer.renderAllFloors();
+        const details = $id('cfg-layout-gallery-details');
+        if (details && details.open) {
+            this.renderBubbleLayoutGallery();
         }
     },
 
@@ -2191,6 +2286,7 @@ export const UIManager = {
         const activePersona = getActivePersona();
         const curLayout = userState.bubbleLayout || 'layout_01';
         const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const avSide = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
         const sampleComment = {
             id: 'preview_sample',
             personaId: activePersona?.id || 'sigea_ivere',
@@ -2220,6 +2316,7 @@ export const UIManager = {
             const previewCard = buildCommentCardElement(sampleComment, 0, {}, {
                 layoutId: preset.id,
                 avatarSize: avSize,
+                avatarSide: avSide,
                 avatarAutoScale: false,
                 bubbleStyleMode: 'subtext',
                 personaOverride: activePersona,
