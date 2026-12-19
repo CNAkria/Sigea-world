@@ -1,4 +1,4 @@
-// modules/storage.js — Isolated SillyTavern settings & chat-scoped theater persistence (sigea_world v2.1.1)
+// modules/storage.js — Isolated SillyTavern settings & chat-scoped theater persistence (sigea_world v2.1.2)
 
 import {
     SETTINGS_KEY,

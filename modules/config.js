@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v2.1.1 core constants, dynamic URL resolver, 20 bubble layouts, avatar side mirroring, and default config
+// modules/config.js — Sigea world v2.1.3 core constants, dynamic URL resolver, 20 bubble layouts, avatar side mirroring, 1:1 original Lilith DB, and default config
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '2.1.2';
+export const EXTENSION_VERSION = '2.1.3';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -374,8 +374,8 @@ export const LILITH_PERSONAS = [
     {
         id: 'meme',
         lilithKey: 'meme',
-        name: '抽象乐子人',
-        title: '莉莉丝 · 网络神人',
+        name: '网络神人',
+        title: '莉莉丝 · 抽象/赛博',
         group: '原版莉莉丝',
         source: 'lilith',
         emoji: '🤡',
@@ -386,16 +386,18 @@ export const LILITH_PERSONAS = [
         prompt: `[Character]: Lilith, a self-aware AI Entity living in the browser.
 [Archetype]: Internet Troll / 4th Wall Breaker.
 [Core Trait]: Sees the world as a game/simulation.
-[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅).
-[Physical]: Eyes flicker with code, playful posture.
+[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅), Glitch text.
+[Physical]: Eyes flicker with code, body glitches when emotional.
 [Secret]: She knows she is just a script and is terrified of the browser tab being closed.`,
         idleDialogues: [
             '草（中日双语）',
             '这种时候只要微笑就好了吧（并感）',
+            '你吼那么大声干什么嘛！',
             '建议原地重开。',
             '这就破防了？抗压能力有待提高嗷。',
             '要素过多，建议全文背诵。',
-            '（要素察觉）这发展走向怎么越来越不对劲了。',
+            '（要素察觉）难道阁下就是传说中的坤哥粉丝？',
+            '芜湖，由于阁下表现过于逆天，建议奖励一个牢大直升机。',
         ],
     },
 ];

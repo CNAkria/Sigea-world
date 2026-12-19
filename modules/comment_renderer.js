@@ -1,4 +1,4 @@
-// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.1.1: inline rich text, 20 layouts, left/right avatar mirroring, avatar sizing, swipe isolation, squad cross-talk, inline reply, + summon)
+// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.1.2: 1:1 original Lilith emotion fallback, starless action row, inline rich text, 20 layouts, left/right avatar mirroring, avatar sizing, swipe isolation, squad cross-talk, inline reply, + summon)
 
 import {
     COMMENT_EXTRA_KEY,
@@ -11,7 +11,7 @@ import {
     normalizeEmotionKey,
     resolveAssetUrl,
 } from './config.js';
-import { getSTContext, userState } from './storage.js';
+import { getSTContext, userState, getPersonaDataRecord } from './storage.js';
 import {
     getPersonaById,
     getPersonaAvatarUrl,
@@ -129,8 +129,23 @@ function cleanInnerThoughtText(raw) {
 
 function cleanActionText(raw) {
     return String(raw || '')
-        .replace(/^[\s*＊]+|[\s*＊]+$/g, '')
+        .replace(/^[\s*＊\u2060]+|[\s*＊\u2060]+$/g, '')
         .trim();
+}
+
+/**
+ * Original Lilith expression fallback matching (1:1 restored from lilith-assistant ui_manager.js).
+ */
+export function inferLilithFallbackEmotion(text, favorability = 20) {
+    const t = String(text || '');
+    if (t.includes('❤') || t.includes('♡') || t.includes('想要') || t.includes('好热')) return 'horny';
+    if (t.includes('杂鱼') || t.includes('弱') || t.includes('笑死')) return 'mockery';
+    if (t.includes('恶心') || t.includes('变态') || t.includes('垃圾')) return 'disgust';
+    if (t.includes('滚') || t.includes('死') || t.includes('怒')) return 'angry';
+    if (t.includes('...') || t.includes('……') || t.includes('无语')) return 'speechless';
+    if (t.includes('哼哼') || t.includes('不错')) return 'happy';
+    if (Number(favorability) >= 80) return 'love';
+    return 'normal';
 }
 
 function formatReplyBodyHtml(rawText, isUser = false) {
@@ -147,7 +162,7 @@ function formatReplyBodyHtml(rawText, isUser = false) {
         segs.push(`<span class="l-reply-inner">💭：${formatInlineRichText(cInner)}</span>`);
     }
     if (cAction) {
-        segs.push(`<span class="l-reply-action">*\u2060${formatInlineRichText(cAction)}\u2060*</span>`);
+        segs.push(`<span class="l-reply-action">${formatInlineRichText(cAction)}</span>`);
     }
     const speechPart = String(split.text || '').trim();
     if (speechPart) {
@@ -350,11 +365,15 @@ export function parseCommentOutput(rawText, persona, options = {}) {
     // 3. Extract [E:emotion] OR [Emotion: 嫌弃/吃醋/看戏]
     let emotion = 'normal';
     let emotionLabelCustom = '';
+    let explicitNormalTag = false;
     const eRe = /[\[【]\s*(?:E|Emotion|情绪)\s*[:：]\s*([^\]】\n]+)\s*[\]】]/gi;
     const eMatch = eRe.exec(text);
     if (eMatch) {
         const rawEmo = eMatch[1].trim();
         emotion = normalizeEmotionKey(rawEmo);
+        if (emotion === 'normal' && /^(?:normal|平静|普通)$/i.test(rawEmo)) {
+            explicitNormalTag = true;
+        }
         if (!EMOTION_LIST.includes(rawEmo.toLowerCase()) && rawEmo.length <= 12) {
             emotionLabelCustom = rawEmo.split(/[\/／、,，]/)[0].trim();
         }
@@ -417,6 +436,16 @@ export function parseCommentOutput(rawText, persona, options = {}) {
     inner = substituteMacros(inner, uName, cName);
     action = substituteMacros(action, uName, cName);
     status = substituteMacros(status, uName, cName);
+
+    // Original Lilith expression auto-matching fallback when [E:...] was omitted (or not explicitly [E:normal])
+    if (activePersona?.source === 'lilith' && emotion === 'normal' && !explicitNormalTag) {
+        const rec = activePersona.id === userState.activePersona
+            ? userState
+            : getPersonaDataRecord(activePersona.id);
+        const fav = options.favorability ?? rec?.favorability ?? userState.favorability ?? 20;
+        const probeText = [speech, inner, action].filter(Boolean).join(' ');
+        emotion = inferLilithFallbackEmotion(probeText, fav);
+    }
 
     let anchorSnippet = '';
     if (Array.isArray(options.paragraphs) && typeof pIndex === 'number' && pIndex >= 0 && pIndex < options.paragraphs.length) {
@@ -1421,7 +1450,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
         ? `<span class="l-inner-prefix">💭：</span><span class="l-inner-body">${formatInlineRichText(cleanInner)}</span>`
         : '';
     const actionHtml = showAction
-        ? `<span class="l-action-body">*\u2060${formatInlineRichText(cleanAction)}\u2060*</span>`
+        ? `<span class="l-action-body">${formatInlineRichText(cleanAction)}</span>`
         : '';
     const speechHtml = formatInlineRichText(display.speech || '');
 

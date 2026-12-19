@@ -1,4 +1,4 @@
-// modules/ui_manager.js — Sigea world v2.1.1 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v2.1.2 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
@@ -2847,7 +2847,7 @@ export const UIManager = {
                 node.className += ' complex-msg';
                 if (status) html += `<div class="l-status-bar">🩸 ${esc(status)}</div>`;
                 if (inner) html += `<div class="l-inner-thought"><span class="l-inner-prefix">💭：</span>${formatInlineRichText(inner.replace(/^(?:\s*💭\s*)+/, '').replace(/^[:：]\s*/, ''))}</div>`;
-                if (action) html += `<div class="l-action-text">*\u2060${formatInlineRichText(action.replace(/^[\s*＊]+|[\s*＊]+$/g, ''))}\u2060*</div>`;
+                if (action) html += `<div class="l-action-text">${formatInlineRichText(action.replace(/^[\s*＊\u2060]+|[\s*＊\u2060]+$/g, ''))}</div>`;
                 if (speech) html += `<div class="l-speech-text" style="position:relative;">${formatInlineRichText(speech)}</div>`;
             } else {
                 html += `<div style="position:relative;">${formatInlineRichText(speech)}</div>`;

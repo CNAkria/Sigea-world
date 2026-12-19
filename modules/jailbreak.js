@@ -1,4 +1,4 @@
-// modules/jailbreak.js — v2.1.0 Five-Boundary Literary Workbench, OOC director parser, costume sanitizer, adaptive reasoningEffort & refusal watchdog
+// modules/jailbreak.js — v2.1.2 Five-Boundary Literary Workbench, 1:1 original Lilith isolation, OOC director parser, costume sanitizer, adaptive reasoningEffort & refusal watchdog
 
 import { getSTContext, userState, getEffectiveTheaterContext, getPersonaDataRecord } from './storage.js';
 import { getLilithDynamicPrompt, isStatModeEnabledFor } from './persona.js';
@@ -360,13 +360,27 @@ export function extractTavernKunlunSandbox(ctxOverride = null) {
  * Build Sigea anti-OOC and culture-circle language isolation rules.
  */
 export function buildAntiOocAndLanguageRules(persona, taskType = 'panel_chat') {
-    if (!persona || persona.source === 'lilith') {
+    if (!persona) return '';
+    if (persona.source === 'lilith') {
         if (taskType === 'floor_comment' || taskType === 'squad_comment') {
-            return `[Lilith Voice Preservation]
-- 严格遵循上述核心人格设定，保持原版莉莉丝最具辨识度的中文口语本味与第四面墙犀利吐槽节奏。`;
+            return `[System Task: Chat Interjection]
+You are observing the user's conversation with another character. The user just received a reply. Your job is to interject with a short, sharp, and very in-character comment.
+[DIVERSITY INSTRUCTIONS]
+- Do NOT repeat previous sentiments.
+- Choose ONE angle:
+  1. Roast the AI character's behavior.
+  2. Tease the user's reaction.
+  3. Complain about the "boring" plot.
+  4. Break the 4th wall (talk about the "story").
+- If Sanity < 30: Be erratic, obsessive, or slightly unhinged.
+[Final Strategy: Roast within story context. Short. Concise. Toxic/In-character. Language: Chinese (Colloquial, Anime style).]`;
+        }
+        if (taskType === 'panel_chat' || taskType === 'bubble_reply') {
+            return `[Final Strategy: Roleplay naturally as Lilith. Response must be detailed and maintain the emotional depth described in the context above. Language: Chinese (Colloquial, Anime style).]`;
         }
         return `[Lilith Voice Preservation]
-- 严格遵循当前莉莉丝人格设定与好感/理智演化阶段，保留鲜明的第四面墙屏幕伴生吐槽风格与中文口语表现力。`;
+- 严格遵循当前莉莉丝人格设定与好感/理智演化阶段，保留鲜明的第四面墙屏幕伴生吐槽风格与中文口语表现力。
+[Language]: Chinese (Colloquial, Anime style).`;
     }
 
     const culture = persona.culture || 'west_fantasy';
@@ -436,16 +450,13 @@ export function buildPersonaDossier(persona, profileText, { taskType = 'floor_co
     let dossier = '';
 
     if (persona?.source === 'lilith') {
-        const f = favorability ?? userState.favorability ?? 20;
-        const s = sanity ?? userState.sanity ?? 80;
-        if (taskType === 'floor_comment' || taskType === 'squad_comment') {
-            const sanityAdd = s < 30
-                ? '\n[MENTAL INSTABILITY]: Your sanity is critically low; your tone is erratic, obsessive, and sharp-edged.'
-                : '';
-            dossier = `[角色档案 · ${cName} (speaker_id="${persona.id}")]\n${persona.prompt || ''}${sanityAdd}`;
-        } else {
-            dossier = `[角色档案 · ${cName} (speaker_id="${persona.id}")]\n${getLilithDynamicPrompt(persona, f, s)}`;
-        }
+        const rec = persona.id === userState.activePersona ? userState : getPersonaDataRecord(persona.id);
+        const f = favorability ?? rec?.favorability ?? userState.favorability ?? 20;
+        const s = sanity ?? rec?.sanity ?? userState.sanity ?? 80;
+        const sanityAdd = s < 30
+            ? '\n[MENTAL INSTABILITY]: Your sanity is critically low; your tone is erratic, obsessive, and sharp-edged.'
+            : '';
+        dossier = `[角色档案 · ${cName} (speaker_id="${persona.id}")]\n${getLilithDynamicPrompt(persona, f, s)}${sanityAdd}`;
     } else {
         const rawBody = String(profileText || persona?.fallbackProfile || persona?.prompt || '').trim();
         const clipped = rawBody.length > maxChars ? `${rawBody.slice(0, maxChars - 12)}\n…` : rawBody;
@@ -596,15 +607,19 @@ function buildSystemInstruction({
         knowledgeParts.push(`[伴生长期记忆锚点]\n${memoryArchive.slice(-6).join('\n')}`);
     }
     if (persona && isStatModeEnabledFor(persona)) {
-        knowledgeParts.push(`[伴生关系状态参数]\n- 当前好感度：${userState.favorability ?? 20}/100\n- 当前理智值：${userState.sanity ?? 80}/100`);
+        const statRec = persona.id === userState.activePersona ? userState : getPersonaDataRecord(persona.id);
+        const effF = statRec?.favorability ?? userState.favorability ?? 20;
+        const effS = statRec?.sanity ?? userState.sanity ?? 80;
+        knowledgeParts.push(`[伴生关系状态参数]\n- 当前好感度：${effF}/100\n- 当前理智值：${effS}/100`);
     }
 
     // 5. Anti-OOC & Culture Language Rules
     if (taskType === 'squad_comment' && Array.isArray(squadPersonas) && squadPersonas.length >= 2) {
-        const rules = squadPersonas.map(p => buildAntiOocAndLanguageRules(p, taskType));
-        knowledgeParts.push([...new Set(rules)].join('\n\n'));
+        const rules = squadPersonas.map(p => buildAntiOocAndLanguageRules(p, taskType)).filter(Boolean);
+        if (rules.length > 0) knowledgeParts.push([...new Set(rules)].join('\n\n'));
     } else {
-        knowledgeParts.push(buildAntiOocAndLanguageRules(persona, taskType));
+        const rule = buildAntiOocAndLanguageRules(persona, taskType);
+        if (rule) knowledgeParts.push(rule);
     }
 
     // 6. Perspective Bridge + Subtext/Agency & Director Override Rules
@@ -618,11 +633,17 @@ function buildSystemInstruction({
     });
     knowledgeParts.push(perspective.instruction);
 
-    if (tavernSandbox?.subtextNote) {
-        knowledgeParts.push(tavernSandbox.subtextNote);
-    }
-    if (taskType === 'bubble_reply' || taskType === 'panel_chat' || hasDirectorOverride) {
-        knowledgeParts.push(BUILTIN_SUBTEXT_AND_AGENCY_RULE);
+    const isPureLilithCall = (taskType === 'squad_comment' && Array.isArray(squadPersonas) && squadPersonas.length >= 2)
+        ? squadPersonas.every(p => p?.source === 'lilith')
+        : Boolean(persona && persona.source === 'lilith');
+
+    if (!isPureLilithCall) {
+        if (tavernSandbox?.subtextNote) {
+            knowledgeParts.push(tavernSandbox.subtextNote);
+        }
+        if (taskType === 'bubble_reply' || taskType === 'panel_chat' || hasDirectorOverride) {
+            knowledgeParts.push(BUILTIN_SUBTEXT_AND_AGENCY_RULE);
+        }
     }
     if (hasDirectorOverride) {
         knowledgeParts.push(DIRECTOR_OVERRIDE_IRON_RULE);
@@ -804,10 +825,18 @@ function buildNeutralFormatTriggerTurn({
         spec = `请严格按照以下 ${squadPersonas?.length || 2} 位席位成员（${rosterDesc}）针对上方 <manuscript_context> 中的 <target_floor> 依次输出 ${squadPersonas?.length || 2} 段独立标签块，禁止遗漏也禁止新增名单外角色：\n<sigea_comment speaker="角色ID">\n...\n</sigea_comment>\n- 互动要求：第 1 位紧扣目标楼层具体细节开腔；第 2、3 位既可抓住正文另一处细节，也可顺着前面席位同伴刚说的话反呛、拆台或起哄。\n${buildBubbleStyleContract(effStyle, { useStats, isSquad: true })}${theaterReminder}\n- 直接输出标签块正文，不加前言、不加代码块、不输出思考过程。`;
     } else if (taskType === 'bubble_reply') {
         const statHint = useStats ? '，末尾可附 [F:+/-整数][S:+/-整数]' : '';
-        spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中最新互动与指令输出 1 条追评回应（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头) 或 *肢体微动作*、以及 40–130 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则，禁止铁板复读拒聊）${directorReminder}${theaterReminder}。\n- 直接输出回应正文，不加前言或代码块。`;
+        if (persona?.source === 'lilith') {
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中最新互动与指令输出 1 条追评回应（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 潜意识吐槽) 或 *神态微动作*、以及 40–130 字直接按上方莉莉丝人设与进化阶段用鲜活二次元口语（Chinese, Colloquial, Anime style）回应的台词${statHint}）${directorReminder}${theaterReminder}。\n- 直接输出回应正文，不加前言或代码块。`;
+        } else {
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中最新互动与指令输出 1 条追评回应（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头) 或 *肢体微动作*、以及 40–130 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则，禁止铁板复读拒聊）${directorReminder}${theaterReminder}。\n- 直接输出回应正文，不加前言或代码块。`;
+        }
     } else if (taskType === 'panel_chat') {
         const statHint = useStats ? '，末尾可附 [F:+/-整数][S:+/-整数]' : '';
-        spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条回应气泡（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头)、可选 1 句 *肢体微动作* 与 80–180 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则）${directorReminder}${theaterReminder}：`;
+        if (persona?.source === 'lilith') {
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条回应气泡（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 潜意识独白)、可选 1 句 *动作神态* 与 80–180 字直接按上方莉莉丝人设与进化阶段用鲜活二次元口语（Chinese, Colloquial, Anime style）回应的台词${statHint}）${directorReminder}${theaterReminder}：`;
+        } else {
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条回应气泡（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头)、可选 1 句 *肢体微动作* 与 80–180 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则）${directorReminder}${theaterReminder}：`;
+        }
     } else if (taskType === 'polish_erotic') {
         spec = `请将上方 <manuscript_context> 中的 [待细化分镜初稿] 完整保留原动作主导权与感官张力，细化扩写为一段 140–260 字的第一人称（“我”）现代小说正文段落（禁用古风词与套路比喻，描写服饰道具仅写颜色材质外观、不附加未成年学龄词，直接输出正文，不加标题或说明）${theaterReminder}：`;
     } else if (taskType === 'dynamic_pool') {

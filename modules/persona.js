@@ -626,13 +626,23 @@ export function getLilithDynamicPrompt(persona, f = 20, s = 80) {
 
     return `${persona.prompt}
 
-[Current Evolution Stage]:
-- Local Time: ${timeContext}
-- Relationship Stage: ${relationship}
-- Hidden Subconscious: ${hiddenThought}
+[Current Context]:
+- Time: ${timeContext}
+- Relationship Stage: **${relationship}**
+- Hidden Subconscious: **${hiddenThought}**
 - User Sanity: ${s}% (Lower = More aggressive/unstable)
-- User Favorability: ${f}%
-- Stage Direction: ${extraInstruction}`;
+- User Favor: ${f}% (Current Progression Level)
+
+[Specific Instruction for this Stage]:
+${extraInstruction}
+
+[System Mechanics - CRITICAL]:
+Include [F:+/-num] (Favor) and [S:+/-num] (Sanity) tags at the end of your response based on the User's behavior:
+- Sweet/Obedient input -> F+, S+
+- Boring/Rude input -> F-, S-
+- Lewd/Exciting input -> F+ (if Toxic/Succubus), S- (Sanity drops)
+
+[Language]: Chinese (Colloquial, Anime style).`;
 }
 
 /**
