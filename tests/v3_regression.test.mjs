@@ -180,10 +180,10 @@ function test(name, fn) {
 
 console.log('=== Sigea world v3.0.0 Regression Suite ===');
 
-await test('Version metadata is synced to 3.0.0', () => {
+await test('Version metadata is synced (>= 3.0.0)', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '3.0.0');
-    assert.equal(EXTENSION_VERSION, '3.0.0');
+    assert.equal(manifest.version, EXTENSION_VERSION);
+    assert.ok(parseInt(manifest.version.split('.')[0], 10) >= 3, `Expected major >= 3, got ${manifest.version}`);
 });
 
 await test('1. Tactical toolbox 3-mode style switcher (auto / lilith_orig / narrative)', () => {

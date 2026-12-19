@@ -20,6 +20,7 @@ import {
     getAllPersonas,
 } from './persona.js';
 import { stripReasoningTags, substituteMacros } from './jailbreak.js';
+import { getSyncedBubbleColor } from './palette_registry.js';
 
 const INLINE_TAGS = new Set([
     'SPAN', 'Q', 'B', 'I', 'STRONG', 'EM', 'A', 'CODE', 'U', 'MARK', 'SMALL', 'SUP', 'SUB', 'FONT',
@@ -1361,7 +1362,8 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     const persona = renderOptions.personaOverride || getPersonaById(comment.personaId);
     const display = healCommentForDisplay(comment, persona);
     const avatarSrc = display.avatar || getPersonaAvatarUrl(persona, display.emotion || 'normal');
-    const accent = display.color || persona?.color || '#d4a853';
+    const syncedColor = persona ? getSyncedBubbleColor(persona) : null;
+    const accent = syncedColor || display.color || persona?.color || '#d4a853';
     const emotionMeta = EMOTION_META[display.emotion] || EMOTION_META.normal;
     const emotionText = display.emotionLabel || emotionMeta.label;
     const isLegacy = Boolean(display.isLegacy);

@@ -6,13 +6,34 @@
     <div class="inline-drawer-content">
         <div class="sw-st-drawer-body">
             <div class="sw-st-row">
-                <span>当前版本：<code id="sw-st-version">v3.0.0</code></span>
+                <span>当前版本：<code id="sw-st-version">v4.0.0</code></span>
                 <button type="button" id="sw-st-check-update" class="menu_button sw-st-compact-btn">检查更新</button>
             </div>
 
             <div class="sw-st-btn-group">
                 <button type="button" id="sw-st-open-panel" class="menu_button">打开 Sigea world 面板</button>
                 <button type="button" id="sw-st-manual-comment" class="menu_button">吐槽当前最新楼</button>
+            </div>
+
+            <div class="sw-st-block">
+                <label class="checkbox_label" for="sw-st-enable-colorizer">
+                    <input type="checkbox" id="sw-st-enable-colorizer" checked />
+                    <span>⚡ 场内正文角色打标着色（B1 28人 + 西吉亚 423人旁路无损渲染）</span>
+                </label>
+                <label class="checkbox_label" for="sw-st-enable-choices">
+                    <input type="checkbox" id="sw-st-enable-choices" checked />
+                    <span>🎯 场内极简行动选项底栏（每楼合并 1 次快通道请求）</span>
+                </label>
+                <label for="sw-st-colorizer-mode" style="font-size: 0.85em; opacity: 0.85;">正文着色运行模式：</label>
+                <select id="sw-st-colorizer-mode" class="text_pole">
+                    <option value="api_with_prepass">智能旁路（等待期安全预染 + 副API语义精标）</option>
+                    <option value="api_only">仅副API语义精标（无本地预染）</option>
+                    <option value="local_only">纯本地零API着色（跳过19单字名与通用词）</option>
+                </select>
+                <div class="sw-st-btn-group" style="margin-top: 6px;">
+                    <button type="button" id="sw-st-fast-rerun-color" class="menu_button">🎨 重跑最新楼着色</button>
+                    <button type="button" id="sw-st-fast-reroll-choices" class="menu_button">🔄 重抽最新楼选项</button>
+                </div>
             </div>
 
             <div class="sw-st-block">

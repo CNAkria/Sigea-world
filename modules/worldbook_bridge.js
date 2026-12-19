@@ -945,3 +945,67 @@ export function getUserPersona() {
         description: description.slice(0, 2200),
     };
 }
+
+/**
+ * Collect character/entry name hints from currently bound / embedded worldbooks
+ * that appear in `combinedText` (non-blocking, 5-min cached via fetchWorldbook).
+ * Used by FastChannel Channel A alongside B1 28 + Sigea 423 seed roster.
+ */
+export async function collectActiveWorldbookRosterHints(combinedText = '', maxHints = 16) {
+    const text = String(combinedText || '');
+    if (!text) return [];
+    const textLower = text.toLowerCase();
+
+    const hints = [];
+    const seen = new Set();
+    const pushHint = (name, aliases = []) => {
+        const clean = String(name || '').trim();
+        if (!clean || clean.length > 24 || seen.has(clean.toLowerCase())) return;
+        seen.add(clean.toLowerCase());
+        const aliasPreview = aliases.filter(a => a && a !== clean).slice(0, 3).join('/');
+        hints.push(aliasPreview ? `${clean}（别名：${aliasPreview}）` : clean);
+    };
+
+    try {
+        const ctx = getSTContext();
+        const activeChar = ctx?.characters?.[ctx?.characterId];
+        if (activeChar?.name && textLower.includes(String(activeChar.name).toLowerCase())) {
+            pushHint(activeChar.name);
+        }
+
+        const candidateBooks = new Set();
+        const embeddedBook = activeChar?.data?.character_book;
+        if (embeddedBook && embeddedBook.entries) {
+            const label = embeddedBook.name || activeChar.name || '当前角色内置书';
+            candidateBooks.add(`${EMBEDDED_PREFIX}${label}`);
+        }
+        if (activeChar?.data?.extensions?.world) candidateBooks.add(activeChar.data.extensions.world);
+        if (ctx?.chatMetadata?.world_info) candidateBooks.add(ctx.chatMetadata.world_info);
+
+        for (const bookName of candidateBooks) {
+            if (hints.length >= maxHints) break;
+            const data = await fetchWorldbook(bookName).catch(() => null);
+            if (!data) continue;
+            const groups = groupCharacterEntries(data);
+            for (const g of groups) {
+                if (hints.length >= maxHints) break;
+                if (!g.isCharacter) continue;
+                const cleanName = String(g.baseName || '').trim();
+                if (!cleanName) continue;
+                const keyList = [cleanName, ...(Array.isArray(g.keys) ? g.keys : [])].filter(Boolean);
+                const hit = keyList.some(k => {
+                    const s = String(k).trim();
+                    if (!s) return false;
+                    return s.length === 1 ? text.includes(s) : textLower.includes(s.toLowerCase());
+                });
+                if (hit) {
+                    pushHint(cleanName, keyList);
+                }
+            }
+        }
+    } catch {
+        // Silent fallback — never block Channel A
+    }
+
+    return hints.slice(0, maxHints);
+}

@@ -1,4 +1,4 @@
-// index.js — Sigea world v3.0.0 native ES module entry point (SillyTavern PC & Luker Android)
+// index.js — Sigea world v4.0.0 native ES module entry point (SillyTavern PC & Luker Android)
 
 import { validateState, getSTContext } from './modules/storage.js';
 import { loadSigeaSeed } from './modules/persona.js';
@@ -8,6 +8,10 @@ import { EntityManager } from './modules/entity_manager.js';
 import { UIManager } from './modules/ui_manager.js';
 import { EventManager } from './modules/events.js';
 import { UpdateManager } from './modules/update_manager.js';
+import { FastChannel } from './modules/fast_channel.js';
+import { ProseColorizer } from './modules/prose_colorizer.js';
+import { OptionDock } from './modules/option_dock.js';
+import * as PaletteRegistry from './modules/palette_registry.js';
 
 let booted = false;
 let bootingPromise = null;
@@ -46,6 +50,7 @@ async function boot() {
             });
 
             await UIManager.init();
+            OptionDock.init();
             EventManager.init(UIManager);
             assistantManager.startHeartbeat();
             UpdateManager.checkUpdate(true).catch(() => {});
@@ -61,14 +66,20 @@ async function boot() {
                     commentFloor: (mesId, opts) => assistantManager.triggerFloorComment(mesId, opts),
                     clearFloorComments: (mesId, opts) => CommentRenderer.clearFloorComments(mesId, opts),
                     clearAllChatComments: () => CommentRenderer.clearAllChatComments(),
+                    runFastChannel: (mesId, opts) => FastChannel.runForFloor(mesId, opts),
+                    renderAllColorizer: () => ProseColorizer.renderAllFloors(),
                     clean,
                     UIManager,
                     assistantManager,
                     CommentRenderer,
                     EntityManager,
+                    FastChannel,
+                    ProseColorizer,
+                    OptionDock,
+                    PaletteRegistry,
                 };
             }
-            console.log('[Sigea world] v3.0.0 initialized successfully.');
+            console.log('[Sigea world] v4.0.0 initialized successfully.');
         } catch (err) {
             console.error('[Sigea world] Boot error:', err);
         } finally {
@@ -91,6 +102,8 @@ export function activate() {
  */
 export function clean() {
     EventManager.destroy();
+    OptionDock.destroy();
+    ProseColorizer.clearAllFloors();
     assistantManager.stopHeartbeat();
     UIManager.destroy();
     booted = false;

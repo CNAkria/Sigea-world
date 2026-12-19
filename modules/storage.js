@@ -250,6 +250,30 @@ export function validateState() {
     g.entityAiIncrementalMerge = Boolean(g.entityAiIncrementalMerge);
     g.entityAllowMainQuestTags = Boolean(g.entityAllowMainQuestTags);
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
+
+    // v4.0.0 Fast Channel, Prose Colorizer & Action Options Dock state guards
+    g.enableProseColorizer = g.enableProseColorizer !== false;
+    g.enableActionChoices = g.enableActionChoices !== false;
+    if (!['api_with_prepass', 'api_only', 'local_only'].includes(g.colorizerMode)) {
+        g.colorizerMode = 'api_with_prepass';
+    }
+    g.colorizerLocalPrepass = g.colorizerLocalPrepass !== false;
+    g.fastChannelPresetName = typeof g.fastChannelPresetName === 'string' ? g.fastChannelPresetName : '';
+    g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 16384));
+    g.optionDockLayout = g.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    g.optionDockSendMode = g.optionDockSendMode === 'send' ? 'send' : 'fill';
+    g.optionDockCollapsed = Boolean(g.optionDockCollapsed);
+    if (!g.colorizerPrefs || typeof g.colorizerPrefs !== 'object') {
+        g.colorizerPrefs = { renderMode: 'stroke', syncBubbleColor: true, overrides: {} };
+    } else {
+        if (!['stroke', 'solid', 'gradient'].includes(g.colorizerPrefs.renderMode)) {
+            g.colorizerPrefs.renderMode = 'stroke';
+        }
+        g.colorizerPrefs.syncBubbleColor = g.colorizerPrefs.syncBubbleColor !== false;
+        if (!g.colorizerPrefs.overrides || typeof g.colorizerPrefs.overrides !== 'object') {
+            g.colorizerPrefs.overrides = {};
+        }
+    }
     g.schemaVersion = SCHEMA_VERSION;
 
     const currentP = g.activePersona || DEFAULT_GLOBAL_STATE.activePersona;

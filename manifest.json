@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "3.0.0",
-  "description": "Sigea world v3.0.0 — 纯莉莉丝完整原味收口版（战术工具箱三档风格自选、大脑皮层正常阅读期低概率冒泡与手动关闭气泡、面板私聊 [🩸 Status] 胶囊回归、虚空核心 7 套全量皮肤与原版居中毛玻璃浮窗、ACU 伴生读库与看板挂载双开关解耦、实体化双子开关与好感/理智滑块直达）",
+  "version": "4.0.0",
+  "description": "Sigea world v4.0.0 — 伴生吐槽完整原味 + 场内旁路 </> 打标着色引擎（双通道隔离、每楼合并1次请求、LCS原文零篡改硬锁、msg.extra旁路持久化、B1 28人+西吉亚423人分层配色与T0奎茵动态呼吸）+ 移动端极简行动选项底栏与双抽屉",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

@@ -6,6 +6,9 @@ import { assistantManager } from './assistant_manager.js';
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import { clearWorldbookCache } from './worldbook_bridge.js';
+import { FastChannel } from './fast_channel.js';
+import { ProseColorizer } from './prose_colorizer.js';
+import { OptionDock } from './option_dock.js';
 
 export const EventManager = {
     unsubscribers: [],
@@ -57,10 +60,13 @@ export const EventManager = {
             const timer = setTimeout(() => {
                 this.renderDebounceMap.delete(key);
                 if (Number.isFinite(numId)) {
+                    ProseColorizer.renderFloor(numId);
                     CommentRenderer.renderFloorById(numId);
                 } else {
+                    ProseColorizer.renderAllFloors();
                     CommentRenderer.renderAllFloors();
                 }
+                OptionDock.mountOrUpdate();
                 this.ui?.injectEmbeddedDashboard?.();
             }, delay);
             this.renderDebounceMap.set(key, timer);
@@ -73,8 +79,16 @@ export const EventManager = {
             'message_rendered',
         ].forEach(evt => bindSTEvent(evt, (messageId) => scheduleFloorRender(messageId, 110)));
 
-        // 1b. MESSAGE_SWIPED: immediately filter & re-render comments for the new swipe branch
+        // 1b. MESSAGE_SWIPED: 0ms immediate swipe cache render for colorizer, dock & sidecar comments
         bindSTEvent(eventTypes.MESSAGE_SWIPED || 'message_swiped', (messageId) => {
+            const parsedId = typeof messageId === 'object' && messageId !== null
+                ? (messageId.messageId ?? messageId.mesId ?? messageId.id)
+                : messageId;
+            const numId = parsedId !== undefined && parsedId !== null ? Number(parsedId) : NaN;
+            if (Number.isFinite(numId)) {
+                ProseColorizer.renderFloor(numId);
+                OptionDock.mountOrUpdate();
+            }
             scheduleFloorRender(messageId, 70);
         });
 
@@ -86,7 +100,9 @@ export const EventManager = {
                 this.ui?.mountTopbarEntry?.();
                 this.ui?.mountWandMenuEntry?.();
                 this.ui?.syncTheaterBar?.();
+                ProseColorizer.renderAllFloors();
                 CommentRenderer.renderAllFloors();
+                OptionDock.mountOrUpdate();
                 this.ui?.injectEmbeddedDashboard?.();
                 this.ui?.refreshWorldbookStatus?.();
             }, 250);
@@ -121,6 +137,16 @@ export const EventManager = {
             this.ui?.injectEmbeddedDashboard?.();
 
             if (!lastMsg.is_user && !lastMsg.is_system && lastMsg.mes) {
+                // Channel A (In-Scene Fast Channel): immediate 0ms local prepass + single merged secondary API call for </> colorizing & action choices
+                ProseColorizer.renderFloor(lastIdx);
+                OptionDock.mountOrUpdate();
+                if (userState.enableProseColorizer !== false || userState.enableActionChoices !== false) {
+                    setTimeout(() => {
+                        FastChannel.runForFloor(lastIdx, { mode: 'both', force: false }).catch(() => {});
+                    }, 180);
+                }
+
+                // Channel B (Off-Scene / Companion Commentary): independent probabilistic roll
                 const freq = Number(userState.commentFrequency);
                 const effectiveFreq = Number.isFinite(freq) ? freq : 30;
                 if (effectiveFreq > 0 && Math.random() * 100 < effectiveFreq) {
@@ -187,10 +213,13 @@ export const EventManager = {
                     const mesId = mesEl ? parseInt(mesEl.getAttribute('mesid'), 10) : NaN;
                     setTimeout(() => {
                         if (Number.isFinite(mesId)) {
+                            ProseColorizer.renderFloor(mesId);
                             CommentRenderer.renderFloorById(mesId);
                         } else {
+                            ProseColorizer.renderAllFloors();
                             CommentRenderer.renderAllFloors();
                         }
+                        OptionDock.mountOrUpdate();
                         this.ui?.injectEmbeddedDashboard?.();
                     }, 80);
                 };
@@ -210,8 +239,11 @@ export const EventManager = {
                         node.classList.contains('sigea-floor-summon-btn') ||
                         node.classList.contains('sw-summon-bar') ||
                         node.classList.contains('sw-stat-float') ||
+                        node.classList.contains('sw-colored-span') ||
+                        node.classList.contains('sw-fc-shimmer-bar') ||
+                        node.classList.contains('acu-embedded-options-container') ||
                         node.classList.contains('sigea-embedded-dashboard-container') ||
-                        Boolean(node.closest?.('.sigea-world-comment-card, .sw-summon-bar, .sigea-embedded-dashboard-container'))
+                        Boolean(node.closest?.('.sigea-world-comment-card, .sw-summon-bar, .sigea-embedded-dashboard-container, .acu-embedded-options-container'))
                     );
                 };
 
@@ -241,7 +273,11 @@ export const EventManager = {
                     }
 
                     if (touchedFloors.size > 0) {
-                        touchedFloors.forEach(mesEl => CommentRenderer.renderFloor(mesEl));
+                        touchedFloors.forEach(mesEl => {
+                            ProseColorizer.renderFloor(mesEl);
+                            CommentRenderer.renderFloor(mesEl);
+                        });
+                        OptionDock.mountOrUpdate();
                     }
                     if (needDash) {
                         if (this.dashDebounceTimer) clearTimeout(this.dashDebounceTimer);
@@ -258,13 +294,17 @@ export const EventManager = {
         // Immediate 0ms mount for already-rendered floors + delayed self-healing after late theme scripts
         this.ui?.mountTopbarEntry?.();
         this.ui?.mountWandMenuEntry?.();
+        ProseColorizer.renderAllFloors();
         CommentRenderer.renderAllFloors();
+        OptionDock.mountOrUpdate();
         this.ui?.injectEmbeddedDashboard?.();
 
         setTimeout(() => {
             this.ui?.mountTopbarEntry?.();
             this.ui?.mountWandMenuEntry?.();
+            ProseColorizer.renderAllFloors();
             CommentRenderer.renderAllFloors();
+            OptionDock.mountOrUpdate();
             this.ui?.injectEmbeddedDashboard?.();
         }, 350);
         setTimeout(() => {

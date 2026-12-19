@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v3.0.0 core constants, dynamic URL resolver, 20 bubble layouts, 7 dashboard skins, toolbox styles & 1:1 original Lilith DB
+// modules/config.js — Sigea world v4.0.0 core constants, dynamic URL resolver, 20 bubble layouts, 7 dashboard skins, Fast Channel colorizer & option dock defaults
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '3.0.0';
+export const EXTENSION_VERSION = '4.0.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -154,6 +154,12 @@ export const TOOLBOX_STYLE_META = {
     auto:        { label: '自动适配（原版莉莉丝走恶魔风 / 其他走现代叙事风）', short: '自动' },
     lilith_orig: { label: '全员原版莉莉丝恶魔恶搞风', short: '原版莉莉丝风' },
     narrative:   { label: '全员现代自然叙事编剧风', short: '现代叙事风' },
+};
+
+export const COLORIZER_MODE_META = {
+    api_with_prepass: { label: '智能旁路（等待期安全预染 + 副API语义精标）' },
+    api_only:         { label: '仅副API语义精标（无本地预染）' },
+    local_only:       { label: '纯本地零API着色（跳过19单字名与通用词）' },
 };
 
 export const DASHBOARD_STYLES = {
@@ -578,4 +584,20 @@ export const DEFAULT_GLOBAL_STATE = {
     // User-added personas
     importedPersonas: [],
     customPersonas: [],
+    // v4.0.0 In-Scene Channel A Fast Channel (Prose Colorizer + Minimalist Action Options Dock)
+    enableProseColorizer: true,
+    enableActionChoices: true,
+    colorizerMode: 'api_with_prepass', // 'api_with_prepass' | 'api_only' | 'local_only'
+    colorizerLocalPrepass: true,
+    fastChannelPresetName: '',         // "" = reuse current apiConfig; otherwise pick from apiPresets
+    fastChannelMaxTokens: 16384,       // default 16384 to prevent reasoning model truncation
+    optionDockLayout: 'vertical',      // 'vertical' | 'horizontal'
+    optionDockSendMode: 'fill',        // 'fill' | 'send'
+    optionDockCollapsed: false,
+    optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS
+    colorizerPrefs: {
+        renderMode: 'stroke',          // 'stroke' | 'solid' | 'gradient'
+        syncBubbleColor: true,
+        overrides: {},
+    },
 };

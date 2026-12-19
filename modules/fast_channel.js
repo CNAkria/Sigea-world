@@ -1,0 +1,604 @@
+// modules/fast_channel.js — Sigea world v4.0.0 Channel A: In-scene zero-persona merged Fast Channel (</> Prose Colorizer + Action Choices)
+// Strictly isolated from Channel B (Companion Commentary). NEVER mutates chat[mesId].mes.
+
+import { getSTContext, userState, saveChatMetadataSafe } from './storage.js';
+import { getCurrentFloorSwipeId } from './comment_renderer.js';
+import {
+    GOOGLE_SAFETY_FULL,
+    GOOGLE_SAFETY_CORE4,
+    KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
+    generateKunlunRollBlock,
+    extractAndStripModelOutput,
+    isSoftRefusalText,
+    isErrorOrEmptyFloor,
+    resolveReasoningEffort,
+    substituteMacros,
+} from './jailbreak.js';
+import {
+    stripProseForFastChannel,
+    parseFastChannelResponse,
+    projectTagsToSpans,
+    computeProseHash,
+} from './tag_projector.js';
+import { getRosterPromptHints, getProtagonistSet } from './palette_registry.js';
+import { collectActiveWorldbookRosterHints } from './worldbook_bridge.js';
+import { purifyMessage } from './purifier.js';
+
+// ==================== Shared Option Tendency Library & Preset Packs (inherited 1:1 from sgb1_renderer v7.1.1) ====================
+
+export const OPTION_TENDENCY_LIBRARY = Object.freeze([
+    { id: 'strategy_probe', label: '策略破局试探', prompt: '以第三人称写 {{user}} 针对当前焦点人物或矛盾做出试探举动、反制动作或抛出条件，可自然附带半句直指要害或顺水推舟的口语话头。' },
+    { id: 'sharp_rebuttal', label: '犀利拆台反问', prompt: '以第三人称写 {{user}} 当场抓住对方说辞或安排中的漏洞，以冷硬动作打断节奏并迫使对方直面关键事实，公开瓦解对方的体面伪装。' },
+    { id: 'calm_observer', label: '冷眼旁观留后手', prompt: '以第三人称写 {{user}} 暂不急于表态站队，借调整站位、随手打量器物或留心暗处细节静观在场人物反应。' },
+    { id: 'shield_comfort', label: '护短解围安抚', prompt: '以第三人称写 {{user}} 站到受压或紧绷的同伴一侧，借递物、挡开视线或随口打岔替对方解围安抚，可附半句松弛护短的日常话头。' },
+    { id: 'casual_banter', label: '日常松弛打趣', prompt: '以第三人称写 {{user}} 借手边饮食、物件或轻松小动作故意卸掉僵硬气氛，把话题切向日常玩笑与松弛互动。' },
+    { id: 'investigate_detail', label: '搜证查探细节', prompt: '以第三人称写 {{user}} 趁众人注意力分散之际，贴近查看现场纸面清单、随身物品、门窗痕迹或异常细节，搜集新的实证信息。' },
+    { id: 'trap_elicit', label: '设局套话摸底', prompt: '以第三人称写 {{user}} 顺着对方的话头故意示弱或抛出半真半假的饵料，诱导对方放松警惕并自行泄露隐藏安排或私下关系。' },
+    { id: 'leverage_pressure', label: '利益筹码施压', prompt: '以第三人称写 {{user}} 亮出手中的关键信息、人脉背书或现实利益筹码，直接向在场核心人物施压，迫使其修改原本的分配或决定。' },
+    { id: 'private_split', label: '单独约谈切分', prompt: '以第三人称写 {{user}} 避开人群耳目，以递纸条、轻拉袖口或眼神示意的方式将某位关键角色单独叫到角落或走廊外私聊。' },
+    { id: 'intimate_tension', label: '肢体越界与亲密张力', prompt: '以第三人称写 {{user}} 贴合当前距离与关系尺度，做出亲密触碰、拉近体温或暧昧压迫的具体肢体动作，可附半句贴耳低语或调侃。' },
+    { id: 'playful_tease', label: '恶趣味捉弄逗弄', prompt: '以第三人称写 {{user}} 故意戳中某位角色的傲娇软肋、小秘密或口是心非处，用轻佻欠揍的小动作把对方逗到脸红炸毛或失态。' },
+    { id: 'assertive_takeover', label: '强势接管局面', prompt: '以第三人称写 {{user}} 径直越过原有主导者接管清单、工具或话语权，以果断利落的肢体压场直接定下新规矩与执行顺序。' },
+    { id: 'tactical_exit', label: '战术脱身转移', prompt: '以第三人称写 {{user}} 找准空档果断抽身离开当前僵持现场，或带走同行之人迅速转往下一处更有利的地点。' },
+    { id: 'mainline_advance', label: '主线下一阶段推进', prompt: '以第三人称写 {{user}} 收束手头过渡事务、动身前往下一处关键地点或开口提议切入下一具体日程（紧扣当前主线脉络，严禁写场外阶段总结词）。' },
+    { id: 'breakloop_introduce', label: '破局引入新人物/地点/事务', prompt: '以第三人称写 {{user}} 跳出原地循环，主动前往邻近场所或开口问起与当前处境自然关联的其他人物与具体事务（严禁生硬空降无关设定）。' },
+]);
+
+const TPL_MAP = Object.freeze(
+    OPTION_TENDENCY_LIBRARY.reduce((acc, it) => { acc[it.id] = it; return acc; }, {})
+);
+
+function pickTpl(id, labelOverride = null, promptOverride = null) {
+    const base = TPL_MAP[id] || OPTION_TENDENCY_LIBRARY[0];
+    return {
+        templateId: base.id,
+        label: labelOverride || base.label,
+        prompt: promptOverride || base.prompt,
+    };
+}
+
+export const DEFAULT_OPTION_SLOTS = Object.freeze([
+    { index: 1, id: 'sw-opt-1', enabled: true,  ...pickTpl('strategy_probe') },
+    { index: 2, id: 'sw-opt-2', enabled: true,  ...pickTpl('calm_observer') },
+    { index: 3, id: 'sw-opt-3', enabled: true,  ...pickTpl('shield_comfort', '护短解围协作') },
+    { index: 4, id: 'sw-opt-4', enabled: true,  ...pickTpl('intimate_tension') },
+    { index: 5, id: 'sw-opt-5', enabled: false, ...pickTpl('mainline_advance') },
+    { index: 6, id: 'sw-opt-6', enabled: false, ...pickTpl('breakloop_introduce') },
+]);
+
+export const OPTION_PRESET_PACKS = Object.freeze([
+    {
+        id: 'balanced_default',
+        name: '均衡剧情包 (默认4项)',
+        shortLabel: '均衡剧情(4)',
+        slots: [
+            { enabled: true,  ...pickTpl('strategy_probe') },
+            { enabled: true,  ...pickTpl('calm_observer') },
+            { enabled: true,  ...pickTpl('shield_comfort', '护短解围协作') },
+            { enabled: true,  ...pickTpl('intimate_tension') },
+            { enabled: false, ...pickTpl('mainline_advance') },
+            { enabled: false, ...pickTpl('breakloop_introduce') },
+        ],
+    },
+    {
+        id: 'high_tension_gambit',
+        name: '高张力博弈包 (4项)',
+        shortLabel: '高张力博弈(4)',
+        slots: [
+            { enabled: true,  ...pickTpl('sharp_rebuttal') },
+            { enabled: true,  ...pickTpl('leverage_pressure') },
+            { enabled: true,  ...pickTpl('trap_elicit') },
+            { enabled: true,  ...pickTpl('assertive_takeover') },
+            { enabled: false, ...pickTpl('mainline_advance') },
+            { enabled: false, ...pickTpl('breakloop_introduce') },
+        ],
+    },
+    {
+        id: 'daily_flirt',
+        name: '日常松弛与暧昧包 (4项)',
+        shortLabel: '日常暧昧(4)',
+        slots: [
+            { enabled: true,  ...pickTpl('casual_banter') },
+            { enabled: true,  ...pickTpl('shield_comfort', '细节照顾解围', '以第三人称写 {{user}} 留意到对方衣领、饮品或疲惫神色等细小处境，顺手递物或轻巧化解窘境，拉近日常亲近感。') },
+            { enabled: true,  ...pickTpl('playful_tease') },
+            { enabled: true,  ...pickTpl('intimate_tension') },
+            { enabled: false, ...pickTpl('mainline_advance') },
+            { enabled: false, ...pickTpl('breakloop_introduce') },
+        ],
+    },
+    {
+        id: 'explore_unblock',
+        name: '防卡关探索推进包 (5项)',
+        shortLabel: '探索防卡关(5)',
+        slots: [
+            { enabled: true,  ...pickTpl('mainline_advance') },
+            { enabled: true,  ...pickTpl('breakloop_introduce') },
+            { enabled: true,  ...pickTpl('investigate_detail') },
+            { enabled: true,  ...pickTpl('private_split') },
+            { enabled: true,  ...pickTpl('tactical_exit') },
+            { enabled: false, ...pickTpl('calm_observer') },
+        ],
+    },
+    {
+        id: 'minimal_three',
+        name: '极简三选一包 (3项)',
+        shortLabel: '极简三选一(3)',
+        slots: [
+            { enabled: true,  ...pickTpl('assertive_takeover', '主动介入破局', '以第三人称写 {{user}} 直接出手介入当前局面核心，以果断动作扭转主导权或强行推进关键决定。') },
+            { enabled: true,  ...pickTpl('trap_elicit', '顺水推舟套话', '以第三人称写 {{user}} 表面配合现场节奏、暗中抛出试探饵料或借力周旋，诱使对方露出真实意图。') },
+            { enabled: true,  ...pickTpl('tactical_exit', '冷眼旁观或抽身转移', '以第三人称写 {{user}} 抽离正面消耗，留在外围暗中观察留后手或果断转身前往下一处有利地点。') },
+            { enabled: false, ...pickTpl('intimate_tension') },
+            { enabled: false, ...pickTpl('mainline_advance') },
+            { enabled: false, ...pickTpl('breakloop_introduce') },
+        ],
+    },
+]);
+
+export const ANTI_HOMOGENIZATION_LAW = [
+    '硬性约束（反同质化、鲜活口语与反摆拍铁律）：',
+    '1. 正交差异与动词去重：各条选项必须在「互动对象、切入动作、态度极性、场面走向」上显著拉开，每条以具体可感的第三人称肢体动作直接起手，严禁多条复用相同主谓句式或同义起手动词（如连续以“{{user}}看向…”“{{user}}走近…”开头）。',
+    '2. 允许带半句鲜活口语台词：除纯暗中观察或纯肢体接触的选项外，鼓励在具体动作后自然附带半句简短、有活人语气的口语台词（以双引号括起，贴合 {{user}} 平实松弛或促狭直白的说话习惯，不写长篇说教），避免主角全程失语。',
+    '3. 禁场外导演腔与禁正文摆拍：单条精悍直给（约 20–48 字），严禁在选项中出现“将剧情自然推向下一阶段”“试探其顺从极限”“拉满情绪张力”“正式开启日常”等场外导演总结词；仅从当前正文现场自然衍生。',
+].join('\n');
+
+export function cloneDefaultOptionSlots() {
+    return DEFAULT_OPTION_SLOTS.map(s => ({ ...s }));
+}
+
+export function getOptionSlots() {
+    const raw = userState.optionSlots;
+    if (!Array.isArray(raw) || raw.length === 0) {
+        return cloneDefaultOptionSlots();
+    }
+    return DEFAULT_OPTION_SLOTS.map((def, i) => {
+        const cur = raw[i];
+        if (!cur || typeof cur !== 'object') return { ...def };
+        return {
+            index: i + 1,
+            id: cur.id || def.id,
+            enabled: cur.enabled !== undefined ? Boolean(cur.enabled) : def.enabled,
+            templateId: cur.templateId || def.templateId,
+            label: String(cur.label || def.label).trim() || def.label,
+            prompt: String(cur.prompt || def.prompt).trim() || def.prompt,
+        };
+    });
+}
+
+// ==================== Sidecar Storage Helpers (msg.extra.sigeaWorld.fastChannel[swipeId]) ====================
+
+export function getFastChannelRecord(mesId, swipeId = null) {
+    const ctx = getSTContext();
+    const idx = parseInt(mesId, 10);
+    if (!ctx || !Array.isArray(ctx.chat) || Number.isNaN(idx) || !ctx.chat[idx]) return null;
+    const msg = ctx.chat[idx];
+    const sw = String(swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(idx));
+    return msg?.extra?.sigeaWorld?.fastChannel?.[sw] || null;
+}
+
+export function saveFastChannelRecord(mesId, swipeId, patch) {
+    const ctx = getSTContext();
+    const idx = parseInt(mesId, 10);
+    if (!ctx || !Array.isArray(ctx.chat) || Number.isNaN(idx) || !ctx.chat[idx]) return null;
+    const msg = ctx.chat[idx];
+    if (!msg.extra || typeof msg.extra !== 'object') msg.extra = {};
+    if (!msg.extra.sigeaWorld || typeof msg.extra.sigeaWorld !== 'object') msg.extra.sigeaWorld = {};
+    if (!msg.extra.sigeaWorld.fastChannel || typeof msg.extra.sigeaWorld.fastChannel !== 'object') {
+        msg.extra.sigeaWorld.fastChannel = {};
+    }
+    const sw = String(swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(idx));
+    const prev = msg.extra.sigeaWorld.fastChannel[sw] || {};
+    const next = {
+        ...prev,
+        ...patch,
+        swipeId: Number(sw) || 0,
+        ts: Date.now(),
+    };
+    msg.extra.sigeaWorld.fastChannel[sw] = next;
+    saveChatMetadataSafe();
+    return next;
+}
+
+export function clearFastChannelRecord(mesId, { swipeId = null, allSwipes = false } = {}) {
+    const ctx = getSTContext();
+    const idx = parseInt(mesId, 10);
+    if (!ctx || !Array.isArray(ctx.chat) || Number.isNaN(idx) || !ctx.chat[idx]) return false;
+    const fc = ctx.chat[idx]?.extra?.sigeaWorld?.fastChannel;
+    if (!fc) return false;
+    if (allSwipes) {
+        delete ctx.chat[idx].extra.sigeaWorld.fastChannel;
+    } else {
+        const sw = String(swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(idx));
+        delete fc[sw];
+    }
+    saveChatMetadataSafe();
+    return true;
+}
+
+// ==================== API Config & Request Builder (Channel A — Zero Persona) ====================
+
+export function resolveFastChannelApiConfig() {
+    const presetName = String(userState.fastChannelPresetName || '').trim();
+    let baseCfg = userState.apiConfig || {};
+    if (presetName && Array.isArray(userState.apiPresets)) {
+        const found = userState.apiPresets.find(p => p && p.name === presetName);
+        if (found?.config) {
+            baseCfg = { ...baseCfg, ...found.config };
+        }
+    }
+    const configuredMax = parseInt(userState.fastChannelMaxTokens, 10) || parseInt(baseCfg.maxTokens, 10) || 16384;
+    return {
+        apiType: baseCfg.apiType === 'openai' ? 'openai' : 'native',
+        baseUrl: String(baseCfg.baseUrl || '').trim(),
+        apiKey: String(baseCfg.apiKey || '').trim(),
+        model: String(baseCfg.model || '').trim(),
+        temperature: 0.25,
+        maxTokens: Math.max(16384, configuredMax),
+    };
+}
+
+/**
+ * Build pure zero-persona Fast Channel request payload for OpenAI or Google Native.
+ * Supports modes: 'both' (colorize + choices in 1 call), 'colorize', 'choices'.
+ */
+export function buildFastChannelPayload({
+    apiConfig,
+    origProse,
+    recentFloors = [],
+    protagonistName = '希恩',
+    rosterHints = [],
+    enabledSlots = [],
+    wantColorize = true,
+    wantChoices = true,
+    attempt = 0,
+}) {
+    const uName = String(protagonistName || '希恩').trim() || '希恩';
+    const protagList = [...getProtagonistSet(uName)];
+    const rollHead = generateKunlunRollBlock(2, 10);
+    const rollTail = generateKunlunRollBlock(2, 10);
+
+    const taskSections = [];
+    if (wantColorize) {
+        taskSections.push(`【任务 A：场内正文角色对白/心声/人名精确打标】
+请将下方 <target_prose> 内的正文**一字不改、一标点不改、一换行不改**地原样重吐在 <sigea_annotated_prose>...</sigea_annotated_prose> 内，仅在对应位置套上精确语义标签：
+1. 非主角的有声对白：用 <角色标准名>"台词"</角色标准名>（或对应引号）完整包裹该角色的每句对白；同一自然段内有多截对白或不同说话人时分别准确包裹。
+2. 非主角的未出口念头或行内 *斜体心声*：用 <角色标准名心声>心声文本</角色标准名心声> 包裹。
+3. 旁白中明确指代某非主角角色的姓名或称呼：用 <角色标准名>可见人名</角色标准名> 包裹；必须依靠上下文语义辨别，**严禁**将日常普通汉语词（例如“今年/命令/希望/黑暗/其余/容易/均匀/园丁/指针/电弧/白雪”）里的汉字误标为单字名或代号角色。
+4. **主角禁标硬锁**：主角（${protagList.join(' / ')}）本人的人名、对白、心声**一律不打任何标签**，保持纯净原文。
+5. **原文零篡改硬锁**：剥除你添加的 <角色名> 与 <角色名心声> 标签后，剩余纯文本必须与 <target_prose> 逐字逐标点 100% 一致，禁止删减、润色、补字或改写标点。`);
+    }
+
+    if (wantChoices && enabledSlots.length > 0) {
+        const slotLines = enabledSlots
+            .map((s, idx) => `${idx + 1}. 【${s.label}】${substituteMacros(s.prompt, uName)}`)
+            .join('\n');
+        taskSections.push(`【任务 B：生成场内行动选项】
+紧接着在 <sigea_choices>...</sigea_choices> 区块内，严格按以下 ${enabledSlots.length} 个倾向槽位逐行输出 \`1.\` 至 \`${enabledSlots.length}.\` 共 ${enabledSlots.length} 条行动选项（直接输出行动正文，不要附带 【策略破局】 等分类前缀）：
+${slotLines}
+${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
+    }
+
+    const systemText = [
+        rollHead,
+        KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
+        `<fast_channel_spec>
+你是 Sigea world 场内结构化标注与行动选项引擎（纯后台结构化处理通道，无任何角色扮演或第四面墙吐槽人格）。
+严禁输出任何寒暄、解释、代码块围栏、思考过程、情绪标签或吐槽；只按要求输出指定的闭合 XML 区块。
+
+${taskSections.join('\n\n')}
+</fast_channel_spec>`,
+    ].join('\n\n');
+
+    const recentBlock = recentFloors.length > 0
+        ? `<recent_story_context>\n${recentFloors.map((f, i) => `[前文楼层 ${i + 1} · ${f.name}]:\n${f.text}`).join('\n\n---\n\n')}\n</recent_story_context>`
+        : '';
+
+    const rosterBlock = rosterHints.length > 0
+        ? `<known_character_roster>\n${rosterHints.join('、')}\n</known_character_roster>`
+        : '';
+
+    const userTurn1 = [
+        attempt > 0 ? generateKunlunRollBlock(2, 10) : '',
+        recentBlock,
+        rosterBlock,
+        `<protagonist_no_tag>${protagList.join(' / ')}</protagonist_no_tag>`,
+        `<target_prose>\n${origProse}\n</target_prose>`,
+    ].filter(Boolean).join('\n\n');
+
+    const expectedBlocks = [
+        wantColorize ? '<sigea_annotated_prose>...</sigea_annotated_prose>' : '',
+        (wantChoices && enabledSlots.length > 0) ? '<sigea_choices>...</sigea_choices>' : '',
+    ].filter(Boolean).join(' 与 ');
+
+    const userTurn2 = `请严格按上方规约直接输出 ${expectedBlocks}，不加任何前缀说明或 Markdown 代码块。\n${rollTail}`;
+
+    if (apiConfig.apiType === 'openai') {
+        const body = {
+            model: apiConfig.model || 'pg-gemini-helium',
+            messages: [
+                { role: 'system', content: systemText },
+                { role: 'user', content: userTurn1 },
+                { role: 'assistant', content: '已接收成年虚构文学章节文本与角色名册，准备直接输出结构化标注区块。' },
+                { role: 'user', content: userTurn2 },
+            ],
+            max_tokens: apiConfig.maxTokens,
+            temperature: apiConfig.temperature,
+        };
+        const effort = resolveReasoningEffort(apiConfig);
+        if (effort) body.reasoning_effort = effort;
+        return { apiType: 'openai', body };
+    }
+
+    return {
+        apiType: 'native',
+        body: {
+            systemInstruction: { parts: [{ text: systemText }] },
+            contents: [
+                { role: 'user', parts: [{ text: userTurn1 }] },
+                { role: 'model', parts: [{ text: '已接收成年虚构文学章节文本与角色名册，准备直接输出结构化标注区块。' }] },
+                { role: 'user', parts: [{ text: userTurn2 }] },
+            ],
+            generationConfig: {
+                temperature: apiConfig.temperature,
+                maxOutputTokens: apiConfig.maxTokens,
+            },
+            safetySettings: GOOGLE_SAFETY_FULL,
+        },
+    };
+}
+
+async function sendFastChannelHttp(apiConfig, payloadMeta, { allowReasoningRetry = true, allowSafetyRetry = true } = {}) {
+    const apiKey = String(apiConfig.apiKey || '').trim();
+    const baseUrl = String(apiConfig.baseUrl || '').trim().replace(/\/+$/, '');
+    const model = String(apiConfig.model || '').trim();
+    if (!apiKey || !baseUrl || !model) {
+        throw new Error('快通道 API 未配置完整（请先配置独立 API Key / Base URL / 模型）');
+    }
+
+    let fetchUrl = '';
+    const fetchHeaders = { 'Content-Type': 'application/json' };
+    if (payloadMeta.apiType === 'openai') {
+        const apiRoot = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
+        fetchUrl = `${apiRoot}/chat/completions`;
+        fetchHeaders.Authorization = `Bearer ${apiKey}`;
+    } else {
+        const modelId = model.startsWith('models/') ? model : `models/${model}`;
+        const cleanRoot = baseUrl.replace(/\/v1beta$/i, '');
+        fetchUrl = `${cleanRoot}/v1beta/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    }
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 90000) : null;
+    let response;
+    try {
+        response = await fetch(fetchUrl, {
+            method: 'POST',
+            headers: fetchHeaders,
+            body: JSON.stringify(payloadMeta.body),
+            signal: controller?.signal,
+        });
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+    }
+
+    if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        if (
+            allowReasoningRetry &&
+            payloadMeta.apiType === 'openai' &&
+            response.status === 400 &&
+            payloadMeta.body?.reasoning_effort !== undefined &&
+            /reasoning_effort|unknown|unrecognized|extra_forbidden/i.test(errText)
+        ) {
+            const nextBody = { ...payloadMeta.body };
+            delete nextBody.reasoning_effort;
+            return sendFastChannelHttp(apiConfig, { ...payloadMeta, body: nextBody }, { allowReasoningRetry: false, allowSafetyRetry });
+        }
+        if (
+            allowSafetyRetry &&
+            payloadMeta.apiType === 'native' &&
+            response.status === 400 &&
+            /CIVIC_INTEGRITY|safetySettings|harmCategory/i.test(errText)
+        ) {
+            return sendFastChannelHttp(
+                apiConfig,
+                { ...payloadMeta, body: { ...payloadMeta.body, safetySettings: GOOGLE_SAFETY_CORE4 } },
+                { allowReasoningRetry, allowSafetyRetry: false }
+            );
+        }
+        throw new Error(`HTTP ${response.status}: ${errText.slice(0, 140)}`);
+    }
+
+    const rawText = await response.text();
+    if (rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().toLowerCase().startsWith('<html')) {
+        throw new Error('快通道收到 HTML 响应而非 JSON');
+    }
+    const data = JSON.parse(rawText);
+    const finishReason = String(
+        data?.candidates?.[0]?.finishReason || data?.choices?.[0]?.finish_reason || data?.promptFeedback?.blockReason || ''
+    ).trim();
+    if (/^(?:SAFETY|PROHIBITED_CONTENT|RECITATION|BLOCKLIST|SPII|content_filter)$/i.test(finishReason)) {
+        const err = new Error('SAFETY_BLOCK');
+        err.isSafety = true;
+        throw err;
+    }
+
+    // Properly extracts message.content (ignoring reasoning_content on reasoning models)
+    const output = extractAndStripModelOutput(payloadMeta.apiType, data);
+    if (!output) throw new Error('快通道返回为空');
+    return output;
+}
+
+// ==================== Fast Channel Manager ====================
+
+function getChatScopeKey() {
+    const ctx = getSTContext();
+    return String(ctx?.chatId || ctx?.chat_id || ctx?.characterId || 'default');
+}
+
+export const FastChannel = {
+    inFlightKeys: new Set(),
+    statusListeners: new Set(),
+    onFloorUpdated: null,
+    onDockStatusChange: null,
+
+    isFloorInFlight(mesId, swipeId = null) {
+        const sw = swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(mesId);
+        const prefix = `${getChatScopeKey()}:${mesId}:${sw}:`;
+        for (const k of this.inFlightKeys) {
+            if (k.startsWith(prefix)) return true;
+        }
+        return false;
+    },
+
+    notifyStatus(state) {
+        try {
+            this.onDockStatusChange?.(state);
+        } catch { /* ignore */ }
+        for (const fn of this.statusListeners) {
+            try { fn(state); } catch { /* ignore */ }
+        }
+    },
+
+    /**
+     * Run merged Channel A Fast Channel on target floor (`mode`: 'both' | 'colorize' | 'choices').
+     * Strictly read-only on `chat[mesId].mes`, writing results only to `msg.extra.sigeaWorld.fastChannel[swipeId]`.
+     */
+    async runForFloor(mesId, { mode = 'both', force = false } = {}) {
+        const ctx = getSTContext();
+        const chat = ctx?.chat;
+        const idx = parseInt(mesId, 10);
+        if (!Array.isArray(chat) || Number.isNaN(idx) || !chat[idx]) return null;
+
+        const msg = chat[idx];
+        if (msg.is_user || msg.is_system) return null;
+
+        const rawMes = String(msg.mes || '');
+        const origProse = stripProseForFastChannel(rawMes);
+        if (!origProse || (!force && isErrorOrEmptyFloor(rawMes, origProse))) return null;
+
+        const colorizerMode = userState.colorizerMode || 'api_with_prepass';
+        const wantColorize = (mode === 'both' || mode === 'colorize')
+            && userState.enableProseColorizer !== false
+            && colorizerMode !== 'local_only';
+        const enabledSlots = getOptionSlots().filter(s => s.enabled);
+        const wantChoices = (mode === 'both' || mode === 'choices')
+            && userState.enableActionChoices !== false
+            && enabledSlots.length > 0;
+
+        if (!wantColorize && !wantChoices) return null;
+
+        const apiConfig = resolveFastChannelApiConfig();
+        if (!apiConfig.apiKey || !apiConfig.baseUrl || !apiConfig.model) {
+            return null;
+        }
+
+        const swipeId = getCurrentFloorSwipeId(idx);
+        const proseHash = computeProseHash(origProse);
+        const existing = getFastChannelRecord(idx, swipeId);
+
+        // Skip if already processed for this exact (mesId, swipeId, proseHash) unless forced
+        if (!force && existing && existing.annotatedHash === proseHash) {
+            const hasSpans = !wantColorize || Array.isArray(existing.spans);
+            const hasChoices = !wantChoices || (Array.isArray(existing.choices) && existing.choices.length > 0);
+            if (hasSpans && hasChoices) {
+                return existing;
+            }
+        }
+
+        const lockKey = `${getChatScopeKey()}:${idx}:${swipeId}:${mode}`;
+        if (this.inFlightKeys.has(lockKey)) return null;
+        this.inFlightKeys.add(lockKey);
+
+        const statusLabel = wantColorize && wantChoices
+            ? '⚡ 正在解析台词着色与行动选项…'
+            : (wantColorize ? '🎨 正在解析角色台词着色…' : '🔄 正在生成行动选项…');
+        this.notifyStatus({ busy: true, mesId: idx, swipeId, mode, label: statusLabel });
+
+        try {
+            // Feed recent 3 purified floors for context
+            const recentFloors = [];
+            for (let i = Math.max(0, idx - 3); i < idx; i++) {
+                const m = chat[i];
+                if (!m || m.is_system) continue;
+                const clean = purifyMessage(m.mes || '', userState);
+                if (!clean) continue;
+                recentFloors.push({
+                    name: m.is_user ? (ctx.name1 || '希恩') : (m.name || ctx.name2 || 'Char'),
+                    text: clean.slice(-1800),
+                });
+            }
+
+            const uName = ctx.name1 || '希恩';
+            let rosterHints = [];
+            if (wantColorize) {
+                const recentTexts = recentFloors.map(f => f.text);
+                const staticHints = getRosterPromptHints(origProse, recentTexts, 40);
+                const wbHints = await collectActiveWorldbookRosterHints([origProse, ...recentTexts].join('\n'), 14).catch(() => []);
+                const merged = [];
+                const seenBase = new Set();
+                for (const h of [...wbHints, ...staticHints]) {
+                    const base = String(h).split('（')[0].trim().toLowerCase();
+                    if (!base || seenBase.has(base)) continue;
+                    seenBase.add(base);
+                    merged.push(h);
+                    if (merged.length >= 48) break;
+                }
+                rosterHints = merged;
+            }
+
+            let reply = '';
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const payloadMeta = buildFastChannelPayload({
+                    apiConfig,
+                    origProse,
+                    recentFloors: attempt === 1 ? recentFloors.slice(-1) : recentFloors,
+                    protagonistName: uName,
+                    rosterHints,
+                    enabledSlots,
+                    wantColorize,
+                    wantChoices,
+                    attempt,
+                });
+                try {
+                    const out = await sendFastChannelHttp(apiConfig, payloadMeta);
+                    if (!isSoftRefusalText(out)) {
+                        reply = out;
+                        break;
+                    }
+                } catch (err) {
+                    if (!err?.isSafety && attempt === 0) throw err;
+                    if (attempt === 1) throw err;
+                }
+            }
+
+            if (!reply) return null;
+
+            const parsed = parseFastChannelResponse(reply);
+            const patch = {
+                annotatedHash: proseHash,
+                origProseLength: origProse.length,
+                model: apiConfig.model,
+            };
+
+            if (wantColorize && parsed.annotatedProse) {
+                const projected = projectTagsToSpans(origProse, parsed.annotatedProse, { ctxUserName: uName });
+                patch.spans = projected.spans;
+                patch.exactMatch = projected.exactMatch;
+                patch.origProseSnapshot = origProse;
+            }
+            if (wantChoices && parsed.choices.length > 0) {
+                patch.choices = parsed.choices;
+            }
+
+            const saved = saveFastChannelRecord(idx, swipeId, patch);
+            this.onFloorUpdated?.(idx, swipeId, saved);
+            return saved;
+        } catch (err) {
+            console.warn('[Sigea world] FastChannel silent fallback (main prose untouched):', err?.message || err);
+            return null;
+        } finally {
+            this.inFlightKeys.delete(lockKey);
+            this.notifyStatus({ busy: false, mesId: idx, swipeId, mode, label: '' });
+        }
+    },
+};
