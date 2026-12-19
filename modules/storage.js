@@ -1,4 +1,4 @@
-// modules/storage.js — Isolated SillyTavern settings & chat-scoped theater persistence (sigea_world v2.0.0)
+// modules/storage.js — Isolated SillyTavern settings & chat-scoped theater persistence (sigea_world v2.1.0)
 
 import {
     SETTINGS_KEY,
@@ -9,6 +9,8 @@ import {
     DEFAULT_API_CONFIG,
     DEFAULT_EXCLUSION_TAGS,
     LEGACY_DEFAULT_POOLS,
+    BUBBLE_LAYOUT_IDS,
+    normalizeBubbleAvatarSize,
 } from './config.js';
 
 const fallbackStore = {};
@@ -232,6 +234,14 @@ export function validateState() {
     }
     if (!['subtext', 'pure', 'lilith_full'].includes(g.bubbleStyleMode)) {
         g.bubbleStyleMode = 'subtext';
+    }
+    g.bubbleAvatarSize = normalizeBubbleAvatarSize(g.bubbleAvatarSize, 36);
+    g.bubbleAvatarAutoScale = Boolean(g.bubbleAvatarAutoScale);
+    if (!BUBBLE_LAYOUT_IDS.has(g.bubbleLayout)) {
+        g.bubbleLayout = 'layout_01';
+    }
+    if (!['auto', 'low', 'medium', 'high', 'none'].includes(g.reasoningEffort)) {
+        g.reasoningEffort = 'auto';
     }
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
     g.schemaVersion = SCHEMA_VERSION;

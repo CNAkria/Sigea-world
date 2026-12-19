@@ -6,7 +6,7 @@
     <div class="inline-drawer-content">
         <div class="sw-st-drawer-body">
             <div class="sw-st-row">
-                <span>当前版本：<code id="sw-st-version">v2.0.0</code></span>
+                <span>当前版本：<code id="sw-st-version">v2.1.0</code></span>
                 <button type="button" id="sw-st-check-update" class="menu_button sw-st-compact-btn">检查更新</button>
             </div>
 
@@ -32,6 +32,37 @@
                     <option value="pure">纯净口语档（仅保留口语吐槽）</option>
                     <option value="lilith_full">原版四维状态档（状态 + 心声 + 动作 + 台词）</option>
                 </select>
+            </div>
+
+            <div class="sw-st-block">
+                <label for="sw-st-bubble-layout">气泡内排版方案（#01 ~ #20）：</label>
+                <select id="sw-st-bubble-layout" class="text_pole">
+                    <option value="layout_01">#01 顶栏微章全宽式 · 推荐默认</option>
+                    <option value="layout_02">#02 报刊首字环绕式 · 图文环绕</option>
+                    <option value="layout_03">#03 跨栏半叠徽章式 · 立体跨栏</option>
+                    <option value="layout_04">#04 极简社交动态流 · 社媒帖流</option>
+                    <option value="layout_05">#05 右上挂坠印章式 · 右锚印章</option>
+                    <option value="layout_06">#06 右侧环绕批注式 · 右浮环绕</option>
+                    <option value="layout_07">#07 胶囊名牌内联式 · 极致紧凑</option>
+                    <option value="layout_08">#08 极窄左轨竖标式 · 竖标左轨</option>
+                    <option value="layout_09">#09 Galgame 斜切铭牌框 · ADV</option>
+                    <option value="layout_10">#10 轻小说插页眉批式 · 无框书眉</option>
+                    <option value="layout_11">#11 舞台剧本台词本 · 剧本分栏</option>
+                    <option value="layout_12">#12 漫画斜分双格框 · 分镜对白</option>
+                    <option value="layout_13">#13 IM 群聊外置头像式 · 外置气泡</option>
+                    <option value="layout_14">#14 副音轨扁平弹幕舱 · 高频弹幕</option>
+                    <option value="layout_15">#15 审稿折角便利贴 · 手账折角</option>
+                    <option value="layout_16">#16 表里双色温对照卡 · 冷暖反差</option>
+                    <option value="layout_17">#17 西吉亚炼金水镜框 · 水镜窥屏</option>
+                    <option value="layout_18">#18 赛博终端遥测日志 · 等宽终端</option>
+                    <option value="layout_19">#19 西幻羊皮卷金线框 · 金线书卷</option>
+                    <option value="layout_20">#20 羽化立绘水印毛玻璃 · 毛玻璃水印</option>
+                </select>
+            </div>
+
+            <div class="sw-st-block">
+                <label for="sw-st-bubble-av-size">气泡内头像大小：<b id="sw-st-bubble-av-size-val">36px</b></label>
+                <input type="range" id="sw-st-bubble-av-size" min="0" max="84" step="2" value="36" />
             </div>
 
             <div class="sw-st-block">

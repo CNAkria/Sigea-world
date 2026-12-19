@@ -1,4 +1,4 @@
-// modules/ui_manager.js — Sigea world v2.0.0 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v2.1.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
@@ -6,8 +6,11 @@ import {
     DEFAULT_EXCLUSION_TAGS,
     SEAT_MODE_META,
     BUBBLE_STYLE_META,
+    BUBBLE_LAYOUT_PRESETS,
+    REASONING_EFFORT_META,
     DASHBOARD_STYLES,
     THEATER_PERSPECTIVE_PRESETS,
+    normalizeBubbleAvatarSize,
     resolveAssetUrl,
 } from './config.js';
 import {
@@ -64,7 +67,7 @@ import {
 } from './purifier.js';
 import { assistantManager } from './assistant_manager.js';
 import { substituteMacros } from './jailbreak.js';
-import { CommentRenderer, formatRichText } from './comment_renderer.js';
+import { CommentRenderer, formatRichText, formatInlineRichText, buildCommentCardElement } from './comment_renderer.js';
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import { UpdateManager } from './update_manager.js';
@@ -228,6 +231,13 @@ export const UIManager = {
             if (cfgSel) cfgSel.value = userState.bubbleStyleMode;
             CommentRenderer.renderAllFloors();
         });
+        node.querySelector('#sw-st-bubble-layout')?.addEventListener('change', (e) => {
+            this.setBubbleLayout(e.target.value);
+        });
+        const avSizeInp = node.querySelector('#sw-st-bubble-av-size');
+        avSizeInp?.addEventListener('input', () => {
+            this.setBubbleAvatarSize(parseInt(avSizeInp.value, 10));
+        });
 
         const freq = node.querySelector('#sw-st-comment-freq');
         freq?.addEventListener('input', () => {
@@ -306,6 +316,13 @@ export const UIManager = {
         if (seat) seat.value = userState.commentSeatMode || 'solo';
         const bub = root.querySelector('#sw-st-bubble-style');
         if (bub) bub.value = userState.bubbleStyleMode || 'subtext';
+        const lay = root.querySelector('#sw-st-bubble-layout');
+        if (lay) lay.value = userState.bubbleLayout || 'layout_01';
+        const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const avInp = root.querySelector('#sw-st-bubble-av-size');
+        if (avInp) avInp.value = String(avSize);
+        const avVal = root.querySelector('#sw-st-bubble-av-size-val');
+        if (avVal) avVal.textContent = avSize === 0 ? '隐藏 (0px)' : `${avSize}px`;
         const freq = root.querySelector('#sw-st-comment-freq');
         if (freq) freq.value = String(userState.commentFrequency ?? 30);
         const fv = root.querySelector('#sw-st-freq-val');
@@ -563,6 +580,9 @@ export const UIManager = {
         const mode = userState.commentMode || 'anchor';
         const persp = userState.perspectiveMode || 'auto';
         const bStyle = userState.bubbleStyleMode || 'subtext';
+        const bLayout = userState.bubbleLayout || 'layout_01';
+        const bAvSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const rEffort = userState.reasoningEffort || 'auto';
         const dStyle = userState.dashboardStyle || 'modern';
         return `
             <div class="cfg-group">
@@ -585,6 +605,24 @@ export const UIManager = {
                     <select id="cfg-bubble-style">
                         ${Object.entries(BUBBLE_STYLE_META).map(([k, v]) => `<option value="${k}" ${bStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
                     </select>
+                </div>
+                <div style="margin-top:8px;">
+                    <div style="font-size:11px; color:#ccc;">气泡内头像大小: <span id="cfg-bubble-av-size-val" style="color:var(--l-cyan); font-weight:700;">${bAvSize === 0 ? '隐藏 (0px)' : `${bAvSize}px`}</span></div>
+                    <input type="range" id="cfg-bubble-av-size" min="0" max="84" step="2" value="${bAvSize}" style="accent-color:var(--l-cyan);">
+                    <label style="display:flex; align-items:center; font-size:10.5px; color:#94a3b8; margin-top:2px;">
+                        <input type="checkbox" id="cfg-bubble-av-autoscale" ${userState.bubbleAvatarAutoScale === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                        按吐槽字数温和微调头像尺寸（1.0x~1.25x，默认关闭）
+                    </label>
+                </div>
+                <div style="margin-top:8px;">
+                    <label style="font-size:12px; color:#ccc;">气泡内排版方案 (#01 ~ #20):</label>
+                    <select id="cfg-bubble-layout">
+                        ${BUBBLE_LAYOUT_PRESETS.map(l => `<option value="${esc(l.id)}" ${bLayout === l.id ? 'selected' : ''}>${esc(l.name)} · ${esc(l.tag)}</option>`).join('')}
+                    </select>
+                    <details id="cfg-layout-gallery-details" style="margin-top:6px;">
+                        <summary style="font-size:11px; color:#fbbf24; cursor:pointer;">🎨 展开 20 套排版可视化预览卡片（点击即切换）</summary>
+                        <div id="cfg-layout-gallery" class="sw-layout-gallery"></div>
+                    </details>
                 </div>
                 <div style="margin-top:8px;">
                     <label style="font-size:12px; color:#ccc;">插入模式:</label>
@@ -651,6 +689,12 @@ export const UIManager = {
                 <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-kunlun-preset" ${userState.syncTavernKunlunPreset !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">自动同步酒馆当前昆仑预设沙盒层</label>
                 <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-user-persona-cfg" ${userState.syncUserPersona !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">同步酒馆主控人设描述（含楼层吐槽）</label>
                 <div style="margin-top:6px;">
+                    <label style="font-size:12px; color:#ccc;">思维链推理强度 (reasoning_effort):</label>
+                    <select id="cfg-reasoning-effort">
+                        ${Object.entries(REASONING_EFFORT_META).map(([k, v]) => `<option value="${k}" ${rEffort === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                    </select>
+                </div>
+                <div style="margin-top:6px;">
                     <label style="font-size:12px; color:#ccc;">视角模式:</label>
                     <select id="cfg-perspective-mode">
                         <option value="auto" ${persp === 'auto' ? 'selected' : ''}>自动识别（在场心声 / 场外窥屏）</option>
@@ -673,6 +717,7 @@ export const UIManager = {
                     <input type="number" id="cfg-pool-count" min="2" max="4" value="${userState.dynamicPoolCount ?? 3}" style="max-width:70px;">
                     <button id="cfg-cortex-run" class="tool-btn" style="flex:1; border-color:#a78bfa; color:#ddd6fe;">⚡ 立即重构皮层</button>
                 </div>
+                <button id="cfg-cortex-test-bubble" class="tool-btn" style="width:100%; margin-top:6px; border-color:#bd00ff; color:#e9d5ff; font-size:11px;">💬 试弹一条皮层气泡（预览悬浮跟随效果）</button>
                 <details style="margin-top:6px;">
                     <summary style="font-size:11px; color:#c4b5fd; cursor:pointer;">🧪 查看皮层快照</summary>
                     <div id="cfg-cortex-snapshot" class="sw-preview-pre">（尚未生成皮层构思条目）</div>
@@ -1628,6 +1673,7 @@ export const UIManager = {
         if (cy > window.innerHeight * 0.5 + 40) panel.classList.add('pos-top-align');
         else if (cy < window.innerHeight * 0.5 - 40) panel.classList.remove('pos-top-align');
         wrapper.classList.toggle('bubble-bottom', rect.top < 150);
+        this.repositionActiveBubble();
     },
 
     togglePanel() {
@@ -1668,6 +1714,8 @@ export const UIManager = {
     closeModal() {
         const p = $id(panelId);
         if (!p) return;
+        const b = $id(bubbleId);
+        if (b && b.dataset.anchorState === 'panel') b.remove();
         p.classList.remove('active');
         $id(backdropId)?.classList.remove('active');
         setTimeout(() => {
@@ -1878,6 +1926,22 @@ export const UIManager = {
             this.syncSettingsDrawerValues();
             CommentRenderer.renderAllFloors();
         });
+        on('cfg-bubble-av-size', 'input', (e) => {
+            this.setBubbleAvatarSize(parseInt(e.target.value, 10));
+        });
+        on('cfg-bubble-av-autoscale', 'change', (e) => {
+            userState.bubbleAvatarAutoScale = e.target.checked;
+            saveState();
+            CommentRenderer.renderAllFloors();
+        });
+        on('cfg-bubble-layout', 'change', (e) => {
+            this.setBubbleLayout(e.target.value);
+        });
+        on('cfg-layout-gallery-details', 'toggle', (e) => {
+            if (e.currentTarget.open) {
+                this.renderBubbleLayoutGallery();
+            }
+        });
         on('cfg-comment-mode', 'change', (e) => { userState.commentMode = e.target.value; saveState(); });
         on('cfg-stat-mode', 'change', (e) => { userState.lilithStatMode = e.target.value; saveState(); this.updateUI(); });
         on('cfg-sync-fp-var', 'change', (e) => { userState.syncFatePointsVar = e.target.checked; saveState(); });
@@ -1934,6 +1998,7 @@ export const UIManager = {
             const c = $id('sw-sync-user-persona');
             if (c) c.checked = userState.syncUserPersona;
         });
+        on('cfg-reasoning-effort', 'change', (e) => { userState.reasoningEffort = e.target.value; saveState(); });
         on('cfg-perspective-mode', 'change', (e) => { userState.perspectiveMode = e.target.value; saveState(); });
 
         // Dynamic Cortex Pool
@@ -1956,6 +2021,9 @@ export const UIManager = {
             this.setCfgMsg('⏳ 正在重构大脑皮层碎碎念…');
             await assistantManager.generateDynamicPool({ force: true });
             this.setCfgMsg('大脑皮层同步完成。');
+        });
+        on('cfg-cortex-test-bubble', 'click', () => {
+            assistantManager.triggerGentleCortexEvent({ forcePreview: true });
         });
 
         // API
@@ -2083,6 +2151,88 @@ export const UIManager = {
         host.innerHTML = this.buildStaticConfigHtml();
         this.bindStaticConfigEvents();
         this.renderCortexSnapshot();
+    },
+
+    setBubbleLayout(layoutId) {
+        if (!BUBBLE_LAYOUT_PRESETS.some(l => l.id === layoutId)) return;
+        userState.bubbleLayout = layoutId;
+        saveState();
+        const cfgSel = $id('cfg-bubble-layout');
+        if (cfgSel) cfgSel.value = layoutId;
+        this.syncSettingsDrawerValues();
+        CommentRenderer.renderAllFloors();
+        const gal = $id('cfg-layout-gallery');
+        if (gal && gal.childElementCount > 0) {
+            gal.querySelectorAll('.sw-layout-gallery-item').forEach(el => {
+                el.classList.toggle('is-selected', el.dataset.layoutId === layoutId);
+            });
+        }
+    },
+
+    setBubbleAvatarSize(rawSize) {
+        const clamped = normalizeBubbleAvatarSize(rawSize, 36);
+        userState.bubbleAvatarSize = clamped;
+        const label = clamped === 0 ? '隐藏 (0px)' : `${clamped}px`;
+        const v1 = $id('cfg-bubble-av-size-val'); if (v1) v1.textContent = label;
+        const inp1 = $id('cfg-bubble-av-size'); if (inp1) inp1.value = String(clamped);
+        saveState();
+        this.syncSettingsDrawerValues();
+        CommentRenderer.renderAllFloors();
+        const details = $id('cfg-layout-gallery-details');
+        if (details && details.open) {
+            this.renderBubbleLayoutGallery();
+        }
+    },
+
+    renderBubbleLayoutGallery() {
+        const host = $id('cfg-layout-gallery');
+        if (!host) return;
+        host.innerHTML = '';
+        const activePersona = getActivePersona();
+        const curLayout = userState.bubbleLayout || 'layout_01';
+        const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const sampleComment = {
+            id: 'preview_sample',
+            personaId: activePersona?.id || 'sigea_ivere',
+            personaName: activePersona?.name || '艾薇尔',
+            avatar: getPersonaAvatarUrl(activePersona, 'mockery'),
+            color: activePersona?.color || '#e11d48',
+            emotion: 'mockery',
+            modeBadge: activePersona?.source === 'lilith' ? '第四面墙' : '私密窥屏',
+            inner: '表面装得镇定，耳根早就红透了。',
+            action: '指尖轻敲杯沿，眼尾微微上挑',
+            speech: '嘴上说得冠冕堂皇，眼神倒是比动作诚实得多。',
+            replies: [],
+        };
+
+        for (const preset of BUBBLE_LAYOUT_PRESETS) {
+            const item = document.createElement('div');
+            item.className = `sw-layout-gallery-item${preset.id === curLayout ? ' is-selected' : ''}`;
+            item.dataset.layoutId = preset.id;
+            item.innerHTML = `
+                <div class="sw-layout-gallery-head">
+                    <span>${esc(preset.name)}</span>
+                    <span class="sw-layout-gallery-tag">${preset.id === curLayout ? '当前使用' : esc(preset.tag)}</span>
+                </div>
+                <div class="sw-layout-gallery-preview"></div>
+            `;
+            const previewWrap = item.querySelector('.sw-layout-gallery-preview');
+            const previewCard = buildCommentCardElement(sampleComment, 0, {}, {
+                layoutId: preset.id,
+                avatarSize: avSize,
+                avatarAutoScale: false,
+                bubbleStyleMode: 'subtext',
+                personaOverride: activePersona,
+                previewOnly: true,
+                hideActions: true,
+            });
+            previewWrap?.appendChild(previewCard);
+            item.addEventListener('click', () => {
+                this.setBubbleLayout(preset.id);
+                this.showBubble(`已切换气泡排版：${preset.name}`, 'var(--l-cyan)');
+            });
+            host.appendChild(item);
+        }
     },
 
     renderCortexSnapshot() {
@@ -2292,13 +2442,14 @@ export const UIManager = {
         $id('sigea-world-topbar-btn')?.classList.toggle('sw-busy', Boolean(isLoading));
     },
 
-    showHeaderStatFloat(deltaF = 0, deltaS = 0) {
-        if (!deltaF && !deltaS) return;
+    showHeaderStatFloat(deltaF = 0, deltaS = 0, customText = '') {
+        if (!deltaF && !deltaS && !customText) return;
         const box = $id('sw-stat-box');
         if (!box) return;
         const parts = [];
         if (deltaF) parts.push(`<span style="color:#ff4d88">好感 ${deltaF > 0 ? '+' : ''}${deltaF}</span>`);
         if (deltaS) parts.push(`<span style="color:#00e5ff">理智 ${deltaS > 0 ? '+' : ''}${deltaS}</span>`);
+        if (customText) parts.push(`<span style="color:#ffd700">${esc(customText)}</span>`);
         const badge = document.createElement('div');
         badge.className = 'sw-stat-float';
         badge.innerHTML = parts.join(' ');
@@ -2400,29 +2551,132 @@ export const UIManager = {
         }, 300);
     },
 
+    /**
+     * Restored original Lilith floating manga speech bubble (#lilith-bubble-cn) with 3-state smart anchoring:
+     * - State A (panel open .active): fixed bubble pinned cleanly to panel top/upper edge (never clipped by overflow:hidden)
+     * - State B (panel closed & floating orb visible): original #lilith-wrapper-cn attachment with 4-way collision avoidance
+     * - State C (panel closed & orb hidden on mobile): fixed bubble anchored beneath #sigea-world-topbar-btn compass icon
+     *   with upward tail & 24px persona avatar badge — NEVER falls back to native toastr for cortex dialogues/events.
+     */
     showBubble(msg, color = null, className = '') {
+        if (typeof document === 'undefined' || !msg) return;
+        const textStr = String(msg).trim();
+        if (!textStr) return;
+
+        $id(bubbleId)?.remove();
+
+        const persona = getActivePersona();
+        const accent = color || persona?.color || '#ff0055';
+        const avatarUrl = getPersonaAvatarUrl(persona, userState.currentFace || 'normal');
+        const formattedMsg = formatInlineRichText(textStr.slice(0, 500));
+
+        const panel = $id(panelId);
         const avatar = $id(avatarId);
         const container = $id(containerId);
-        const orbVisible = avatar && avatar.style.display !== 'none';
-        if (!orbVisible || !container) {
-            this.showToast(msg);
-            return;
-        }
-        $id(bubbleId)?.remove();
+        const topbarBtn = $id('sigea-world-topbar-btn');
+
+        const panelOpen = Boolean(panel && panel.classList.contains('active') && panel.style.display !== 'none');
+        const orbVisible = Boolean(avatar && avatar.style.display !== 'none' && userState.hideAvatar === false);
+
         const b = document.createElement('div');
         b.id = bubbleId;
-        if (color) b.style.borderColor = color;
-        const rect = avatar.getBoundingClientRect();
-        let pos = 'pos-top';
-        if (rect.top < 120) pos = window.innerHeight - rect.bottom > 120 ? 'pos-bottom' : (rect.left > 220 ? 'pos-left' : 'pos-right');
-        else if (rect.left < 110) pos = 'pos-right';
-        else if (window.innerWidth - rect.right < 110) pos = 'pos-left';
-        const persona = getActivePersona();
-        b.className = `lilith-interact-bubble ${pos} ${personaClassFor(persona)} ${className}`.trim();
-        b.innerHTML = `<span style="color:var(--l-ui-border)">[${esc(persona.name)}]</span> ${esc(String(msg).slice(0, 500))}`;
+        b.setAttribute('translate', 'no');
+        b.style.borderColor = accent;
+        b.style.setProperty('--l-ui-border', accent);
+        b.style.setProperty('--l-main', accent);
+
+        const speakerHtml = `<span class="sw-bubble-speaker" style="color:${esc(accent)}">[${esc(persona?.name || 'Sigea')}]</span>`;
+
+        if (panelOpen) {
+            // State A: panel open — anchor as floating overlay aligned to panel header/top without clipping
+            b.className = `lilith-interact-bubble notranslate sw-anchor-panel ${personaClassFor(persona)} ${className}`.trim();
+            b.innerHTML = `<div class="sw-bubble-inner">
+                <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
+                <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
+            </div>`;
+            b.dataset.anchorState = 'panel';
+            document.body.appendChild(b);
+            this.repositionActiveBubble();
+        } else if (orbVisible && container) {
+            // State B: original Lilith 4-way dynamic collision avoidance around floating orb inside #lilith-wrapper-cn
+            const rect = avatar.getBoundingClientRect();
+            const winW = window.innerWidth;
+            const winH = window.innerHeight;
+            const bubbleW = 220;
+            const bubbleH = 120;
+            let pos = 'pos-top';
+            if (rect.top < bubbleH) {
+                if (winH - rect.bottom > bubbleH) pos = 'pos-bottom';
+                else if (rect.left > bubbleW) pos = 'pos-left';
+                else if (winW - rect.right > bubbleW) pos = 'pos-right';
+                else pos = 'pos-top';
+            } else {
+                if (rect.left < bubbleW / 2) pos = 'pos-right';
+                else if (winW - rect.right < bubbleW / 2) pos = 'pos-left';
+            }
+            b.className = `lilith-interact-bubble notranslate ${pos} ${personaClassFor(persona)} ${className}`.trim();
+            b.innerHTML = `${speakerHtml}${formattedMsg}`;
+            b.dataset.anchorState = 'orb';
+            container.appendChild(b);
+        } else {
+            // State C: orb hidden & panel closed (Luker mobile default) — anchor below compass topbar button
+            b.className = `lilith-interact-bubble notranslate sw-anchor-topbar pos-bottom ${personaClassFor(persona)} ${className}`.trim();
+            b.innerHTML = `<div class="sw-bubble-inner">
+                <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
+                <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
+            </div>`;
+            b.dataset.anchorState = 'topbar';
+            document.body.appendChild(b);
+
+            const winW = window.innerWidth || 394;
+            const bRect = b.getBoundingClientRect();
+            const bW = Math.max(190, Math.min(310, bRect.width || 240));
+            if (topbarBtn) {
+                const tRect = topbarBtn.getBoundingClientRect();
+                const centerX = tRect.left + tRect.width / 2;
+                const left = Math.max(10, Math.min(winW - bW - 10, centerX - bW / 2));
+                const tailX = Math.max(18, Math.min(bW - 18, centerX - left));
+                b.style.top = `${Math.round(tRect.bottom + 12)}px`;
+                b.style.left = `${Math.round(left)}px`;
+                b.style.setProperty('--sw-tail-x', `${Math.round(tailX)}px`);
+            } else {
+                b.style.top = '52px';
+                b.style.right = '12px';
+                b.style.setProperty('--sw-tail-x', '82%');
+            }
+        }
+
         b.onclick = () => b.remove();
-        container.appendChild(b);
-        setTimeout(() => b.remove(), Math.max(5000, String(msg).length * 350));
+        const duration = Math.max(5500, textStr.length * 260);
+        setTimeout(() => { if (b.parentNode) b.remove(); }, duration);
+    },
+
+    repositionActiveBubble() {
+        const b = $id(bubbleId);
+        if (!b || b.dataset.anchorState !== 'panel') return;
+        const panel = $id(panelId);
+        if (!panel || !panel.classList.contains('active')) return;
+        const pRect = panel.getBoundingClientRect();
+        const bRect = b.getBoundingClientRect();
+        const winW = window.innerWidth || 394;
+        const bW = Math.max(190, Math.min(310, bRect.width || 250));
+        const bH = bRect.height || 64;
+        const centerX = pRect.left + pRect.width / 2;
+        const left = Math.max(10, Math.min(winW - bW - 10, centerX - bW / 2));
+        const tailX = Math.max(20, Math.min(bW - 20, centerX - left));
+
+        b.style.left = `${Math.round(left)}px`;
+        b.style.setProperty('--sw-tail-x', `${Math.round(tailX)}px`);
+
+        if (pRect.top >= bH + 18) {
+            b.classList.remove('pos-bottom');
+            b.classList.add('pos-top');
+            b.style.top = `${Math.round(pRect.top - bH - 12)}px`;
+        } else {
+            b.classList.remove('pos-top');
+            b.classList.add('pos-bottom');
+            b.style.top = `${Math.round(pRect.top + 52)}px`;
+        }
     },
 
     showStatusChange(msg, color = '#ff0055') {
@@ -2495,11 +2749,11 @@ export const UIManager = {
             if (inner || status || action) {
                 node.className += ' complex-msg';
                 if (status) html += `<div class="l-status-bar">🩸 ${esc(status)}</div>`;
-                if (inner) html += `<div class="l-inner-thought">💭 ${formatRichText(inner)}</div>`;
-                if (action) html += `<div class="l-action-text">* ${formatRichText(action)} *</div>`;
-                if (speech) html += `<div class="l-speech-text" style="position:relative;">${formatRichText(speech)}</div>`;
+                if (inner) html += `<div class="l-inner-thought"><span class="l-inner-prefix">💭：</span>${formatInlineRichText(inner.replace(/^(?:\s*💭\s*)+/, '').replace(/^[:：]\s*/, ''))}</div>`;
+                if (action) html += `<div class="l-action-text">*\u2060${formatInlineRichText(action.replace(/^[\s*＊]+|[\s*＊]+$/g, ''))}\u2060*</div>`;
+                if (speech) html += `<div class="l-speech-text" style="position:relative;">${formatInlineRichText(speech)}</div>`;
             } else {
-                html += `<div style="position:relative;">${formatRichText(speech)}</div>`;
+                html += `<div style="position:relative;">${formatInlineRichText(speech)}</div>`;
             }
             html += '</div>';
             node.innerHTML = html;

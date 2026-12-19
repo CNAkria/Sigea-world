@@ -1,6 +1,7 @@
-// modules/worldbook_bridge.js — Live SillyTavern/Luker worldbook reader with prefix normalization & split-entry merging
+// modules/worldbook_bridge.js — Live SillyTavern/Luker worldbook reader with prefix normalization, split-entry & twin-persona merging
 
 import { getSTContext, getRequestHeadersSafe } from './storage.js';
+import { getAllPersonas } from './persona.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const EMBEDDED_PREFIX = '__embedded_char_book__:';
@@ -477,9 +478,78 @@ export function extractPersonaFromBookData(persona, bookData, maxChars = 6500) {
     };
 }
 
+const DEEP_TWIN_HINT_RE = /(?:真我|血伶|主母|色情|神裔|羽蛇|里层|真身|叛乱的黑龙|True\s*Self|Haemonculus|Matron)/i;
+
+function isDeepTwinEntry(personaObj, bodyText = '') {
+    const meta = `${personaObj?.title || ''} ${personaObj?.group || ''} ${personaObj?.bookBaseName || ''}`;
+    if (DEEP_TWIN_HINT_RE.test(meta)) return true;
+    const head = String(bodyText || '').slice(0, 600);
+    return DEEP_TWIN_HINT_RE.test(head);
+}
+
+/**
+ * Resolve a single Sigea or custom-book persona entry (no twin merging).
+ */
+async function resolveSingleBookPersona(persona, { forceRefresh = false, maxChars = 6500, discovered = null } = {}) {
+    const customHasBook = persona.source === 'custom' && Boolean(String(persona.bookBaseName || '').trim());
+    const rawTargetBook = String(persona.bookBaseName || '').trim();
+    const targetNorm = normalizeBookName(rawTargetBook);
+    const booksList = Array.isArray(discovered) ? discovered : discoverWorldbooks();
+
+    let candidateBooks = [];
+    if (targetNorm) {
+        const exact = booksList.filter(b => b.normalizedName === targetNorm);
+        const fuzzy = booksList.filter(
+            b => b.normalizedName !== targetNorm &&
+                 (b.normalizedName.includes(targetNorm) || targetNorm.includes(b.normalizedName))
+        );
+        candidateBooks = [...exact, ...fuzzy];
+    }
+
+    const embedded = booksList.filter(b => b.isEmbedded && !candidateBooks.some(c => c.rawName === b.rawName));
+    candidateBooks.push(...embedded);
+
+    if (rawTargetBook && !candidateBooks.some(c => c.rawName === rawTargetBook)) {
+        candidateBooks.push({
+            rawName: rawTargetBook,
+            displayName: rawTargetBook,
+            normalizedName: targetNorm,
+            isEmbedded: false,
+        });
+    }
+
+    for (const book of candidateBooks) {
+        const data = await fetchWorldbook(book.rawName, { forceRefresh });
+        if (!data) continue;
+        const extracted = extractPersonaFromBookData(persona, data, maxChars);
+        if (extracted && extracted.text) {
+            const finalText = customHasBook && persona.prompt
+                ? smartTruncateProfile(`${persona.prompt.trim()}\n\n[关联世界书直读补充]\n${extracted.text}`, maxChars)
+                : extracted.text;
+            return {
+                text: finalText,
+                source: 'worldbook',
+                bookName: book.displayName,
+                rawBookName: book.rawName,
+                matchedUids: extracted.matchedUids,
+                entryCount: extracted.entryCount,
+            };
+        }
+    }
+
+    return {
+        text: persona.prompt || persona.fallbackProfile || '',
+        source: persona.source === 'custom' ? 'custom' : 'fallback',
+        bookName: rawTargetBook || null,
+        matchedUids: [],
+        entryCount: 0,
+    };
+}
+
 /**
  * Resolve a persona's live profile from SillyTavern/Luker worldbooks with graceful fallback.
- * Supports custom personas with an optional bound bookBaseName as well.
+ * For built-in Sigea personas that have cross-book same-name twins (e.g. 蜜尔卡 公开展现 + 血伶人真我),
+ * automatically merges all sibling profiles up to 8500 chars while prioritizing deep/true-self layers.
  */
 export async function resolvePersonaProfile(persona, { forceRefresh = false } = {}) {
     if (!persona) {
@@ -524,64 +594,98 @@ export async function resolvePersonaProfile(persona, { forceRefresh = false } = 
     }
 
     await ensureWorldNamesLoaded(forceRefresh);
-
-    const rawTargetBook = String(persona.bookBaseName || '').trim();
-    const targetNorm = normalizeBookName(rawTargetBook);
     const discovered = discoverWorldbooks();
 
-    let candidateBooks = [];
-    if (targetNorm) {
-        const exact = discovered.filter(b => b.normalizedName === targetNorm);
-        const fuzzy = discovered.filter(
-            b => b.normalizedName !== targetNorm &&
-                 (b.normalizedName.includes(targetNorm) || targetNorm.includes(b.normalizedName))
-        );
-        candidateBooks = [...exact, ...fuzzy];
+    // Check for cross-book same-name twin entries (e.g. 蜜尔卡, 安娜娅, 德布鲁因, 珂薇因, 唐吉诃德...)
+    const siblings = persona.source === 'sigea' && persona.name
+        ? getAllPersonas().filter(p => p && p.source === 'sigea' && p.name === persona.name && p.id !== persona.id)
+        : [];
+
+    if (siblings.length === 0) {
+        const single = await resolveSingleBookPersona(persona, { forceRefresh, maxChars: 6500, discovered });
+        profileCache.set(persona.id, { ts: now, result: single });
+        return single;
     }
 
-    const embedded = discovered.filter(b => b.isEmbedded && !candidateBooks.some(c => c.rawName === b.rawName));
-    candidateBooks.push(...embedded);
+    const TWIN_TOTAL_BUDGET = 8500;
+    const allPeers = [persona, ...siblings];
+    const rawResolved = await Promise.all(
+        allPeers.map(p => resolveSingleBookPersona(p, { forceRefresh, maxChars: TWIN_TOTAL_BUDGET, discovered }))
+    );
 
-    // Direct fetch fallback if bookBaseName was not yet in discovered list
-    if (rawTargetBook && !candidateBooks.some(c => c.rawName === rawTargetBook)) {
-        candidateBooks.push({
-            rawName: rawTargetBook,
-            displayName: rawTargetBook,
-            normalizedName: targetNorm,
-            isEmbedded: false,
-        });
+    const items = allPeers.map((p, idx) => {
+        const res = rawResolved[idx];
+        const body = String(res?.text || '').trim();
+        const isDeep = isDeepTwinEntry(p, body);
+        return { persona: p, res, body, isDeep };
+    }).filter(it => it.body);
+
+    if (items.length === 0) {
+        const emptyRes = rawResolved[0] || { text: '', source: 'fallback', bookName: null, matchedUids: [], entryCount: 0 };
+        profileCache.set(persona.id, { ts: now, result: emptyRes });
+        return emptyRes;
     }
 
-    for (const book of candidateBooks) {
-        const data = await fetchWorldbook(book.rawName, { forceRefresh });
-        if (!data) continue;
-        const extracted = extractPersonaFromBookData(persona, data, 6500);
-        if (extracted && extracted.text) {
-            const finalText = customHasBook && persona.prompt
-                ? smartTruncateProfile(`${persona.prompt.trim()}\n\n[关联世界书直读补充]\n${extracted.text}`, 6500)
-                : extracted.text;
-            const result = {
-                text: finalText,
-                source: 'worldbook',
-                bookName: book.displayName,
-                rawBookName: book.rawName,
-                matchedUids: extracted.matchedUids,
-                entryCount: extracted.entryCount,
-            };
-            profileCache.set(persona.id, { ts: now, result });
-            return result;
+    // Prioritize deep/true-self entries so blood-cult / erotic / true-self layers are NEVER truncated away
+    const deepItems = items.filter(it => it.isDeep);
+    const surfaceItems = items.filter(it => !it.isDeep);
+    const headerOverhead = 220;
+    const avail = Math.max(2000, TWIN_TOTAL_BUDGET - headerOverhead);
+
+    let remaining = avail;
+    const budgetByItem = new Map();
+
+    if (deepItems.length > 0 && surfaceItems.length > 0) {
+        // Reserve generous budget for deep layer first (up to 65% or actual length if shorter)
+        const deepCap = Math.floor(avail * 0.68);
+        const deepTotalActual = deepItems.reduce((n, it) => n + it.body.length, 0);
+        const deepShareTotal = Math.min(deepTotalActual, Math.max(deepCap, avail - surfaceItems.reduce((n, it) => n + it.body.length, 0)));
+        const perDeep = Math.floor(deepShareTotal / deepItems.length);
+        for (const it of deepItems) {
+            const alloc = Math.min(it.body.length, Math.max(1600, perDeep));
+            budgetByItem.set(it, alloc);
+            remaining -= alloc;
+        }
+        const perSurf = Math.max(800, Math.floor(Math.max(800, remaining) / surfaceItems.length));
+        for (const it of surfaceItems) {
+            budgetByItem.set(it, Math.min(it.body.length, perSurf));
+        }
+    } else {
+        const per = Math.floor(avail / items.length);
+        for (const it of items) {
+            budgetByItem.set(it, Math.min(it.body.length, Math.max(1600, per)));
         }
     }
 
-    const fallbackResult = {
-        text: persona.prompt || persona.fallbackProfile || '',
-        source: persona.source === 'custom' ? 'custom' : 'fallback',
-        bookName: rawTargetBook || null,
-        matchedUids: [],
-        entryCount: 0,
+    // Render surface/branch entries followed by deep/true-self entries for clean narrative layering
+    const ordered = [...surfaceItems, ...deepItems];
+    const blocks = ordered.map(it => {
+        const label = it.isDeep
+            ? `[深层真我/完整本性档案 · ${it.persona.title || it.persona.group || it.persona.name}]`
+            : `[表层/分支档案 · ${it.persona.title || it.persona.group || it.persona.name}]`;
+        const budget = budgetByItem.get(it) || 3500;
+        const clipped = it.body.length > budget ? smartTruncateProfile(it.body, budget) : it.body;
+        return `${label}\n${clipped}`;
+    });
+
+    const mergedText = `（已自动合流同名跨书双档案：表层公开形象与深层真实本性均已完整加载，扮演时须充分掌握其真实底色与深层设定）\n\n${blocks.join('\n\n')}`;
+    const anyWb = items.some(it => it.res?.source === 'worldbook');
+    const uniqueBooks = [...new Set(items.map(it => it.res?.bookName).filter(Boolean))];
+    const allUids = [...new Set(items.flatMap(it => it.res?.matchedUids || []))];
+    const totalCount = items.reduce((n, it) => n + (Number(it.res?.entryCount) || 0), 0);
+
+    const combinedResult = {
+        text: mergedText,
+        source: anyWb ? 'worldbook' : 'fallback',
+        bookName: uniqueBooks.join(' + ') || persona.bookBaseName || null,
+        rawBookName: items[0].res?.rawBookName || null,
+        matchedUids: allUids,
+        entryCount: totalCount || items.length,
+        mergedTwinCount: items.length,
     };
-    profileCache.set(persona.id, { ts: now, result: fallbackResult });
-    return fallbackResult;
+
+    profileCache.set(persona.id, { ts: now, result: combinedResult });
+    return combinedResult;
 }
 
 /**

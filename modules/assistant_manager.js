@@ -701,6 +701,9 @@ export const assistantManager = {
         const resolved = await resolvePersonaProfile(persona);
         const cleanTarget = purifyMessage(chat[targetIndex].mes || '', userState);
         const theaterContext = getEffectiveTheaterContext(persona?.id);
+        const presence = isPersonaPresentInText(persona, cleanTarget);
+        const innerWorldSummary = InnerWorldManager.getSummaryContext();
+        const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
 
         const limit = Math.max(2, Math.min(12, parseInt(userState.contextMessageLimit, 10) || 6));
         const contextSlice = userState.injectSTContext !== false
@@ -715,22 +718,28 @@ export const assistantManager = {
                 }))
                 .filter(m => m.message)
             : [];
+        const sceneAnchors = extractSceneAnchors(contextSlice);
 
         this.setBusy(true);
         try {
-            const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
+            const { reply } = await this.callWithRefusalWatchdog((attempt) => buildKunlunRequestPayload({
                 apiConfig: this.getApiConfig(),
                 taskType: 'bubble_reply',
                 persona,
                 profileText: resolved.text,
                 userPersona,
-                sceneAnchors: extractSceneAnchors(contextSlice),
-                isPresent: false,
+                sceneAnchors,
+                isPresent: presence.present,
                 perspectiveMode: userState.perspectiveMode || 'auto',
                 theaterContext,
-                stChatContext: contextSlice,
+                // 2nd-stage refusal retry: strip heavy story floors & replace targetFloorText with compact sceneAnchors
+                stChatContext: attempt === 1 ? [] : contextSlice,
                 memoryArchive: userState.memoryArchive || [],
-                targetFloorText: cleanTarget,
+                innerWorldSummary: attempt === 1 ? '' : innerWorldSummary,
+                extraWorldbookContext: attempt === 1 ? '' : extraWorldbookContext,
+                targetFloorText: attempt === 1
+                    ? (sceneAnchors || '（前序章节上下文已精简，请严格依据上方追评记录与指令作答）')
+                    : cleanTarget,
                 targetFloorId: targetIndex,
                 parentComment,
                 userInput: trimmed,
@@ -769,7 +778,11 @@ export const assistantManager = {
             }
             return assistantRec;
         } catch (err) {
-            CommentRenderer.renderFloorById(targetIndex);
+            // Do NOT re-render the floor DOM on failure so the open reply input preserves what the user typed
+            if (typeof document !== 'undefined') {
+                const cardEl = document.querySelector(`.sigea-world-comment-card[data-mes-id="${targetIndex}"][data-comment-id="${commentId}"] .lilith-chat-ui`);
+                cardEl?.classList.remove('is-loading');
+            }
             if (err?.isSoftRefusal) {
                 this.notify(err.message, 'warning');
                 return null;
@@ -1104,15 +1117,16 @@ export const assistantManager = {
 
         const persona = getActivePersona();
         const count = Math.max(2, Math.min(4, parseInt(userState.dynamicPoolCount, 10) || 3));
-        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的日常伴生碎碎念或轻量互动小插曲。
+        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的伴生窥屏碎碎念（type="dialogue"）与 1 条轻量突发小插曲（type="event"）。
 要求：
-- 严格返回合法 JSON 数组，每项格式：{"type":"dialogue"|"moment","text":"简短中文内容(20-70字)","emotion":"${EMOTION_LIST.join('|')}"}
-- 禁止生成任何限时考核、惩罚或锁屏内容；语言自然贴合角色本色。`;
+- 严格返回合法 JSON 数组，每项格式：{"type":"dialogue"|"event","text":"简短中文内容(20-75字)","emotion":"${EMOTION_LIST.join('|')}","deltaF":0,"deltaS":0}
+- 其中 event 可附带轻微好感或理智波动（deltaF / deltaS 为 -2 到 +2 整数），dialogue 的 deltaF 与 deltaS 为 0。
+- 严禁生成任何限时答题考核、惩罚威胁或锁屏内容；语言自然鲜活贴合角色本色。`;
 
         this.dynamicPoolInFlight = true;
         try {
             const reply = await this.callRawTaskPrompt(
-                `请生成 ${count} 条伴生碎碎念 JSON 数组。`,
+                `请生成 ${count} 条伴生窥屏碎碎念与突发小插曲 JSON 数组。`,
                 {
                     taskType: 'dynamic_pool',
                     customTaskSystem,
@@ -1126,15 +1140,18 @@ export const assistantManager = {
             const parsed = JSON.parse(jsonStr);
             if (!Array.isArray(parsed)) throw new Error('皮层输出格式非数组');
 
+            const clampDelta = (v) => Math.max(-2, Math.min(2, parseInt(v, 10) || 0));
             const items = parsed
                 .filter(it => it && typeof it.text === 'string' && it.text.trim())
                 .slice(0, 6)
                 .map(it => ({
-                    type: it.type === 'moment' ? 'moment' : 'dialogue',
+                    type: (it.type === 'event' || it.type === 'moment') ? 'event' : 'dialogue',
                     text: it.text.trim(),
                     emotion: EMOTION_LIST.includes(String(it.emotion || '').toLowerCase())
                         ? String(it.emotion).toLowerCase()
                         : 'normal',
+                    deltaF: clampDelta(it.deltaF),
+                    deltaS: clampDelta(it.deltaS),
                     ts: Date.now(),
                 }));
 
@@ -1144,7 +1161,7 @@ export const assistantManager = {
             };
             saveState();
             this.ui?.renderCortexSnapshot?.();
-            if (force) this.notify(`大脑皮层已重构 ${items.length} 条碎碎念。`, 'success');
+            if (force) this.ui?.showBubble?.(`大脑皮层已重构 ${items.length} 条窥屏构思。`, '#a78bfa');
             return items;
         } catch (err) {
             if (force) {
@@ -1158,34 +1175,68 @@ export const assistantManager = {
         }
     },
 
-    triggerGentleCortexEvent() {
+    triggerGentleCortexEvent({ forcePreview = false } = {}) {
         const persona = getActivePersona();
-        // 18% chance of lucky_money (+15~50 FP) when dynamic pool is enabled — strictly non-intrusive
-        if (userState.enableDynamicPool === true && Math.random() < 0.18) {
+        const allowPool = forcePreview || userState.enableDynamicPool === true;
+
+        // 18% chance of lucky_money (+15~50 FP) — delivered exclusively via floating manga bubble (never native toastr)
+        if (allowPool && !forcePreview && Math.random() < 0.18) {
             const gain = 15 + Math.floor(Math.random() * 36);
             userState.fatePoints = (Number(userState.fatePoints) || 0) + gain;
             saveState();
             this.ui?.updateFP?.(userState.fatePoints);
-            this.notify(`${persona.name} 顺手替你拾到了一笔零碎命运点数（+${gain} FP）`, 'success');
+            this.ui?.showStatusChange?.(`+${gain} FP`, '#ffd700');
+            this.ui?.showHeaderStatFloat?.(0, 0, `+${gain} FP`);
+            this.ui?.showBubble?.(`[突发事件]\n顺手替你拾到了一笔零碎命运点数（+${gain} FP）`, '#ffd700', 'special-event');
             return;
         }
 
         const poolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
-        if (userState.enableDynamicPool === true && poolItems.length > 0) {
-            const pick = poolItems[Math.floor(Math.random() * poolItems.length)];
+        if (allowPool && poolItems.length > 0) {
+            const pickIdx = Math.floor(Math.random() * poolItems.length);
+            const pick = poolItems[pickIdx];
             if (pick?.text) {
                 this.ui?.updateOrbEmotion?.(pick.emotion || 'normal');
-                this.notify(`${persona.name}：${pick.text}`, 'info');
+                if (pick.type === 'event' || pick.type === 'moment') {
+                    // Consume one-shot event to avoid repetition (except preview if only 1 item left)
+                    if (!forcePreview || poolItems.length > 1) {
+                        userState.dynamicPool.items.splice(pickIdx, 1);
+                        saveState();
+                        this.ui?.renderCortexSnapshot?.();
+                    }
+                    const dF = Math.max(-2, Math.min(2, parseInt(pick.deltaF, 10) || 0));
+                    const dS = Math.max(-2, Math.min(2, parseInt(pick.deltaS, 10) || 0));
+                    if (isStatModeEnabledFor(persona) && (dF || dS)) {
+                        if (dF) updateFavor(dF);
+                        if (dS) updateSanity(dS);
+                        this.ui?.refreshHeaderStats?.();
+                        this.ui?.showHeaderStatFloat?.(dF, dS);
+                        this.ui?.showStatusChange?.(
+                            `${dF ? `好感${dF > 0 ? '+' : ''}${dF} ` : ''}${dS ? `理智${dS > 0 ? '+' : ''}${dS}` : ''}`.trim(),
+                            dF >= 0 ? '#00ff88' : '#ff0055'
+                        );
+                    }
+                    this.ui?.showBubble?.(`[突发事件]\n${pick.text}`, '#bd00ff', 'special-event');
+                } else {
+                    this.ui?.showBubble?.(pick.text);
+                }
                 return;
             }
         }
 
-        if (!userState.hideAvatar) {
+        if (forcePreview || !userState.hideAvatar || userState.enableDynamicPool === true) {
             const dialogues = Array.isArray(persona.idleDialogues) && persona.idleDialogues.length > 0
                 ? persona.idleDialogues
-                : [`${persona.name} 正在静静注视着当前局势。`];
+                : [
+                    `正在悄悄盯着这边的动静，别以为我没看见你刚才的小动作。`,
+                    `这出戏发展得倒是越来越有意思了……先记在账上。`,
+                ];
             const line = dialogues[Math.floor(Math.random() * dialogues.length)];
-            this.notify(`${persona.name}：${line}`, 'info');
+            if (forcePreview) {
+                this.ui?.showBubble?.(`[突发事件]\n${line}`, '#bd00ff', 'special-event');
+            } else {
+                this.ui?.showBubble?.(line);
+            }
         }
     },
 

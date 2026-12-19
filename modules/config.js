@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v2.0.0 core constants, dynamic URL resolver, and default config
+// modules/config.js — Sigea world v2.1.0 core constants, dynamic URL resolver, 20 bubble layouts, and default config
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = 'Sigea world';
-export const EXTENSION_VERSION = '2.0.0';
+export const EXTENSION_VERSION = '2.1.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -96,6 +96,48 @@ export const BUBBLE_STYLE_META = {
     pure:        { label: '纯净口语档', desc: '仅保留纯粹口语台词，极致紧凑' },
     lilith_full: { label: '原版四维状态档', desc: '状态条 + 潜意识独白 + 动作神态 + 台词' },
 };
+
+export const REASONING_EFFORT_META = {
+    auto:   { label: '自动推导（4H→low / 其他跟随酒馆或 medium）' },
+    low:    { label: '低 (low · 提速 / 4H 推荐)' },
+    medium: { label: '中 (medium · 4C / Helium 推荐)' },
+    high:   { label: '高 (high · 深度推理)' },
+    none:   { label: '不发送字段 (none · 兼容非推理反代)' },
+};
+
+export const BUBBLE_LAYOUT_PRESETS = [
+    { id: 'layout_01', num: '01', name: '#01 顶栏微章全宽式', tag: '推荐默认', desc: '迷你头像嵌于顶栏左侧，心声、动作与台词 100% 满宽排布，零左列浪费' },
+    { id: 'layout_02', num: '02', name: '#02 报刊首字环绕式', tag: '图文环绕', desc: '头像 float:left 嵌在首句左上角，台词折行自然环绕头像下沿' },
+    { id: 'layout_03', num: '03', name: '#03 跨栏半叠徽章式', tag: '立体跨栏', desc: '头像跨骑在顶栏与正文左上交界，正文区 100% 全宽舒展' },
+    { id: 'layout_04', num: '04', name: '#04 极简社交动态流', tag: '社媒帖流', desc: '仿 X/Discord 紧凑动态帖：左上头像 + 双层元信息，正文贴边下展' },
+    { id: 'layout_05', num: '05', name: '#05 右上挂坠印章式', tag: '右锚印章', desc: '头像化作印章锚定右上角，左侧阶梯排布，正文满宽无左缩进' },
+    { id: 'layout_06', num: '06', name: '#06 右侧环绕批注式', tag: '右浮环绕', desc: '头像 float:right 置于台词区右上侧，文字从左起满幅并绕行头像下沿' },
+    { id: 'layout_07', num: '07', name: '#07 胶囊名牌内联式', tag: '极致紧凑', desc: '微型头像与角色名浓缩为发光胶囊直接内联于台词首句开头' },
+    { id: 'layout_08', num: '08', name: '#08 极窄左轨竖标式', tag: '竖标左轨', desc: '极窄左轨顶置小头像与竖排情绪铭牌，右侧无横线紧凑叠放正文' },
+    { id: 'layout_09', num: '09', name: '#09 Galgame 斜切铭牌框', tag: 'ADV 对话框', desc: '左上斜切梯形发光角色铭牌 + 侧挂小头像，框内眉批与醒目衬底' },
+    { id: 'layout_10', num: '10', name: '#10 轻小说插页眉批式', tag: '无框书眉', desc: '仅左侧双细竖线无封闭重框，心声动作作导语眉批，小头像落款句首' },
+    { id: 'layout_11', num: '11', name: '#11 舞台剧本台词本', tag: '剧本分栏', desc: '左栏紧凑头像与剧本提示位，心声动作收进舞台指示条，台词高亮对齐' },
+    { id: 'layout_12', num: '12', name: '#12 漫画斜分双格框', tag: '分镜对白', desc: '上格斜切暗纹放潜台词动作，下格带指向小头像对白尖角的亮边漫画框' },
+    { id: 'layout_13', num: '13', name: '#13 IM 群聊外置头像式', tag: '外置聊天气泡', desc: '头像独立置入气泡框体外左上侧，右侧圆角聊天气泡内虚线分隔潜台词' },
+    { id: 'layout_14', num: '14', name: '#14 副音轨扁平弹幕舱', tag: '高频弹幕', desc: '大圆角流线胶囊舱体，贴边小头像配合紧凑行高，适合多人高频同楼' },
+    { id: 'layout_15', num: '15', name: '#15 审稿折角便利贴', tag: '手账折角', desc: '右上折角装饰与半透胶带质感，方角圆润小头像嵌于标题行' },
+    { id: 'layout_16', num: '16', name: '#16 表里双色温对照卡', tag: '冷暖反差', desc: '冷暗底「里 · 潜台词与微动作」与暖亮底「表 · 出口台词」鲜明双区对照' },
+    { id: 'layout_17', num: '17', name: '#17 西吉亚炼金水镜框', tag: '水镜窥屏', desc: '柔和双环弧角与水波微光边框，圆形头像带双层炼金水镜波纹外圈' },
+    { id: 'layout_18', num: '18', name: '#18 赛博终端遥测日志', tag: '等宽终端', desc: '硬朗直角切角与细网格暗底，方角头像嵌顶栏，[OS]/[ACT]/[MSG] 等宽排布' },
+    { id: 'layout_19', num: '19', name: '#19 西幻羊皮卷金线框', tag: '金线书卷', desc: '上下双细金线与四角菱形星芒纹饰，菱边徽章头像冠顶居中/居左' },
+    { id: 'layout_20', num: '20', name: '#20 羽化立绘水印毛玻璃', tag: '毛玻璃水印', desc: '右侧背景叠印低透明度柔光羽化头像水印 + 顶栏迷你清晰头像全宽排版' },
+];
+
+export const BUBBLE_LAYOUT_IDS = new Set(BUBBLE_LAYOUT_PRESETS.map(l => l.id));
+
+/**
+ * Safely parse bubbleAvatarSize (0..84px) without letting Number(null) or Number('') turn into 0.
+ */
+export function normalizeBubbleAvatarSize(val, fallback = 36) {
+    if (val === undefined || val === null || val === '') return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.min(84, Math.round(n))) : fallback;
+}
 
 export const DASHBOARD_STYLES = {
     modern:    { label: '莉莉丝暗霓虹', dot: '#ff0055' },
@@ -448,6 +490,9 @@ export const DEFAULT_GLOBAL_STATE = {
     recentPersonaIds: [],
     perspectiveMode: 'auto', // 'auto' | 'off_scene_link' | 'in_scene_os'
     bubbleStyleMode: 'subtext', // 'subtext' | 'pure' | 'lilith_full'
+    bubbleAvatarSize: 36,       // 0 ~ 84 px (0 hides bubble avatar completely)
+    bubbleAvatarAutoScale: false,
+    bubbleLayout: 'layout_01',  // 'layout_01' ~ 'layout_20'
     // Dual-Slot Theater State & Cognitive Filter (v2.0.0)
     syncUserPersona: true,
     globalTheaterState: '',
@@ -486,9 +531,10 @@ export const DEFAULT_GLOBAL_STATE = {
     textReplacementRegex: '',
     textReplacementString: '',
     purifierPresets: [],
-    // Kunlun 1.2r cognitive isolation sandbox
+    // Kunlun 1.2r cognitive isolation sandbox & adaptive reasoning effort
     kunlunJailbreakEnabled: true,
     syncTavernKunlunPreset: true,
+    reasoningEffort: 'auto', // 'auto' | 'low' | 'medium' | 'high' | 'none'
     skipVerboseThinking: true,
     customJailbreakAddendum: '',
     // Unobtrusive Dynamic Cortex Pool (default OFF to save tokens)

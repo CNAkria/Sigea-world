@@ -1,10 +1,12 @@
-// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.0.0: swipe isolation, squad cross-talk, inline reply, + summon, rich text)
+// modules/comment_renderer.js — Sidecar multi-bubble renderer (v2.1.0: inline rich text, 20 layouts, avatar sizing, swipe isolation, squad cross-talk, inline reply, + summon)
 
 import {
     COMMENT_EXTRA_KEY,
     EMOTION_LIST,
     EMOTION_META,
     FALLBACK_AVATAR,
+    BUBBLE_LAYOUT_IDS,
+    normalizeBubbleAvatarSize,
     normalizeEmotionKey,
     resolveAssetUrl,
 } from './config.js';
@@ -98,6 +100,59 @@ export function formatRichText(text) {
     html = html.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
     html = html.replace(/\r\n|\r|\n/g, '<br>');
     return sanitizeHtmlWhitelist(html);
+}
+
+/**
+ * Inline-safe rich text formatter: calls formatRichText() then unwraps block <p>...</p>
+ * wrappers emitted by Showdown/messageFormatting so inline prefixes (💭：, *action*, 谁：)
+ * NEVER break onto separate lines.
+ */
+export function formatInlineRichText(text) {
+    let html = formatRichText(text).trim();
+    if (!html) return '';
+    html = html
+        .replace(/<\/p>\s*<p[^>]*>/gi, '<br>')
+        .replace(/^<p[^>]*>/i, '')
+        .replace(/<\/p>$/i, '')
+        .replace(/<\/?p[^>]*>/gi, '')
+        .trim();
+    return html;
+}
+
+function cleanInnerThoughtText(raw) {
+    return String(raw || '')
+        .replace(/^(?:\s*💭\s*)+/, '')
+        .replace(/^(?:Inner|内心|潜台词|OS)?\s*[:：]\s*/i, '')
+        .trim();
+}
+
+function cleanActionText(raw) {
+    return String(raw || '')
+        .replace(/^[\s*＊]+|[\s*＊]+$/g, '')
+        .trim();
+}
+
+function formatReplyBodyHtml(rawText, isUser = false) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return '';
+    if (isUser) {
+        return formatInlineRichText(raw);
+    }
+    const split = extractOptionalInnerAndAction(raw);
+    const segs = [];
+    const cInner = cleanInnerThoughtText(split.inner);
+    const cAction = cleanActionText(split.action);
+    if (cInner) {
+        segs.push(`<span class="l-reply-inner">💭：${formatInlineRichText(cInner)}</span>`);
+    }
+    if (cAction) {
+        segs.push(`<span class="l-reply-action">*\u2060${formatInlineRichText(cAction)}\u2060*</span>`);
+    }
+    const speechPart = String(split.text || '').trim();
+    if (speechPart) {
+        segs.push(`<span class="l-reply-speech">${formatInlineRichText(speechPart)}</span>`);
+    }
+    return segs.length > 0 ? segs.join(' ') : formatInlineRichText(raw);
 }
 
 function makeCommentId() {
@@ -550,9 +605,13 @@ export function healCommentForDisplay(comment, persona = null) {
     if (action) action = repairChunkBrokenLinebreaks(action);
     if (speech) speech = repairChunkBrokenLinebreaks(speech);
 
-    const avatar = (activePersona?.source === 'lilith' && emotion !== comment?.emotion)
+    const storedAvatar = String(comment?.avatar || '').trim();
+    const needsAvatarUpgrade = !storedAvatar
+        || storedAvatar.endsWith('114514.webp')
+        || (activePersona?.source === 'lilith' && emotion !== comment?.emotion);
+    const avatar = needsAvatarUpgrade
         ? getPersonaAvatarUrl(activePersona, emotion)
-        : (comment?.avatar || getPersonaAvatarUrl(activePersona, emotion));
+        : storedAvatar;
 
     return {
         ...comment,
@@ -908,30 +967,398 @@ function buildInlineSummonBar(mesId, onPick, onClose) {
 }
 
 /**
- * Build the HTML element for a single sidecar comment card (v2.0.0: 3-tier bubble style, squad tag,
- * rich text formatting, inline reply thread, + summon, zero TTS).
+ * Build the inner HTML of .lilith-chat-ui tailored to each of the 20 structurally distinct layouts (layout_01 ~ layout_20).
  */
-function buildCommentCardElement(comment, mesId, callbacks = {}) {
+function buildLayoutInnerHtml(layoutId, p) {
+    const {
+        avatarSrc,
+        noAvatar,
+        personaName,
+        modeBadge,
+        emotionText,
+        squadTagHtml,
+        statusLeft,
+        actionsHtml,
+        innerHtml,
+        actionHtml,
+        speechHtml,
+        repliesHtml,
+        replyBoxHtml,
+        showInner,
+        showAction,
+    } = p;
+
+    const avDiv = (extraCls = '') => noAvatar
+        ? ''
+        : `<div class="lilith-chat-avatar ${extraCls}" style="background-image: url('${escapeHtml(avatarSrc)}')"></div>`;
+
+    const innerBlock = showInner ? `<div class="l-inner-thought">${innerHtml}</div>` : '';
+    const actionBlock = showAction ? `<div class="l-action-text">${actionHtml}</div>` : '';
+
+    // #01 顶栏微章全宽式 (recommended default: mini avatar inside header bar, 100% full-width body)
+    if (layoutId === 'layout_01') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${avDiv('l-av-inline')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #02 报刊首字环绕式 (float: left avatar embedded in speech block so lines wrap underneath)
+    if (layoutId === 'layout_02') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper l-float-wrap">${avDiv('l-av-float-left')}<div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #03 跨栏半叠徽章式 (avatar straddles header/body top-left seam, header shifts right, full-width body)
+    if (layoutId === 'layout_03') {
+        return `
+            ${avDiv('l-av-straddle')}
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #04 极简社交动态流 (X/Discord post style: left avatar + stacked 2-row author meta, full-width post body)
+    if (layoutId === 'layout_04') {
+        return `
+            <div class="l-social-head">
+                ${avDiv('l-av-social')}
+                <div class="l-social-meta">
+                    <div class="l-social-row1">
+                        <span class="l-social-name">${squadTagHtml}${escapeHtml(personaName)}</span>
+                        <span class="l-cc-actions">${actionsHtml}</span>
+                    </div>
+                    <div class="l-social-row2">${escapeHtml(modeBadge || '旁注')} · ${escapeHtml(emotionText)}</div>
+                </div>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #05 右上挂坠印章式 (avatar anchored as top-right seal medallion, left stepped header/inner/action, full-width speech)
+    if (layoutId === 'layout_05') {
+        return `
+            ${avDiv('l-av-seal-right')}
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #06 右侧环绕批注式 (float: right avatar inside speech area, left-aligned full-width text wraps beneath)
+    if (layoutId === 'layout_06') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper l-float-wrap">${avDiv('l-av-float-right')}<div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #07 胶囊名牌内联式 (mini avatar + name fused into glowing inline pill right at start of line 1)
+    if (layoutId === 'layout_07') {
+        const pill = `<span class="l-inline-name-pill">${avDiv('l-av-micro')}<span>${escapeHtml(personaName)}</span></span>`;
+        return `
+            <div class="l-status-bar l-bar-minimal">
+                <span class="l-status-left">${squadTagHtml}<span class="l-mode-tag">${escapeHtml(modeBadge || '旁注')} · ${escapeHtml(emotionText)}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${pill}${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #08 极窄左轨竖标式 (slim left rail with small avatar + vertical emotion plaque; right column borderless stack)
+    if (layoutId === 'layout_08') {
+        return `
+            <div class="l-rail-grid">
+                <div class="l-left-rail">
+                    ${avDiv('l-av-rail')}
+                    <div class="l-rail-vert-tag">${escapeHtml(emotionText)}</div>
+                </div>
+                <div class="l-rail-main">
+                    <div class="l-status-bar">
+                        <span class="l-status-left">${squadTagHtml}${escapeHtml(personaName)}${modeBadge ? `<span class="l-mode-tag">· ${escapeHtml(modeBadge)}</span>` : ''}</span>
+                        <span class="l-cc-actions">${actionsHtml}</span>
+                    </div>
+                    ${innerBlock}
+                    ${actionBlock}
+                    <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+                </div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #09 Galgame 斜切铭牌框 (top-left chamfered trapezoid nameplate + side avatar protruding over ADV box)
+    if (layoutId === 'layout_09') {
+        return `
+            <div class="l-adv-top-row">
+                <div class="l-adv-nameplate">
+                    ${avDiv('l-av-adv')}
+                    <span>${squadTagHtml}${escapeHtml(personaName)}</span>
+                    <span class="l-adv-emo">${escapeHtml(emotionText)}</span>
+                </div>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            <div class="l-adv-body">
+                ${innerBlock}
+                ${actionBlock}
+                <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #10 轻小说插页眉批式 (frameless double vertical left rule; merged italic epigraph; mini seal avatar inline)
+    if (layoutId === 'layout_10') {
+        const epigraphParts = [];
+        if (showInner) epigraphParts.push(`<span class="l-ln-inner">${innerHtml}</span>`);
+        if (showAction) epigraphParts.push(`<span class="l-ln-act">${actionHtml}</span>`);
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${epigraphParts.length ? `<div class="l-ln-epigraph">${epigraphParts.join(' <span class="l-ln-sep">/</span> ')}</div>` : ''}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${avDiv('l-av-stamp')}${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #11 舞台剧本台词本 (2-col screenplay cue sheet: left avatar+cue name, right stage direction strip + dialogue)
+    if (layoutId === 'layout_11') {
+        const stageParts = [];
+        if (showInner) stageParts.push(innerHtml);
+        if (showAction) stageParts.push(actionHtml);
+        return `
+            <div class="l-script-grid">
+                <div class="l-script-cue">
+                    ${avDiv('l-av-script')}
+                    <div class="l-script-name">${escapeHtml(personaName)}</div>
+                    <div class="l-script-emo">${escapeHtml(emotionText)}</div>
+                </div>
+                <div class="l-script-body">
+                    <div class="l-status-bar">
+                        <span class="l-status-left">${squadTagHtml}<span class="l-mode-tag">${escapeHtml(modeBadge || '舞台旁注')}</span></span>
+                        <span class="l-cc-actions">${actionsHtml}</span>
+                    </div>
+                    ${stageParts.length ? `<div class="l-stage-dir">[舞台指示] ${stageParts.join(' · ')}</div>` : ''}
+                    <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+                </div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #12 漫画斜分双格框 (upper diagonal-hatched subtext panel + lower comic speech balloon with tail pointing at avatar)
+    if (layoutId === 'layout_12') {
+        return `
+            <div class="l-manga-top">
+                <div class="l-status-bar">
+                    <span class="l-status-left">${statusLeft}</span>
+                    <span class="l-cc-actions">${actionsHtml}</span>
+                </div>
+                ${innerBlock}
+                ${actionBlock}
+            </div>
+            <div class="l-manga-bottom">
+                ${avDiv('l-av-manga')}
+                <div class="l-manga-balloon"><div class="l-speech-text">${speechHtml}</div></div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #13 IM 群聊外置头像式 (transparent outer flex row: external avatar on left, rounded chat bubble on right)
+    if (layoutId === 'layout_13') {
+        return `
+            <div class="l-im-row">
+                ${avDiv('l-av-im')}
+                <div class="l-im-bubble">
+                    <div class="l-status-bar">
+                        <span class="l-status-left">${statusLeft}</span>
+                        <span class="l-cc-actions">${actionsHtml}</span>
+                    </div>
+                    ${(showInner || showAction) ? `<div class="l-im-sub">${innerBlock}${actionBlock}</div>` : ''}
+                    <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+                    ${repliesHtml}${replyBoxHtml}
+                </div>
+            </div>`;
+    }
+
+    // #14 副音轨扁平弹幕舱 (streamlined high-density capsule pod with left rim avatar)
+    if (layoutId === 'layout_14') {
+        return `
+            <div class="l-pod-row">
+                ${avDiv('l-av-pod')}
+                <div class="l-pod-main">
+                    <div class="l-status-bar">
+                        <span class="l-status-left">${statusLeft}</span>
+                        <span class="l-cc-actions">${actionsHtml}</span>
+                    </div>
+                    ${innerBlock}
+                    ${actionBlock}
+                    <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+                </div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #15 审稿折角便利贴 (top tape + folded right dog-ear corner + square-rounded avatar in header)
+    if (layoutId === 'layout_15') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${avDiv('l-av-note')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #16 表里双色温对照卡 (cool dark inner zone [里] vs warm luminous outer zone [表])
+    if (layoutId === 'layout_16') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${statusLeft}</span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${(showInner || showAction) ? `
+                <div class="l-contrast-inner-zone">
+                    <span class="l-zone-pill is-cool">里 · 潜台词</span>
+                    ${innerBlock}
+                    ${actionBlock}
+                </div>` : ''}
+            <div class="l-contrast-outer-zone">
+                <div class="l-zone-head"><span class="l-zone-pill is-warm">表 · 出口台词</span></div>
+                <div class="l-speech-wrapper">${avDiv('l-av-warm')}<div class="l-speech-text">${speechHtml}</div></div>
+            </div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #17 西吉亚炼金水镜框 (alchemical scrying mirror with concentric water-ripple avatar halo)
+    if (layoutId === 'layout_17') {
+        return `
+            <div class="l-mirror-head">
+                <span class="l-status-left">${avDiv('l-av-mirror')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #18 赛博终端遥测日志 (chamfered corners, micro-grid, square avatar, aligned monospace [OS]/[ACT]/[MSG])
+    if (layoutId === 'layout_18') {
+        return `
+            <div class="l-status-bar">
+                <span class="l-status-left">${avDiv('l-av-cyber')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${showInner ? `<div class="l-inner-thought"><span class="l-cyber-tag">[OS]</span><span class="l-cyber-val">${innerHtml}</span></div>` : ''}
+            ${showAction ? `<div class="l-action-text"><span class="l-cyber-tag">[ACT]</span><span class="l-cyber-val">${actionHtml}</span></div>` : ''}
+            <div class="l-speech-wrapper"><div class="l-speech-text"><span class="l-cyber-tag">[MSG]</span><span class="l-cyber-val">${speechHtml}</span></div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #19 西幻羊皮卷金线框 (gilded vellum double gold rules + 4-corner star ornaments + diamond-crowned avatar)
+    if (layoutId === 'layout_19') {
+        return `
+            <span class="l-vellum-corner tl">✦</span><span class="l-vellum-corner tr">✦</span>
+            <span class="l-vellum-corner bl">✦</span><span class="l-vellum-corner br">✦</span>
+            <div class="l-status-bar">
+                <span class="l-status-left">${avDiv('l-av-vellum')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}`;
+    }
+
+    // #20 羽化立绘水印毛玻璃 (frosted glass card with feathered right-side portrait watermark + mini clear header avatar)
+    return `
+        ${noAvatar ? '' : `<div class="l-watermark-bg" style="background-image: url('${escapeHtml(avatarSrc)}')"></div>`}
+        <div class="l-glass-content">
+            <div class="l-status-bar">
+                <span class="l-status-left">${avDiv('l-av-inline')}<span class="l-status-text">${statusLeft}</span></span>
+                <span class="l-cc-actions">${actionsHtml}</span>
+            </div>
+            ${innerBlock}
+            ${actionBlock}
+            <div class="l-speech-wrapper"><div class="l-speech-text">${speechHtml}</div></div>
+            ${repliesHtml}${replyBoxHtml}
+        </div>`;
+}
+
+/**
+ * Build the HTML element for a single sidecar comment card (v2.1.0: 20 layouts, configurable avatar size 0~84px,
+ * inline 💭： / *action* formatting, parsed reply threads, + summon, zero TTS).
+ */
+export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOptions = {}) {
     const fallbackUrl = resolveAssetUrl(FALLBACK_AVATAR);
-    const persona = getPersonaById(comment.personaId);
+    const persona = renderOptions.personaOverride || getPersonaById(comment.personaId);
     const display = healCommentForDisplay(comment, persona);
     const avatarSrc = display.avatar || getPersonaAvatarUrl(persona, display.emotion || 'normal');
     const accent = display.color || persona?.color || '#d4a853';
     const emotionMeta = EMOTION_META[display.emotion] || EMOTION_META.normal;
     const emotionText = display.emotionLabel || emotionMeta.label;
     const isLegacy = Boolean(display.isLegacy);
-    const styleMode = userState.bubbleStyleMode || 'subtext';
+    const styleMode = renderOptions.bubbleStyleMode || userState.bubbleStyleMode || 'subtext';
+
+    const rawLayout = renderOptions.layoutId || userState.bubbleLayout || 'layout_01';
+    const layoutId = BUBBLE_LAYOUT_IDS.has(rawLayout) ? rawLayout : 'layout_01';
+    const layoutCssClass = `sw-${layoutId.replace('_', '-')}`; // sw-layout-01 ~ sw-layout-20
+
+    const hasOptAv = renderOptions.avatarSize !== undefined && renderOptions.avatarSize !== null && renderOptions.avatarSize !== '';
+    const baseAvSize = hasOptAv
+        ? normalizeBubbleAvatarSize(renderOptions.avatarSize, 36)
+        : normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+    const noAvatar = baseAvSize === 0;
+    const autoScaleEnabled = renderOptions.avatarAutoScale !== undefined
+        ? Boolean(renderOptions.avatarAutoScale)
+        : Boolean(userState.bubbleAvatarAutoScale);
+
+    const totalLen = ['status', 'inner', 'action', 'speech'].reduce((n, k) => n + String(display[k] || '').length, 0);
+    const scaleFactor = autoScaleEnabled
+        ? Math.max(1, Math.min(1.25, 1 + Math.max(0, totalLen - 60) / 560))
+        : 1;
+    const effectiveAvPx = noAvatar ? 0 : Math.max(16, Math.min(96, Math.round(baseAvSize * scaleFactor)));
 
     const card = document.createElement('div');
     card.setAttribute('translate', 'no');
     card.className = `lilith-chat-ui-wrapper notranslate sigea-world-comment-card${isLegacy ? ' is-legacy' : ''}`;
     card.dataset.commentId = display.id || '';
     card.dataset.mesId = String(mesId ?? '');
+    card.dataset.layout = layoutId;
 
     const isLilith = persona?.source === 'lilith';
     const personaClass = isLilith ? `p-${persona.lilithKey || persona.id}` : 'p-sigea';
-    const totalLen = ['status', 'inner', 'action', 'speech'].reduce((n, k) => n + String(display[k] || '').length, 0);
-    const avatarScale = Math.max(1, Math.min(1.5, 1 + (totalLen - 30) / 420));
     const accentVars = isLilith ? '' : `--l-ui-border:${accent}; --l-ui-shadow:${accent}80;`;
 
     const squadTagHtml = display.squadTotal > 1
@@ -939,14 +1366,16 @@ function buildCommentCardElement(comment, mesId, callbacks = {}) {
         : '';
 
     const showStatusBar = styleMode === 'lilith_full' && display.status;
-    const showInner = styleMode !== 'pure' && Boolean(display.inner);
-    const showAction = styleMode !== 'pure' && Boolean(display.action);
+    const cleanInner = cleanInnerThoughtText(display.inner);
+    const cleanAction = cleanActionText(display.action);
+    const showInner = styleMode !== 'pure' && Boolean(cleanInner);
+    const showAction = styleMode !== 'pure' && Boolean(cleanAction);
 
     const statusLeft = showStatusBar
         ? `${squadTagHtml}🩸 ${escapeHtml(display.status)}`
         : `${squadTagHtml}${escapeHtml(display.personaName || '伴生角色')}${display.modeBadge ? `<span class="l-mode-tag">· ${escapeHtml(display.modeBadge)}</span>` : ''}<span class="l-mode-tag">· ${escapeHtml(emotionText)}</span>`;
 
-    const actionsHtml = isLegacy
+    const actionsHtml = isLegacy || renderOptions.hideActions
         ? ''
         : `
             <button type="button" class="l-cc-btn l-cc-reply" title="原地回嘴 / 追评">💬</button>
@@ -954,45 +1383,71 @@ function buildCommentCardElement(comment, mesId, callbacks = {}) {
             <button type="button" class="l-cc-btn l-cc-refresh" title="重刷本条">↻</button>
             <button type="button" class="l-cc-btn l-cc-delete" title="删除本条">✕</button>`;
 
-    const userName = getSTContext()?.name1 || '你';
+    const userName = renderOptions.userName || getSTContext()?.name1 || '你';
     const repliesHtml = display.replies.length > 0
         ? `<div class="l-cc-replies">${display.replies.map(r => {
             const isUser = r.role === 'user';
             const who = isUser ? userName : (r.personaName || display.personaName || '伴生角色');
             return `<div class="l-cc-reply-item ${isUser ? 'is-user' : 'is-assistant'}" data-reply-id="${escapeHtml(r.id || '')}">
                 <span class="l-cc-reply-who">${escapeHtml(who)}：</span>
-                <span class="l-cc-reply-body">${formatRichText(r.text || '')}</span>
-                <button type="button" class="l-cc-reply-del" title="删除追评">✕</button>
+                <span class="l-cc-reply-body">${formatReplyBodyHtml(r.text || '', isUser)}</span>
+                ${renderOptions.hideActions ? '' : '<button type="button" class="l-cc-reply-del" title="删除追评">✕</button>'}
             </div>`;
         }).join('')}</div>`
         : '';
 
-    card.innerHTML = `
-        <div class="lilith-chat-ui ${personaClass}" style="--l-scale:${avatarScale.toFixed(2)}; ${accentVars}">
-            <div class="l-status-bar"><span class="l-status-left">${statusLeft}</span><span class="l-cc-actions">${actionsHtml}</span></div>
-            ${showInner ? `<div class="l-inner-thought">💭 ${formatRichText(display.inner)}</div>` : ''}
-            ${showAction ? `<div class="l-action-text">* ${formatRichText(display.action)} *</div>` : ''}
-            <div class="l-speech-wrapper">
-                <div class="lilith-chat-avatar" style="background-image: url('${escapeHtml(avatarSrc)}')"></div>
-                <div class="l-speech-text">${formatRichText(display.speech || '')}</div>
-            </div>
-            ${repliesHtml}
-            <div class="l-cc-reply-box" style="display:none;">
+    const replyBoxHtml = renderOptions.hideActions
+        ? ''
+        : `<div class="l-cc-reply-box" style="display:none;">
                 <input type="text" class="l-cc-reply-input" placeholder="直接回怼 ${escapeHtml(display.personaName || '她')}..." />
                 <button type="button" class="l-cc-reply-send">发送</button>
                 <button type="button" class="l-cc-reply-quote" title="引用此条转入私聊">↗ 转私聊</button>
-            </div>
+            </div>`;
+
+    const innerHtml = showInner
+        ? `<span class="l-inner-prefix">💭：</span><span class="l-inner-body">${formatInlineRichText(cleanInner)}</span>`
+        : '';
+    const actionHtml = showAction
+        ? `<span class="l-action-body">*\u2060${formatInlineRichText(cleanAction)}\u2060*</span>`
+        : '';
+    const speechHtml = formatInlineRichText(display.speech || '');
+
+    const uiBody = buildLayoutInnerHtml(layoutId, {
+        avatarSrc,
+        noAvatar,
+        personaName: display.personaName || '伴生角色',
+        modeBadge: display.modeBadge || '',
+        emotionText,
+        squadTagHtml,
+        statusLeft,
+        actionsHtml,
+        innerHtml,
+        actionHtml,
+        speechHtml,
+        repliesHtml,
+        replyBoxHtml,
+        showInner,
+        showAction,
+    });
+
+    card.innerHTML = `
+        <div class="lilith-chat-ui ${personaClass} ${layoutCssClass}${noAvatar ? ' sw-no-avatar' : ''}" style="--l-scale:${scaleFactor.toFixed(2)}; --sw-av-size:${effectiveAvPx}px; ${accentVars}">
+            ${uiBody}
         </div>
     `;
 
     const avatarEl = card.querySelector('.lilith-chat-avatar');
-    if (avatarEl && typeof Image !== 'undefined') {
+    if (avatarEl && typeof Image !== 'undefined' && !String(avatarSrc).startsWith('data:')) {
         const probe = new Image();
         probe.onerror = () => { avatarEl.style.backgroundImage = `url('${fallbackUrl}')`; };
         probe.src = avatarSrc;
     }
 
-    // Reply box toggle & submission
+    if (renderOptions.previewOnly) {
+        return card;
+    }
+
+    // Reply box toggle & non-destructive async submission (keeps typed text if reply fails/blocked)
     const replyBtn = card.querySelector('.l-cc-reply');
     const replyBox = card.querySelector('.l-cc-reply-box');
     const replyInput = card.querySelector('.l-cc-reply-input');
@@ -1009,14 +1464,28 @@ function buildCommentCardElement(comment, mesId, callbacks = {}) {
         });
     }
 
-    const submitInlineReply = () => {
+    const submitInlineReply = async () => {
         const val = (replyInput?.value || '').trim();
-        if (!val) return;
-        replyInput.value = '';
-        replyBox.style.display = 'none';
-        card.querySelector('.lilith-chat-ui')?.classList.add('is-loading');
-        if (typeof callbacks.onReply === 'function') {
-            callbacks.onReply(mesId, display.id, val);
+        if (!val || replySend?.disabled) return;
+        const uiEl = card.querySelector('.lilith-chat-ui');
+        if (replySend) replySend.disabled = true;
+        uiEl?.classList.add('is-loading');
+        try {
+            const res = typeof callbacks.onReply === 'function'
+                ? await callbacks.onReply(mesId, display.id, val)
+                : null;
+            if (res) {
+                replyInput.value = '';
+                replyBox.style.display = 'none';
+            } else {
+                uiEl?.classList.remove('is-loading');
+                replyInput?.focus();
+            }
+        } catch {
+            uiEl?.classList.remove('is-loading');
+            replyInput?.focus();
+        } finally {
+            if (replySend) replySend.disabled = false;
         }
     };
 
@@ -1183,6 +1652,7 @@ function convertLegacyLilithInDom(mesTextEl, mesId) {
 }
 
 export const CommentRenderer = {
+    buildCard: buildCommentCardElement,
     callbacks: {
         onTriggerFloor: null,
         onRefreshComment: null,
