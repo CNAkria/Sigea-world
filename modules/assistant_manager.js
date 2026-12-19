@@ -82,6 +82,7 @@ export const assistantManager = {
     heartbeatTimer: null,
     heartbeatCounter: 0,
     lastActivityTime: Date.now(),
+    lastCortexBubbleTime: 0,
     isIdleTriggered: false,
     activityAbortController: null,
     floorInFlight: new Set(),
@@ -391,7 +392,7 @@ export const assistantManager = {
         const injectSt = userState.injectSTContext !== false;
         const stChatContext = injectSt && contextLimit > 0 ? getPurifiedChatContext(contextLimit, userState) : [];
         const sceneAnchors = injectSt ? extractSceneAnchors(stChatContext) : '';
-        const innerWorldSummary = userState.injectDashboard ? InnerWorldManager.getSummaryContext() : '';
+        const innerWorldSummary = InnerWorldManager.getSummaryContext();
         const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
         const theaterContext = getEffectiveTheaterContext(persona?.id);
 
@@ -990,9 +991,16 @@ export const assistantManager = {
         return null;
     },
 
-    // --- Tactical Toolbox (restored kink 3-lines, 80-floor XP report, FP setvar hack) ---
-    async runTool(rawToolName, customInput = '') {
-        await loadSigeaSeed();
+    // --- Tactical Toolbox (3-mode style switcher: auto / lilith_orig / narrative) ---
+    resolveEffectiveToolboxStyle(persona = null) {
+        const mode = userState.toolboxStyleMode || 'auto';
+        if (mode === 'lilith_orig') return 'lilith_orig';
+        if (mode === 'narrative') return 'narrative';
+        const p = persona || getActivePersona();
+        return p?.source === 'lilith' ? 'lilith_orig' : 'narrative';
+    },
+
+    getToolboxPromptSpec(rawToolName, persona, userPersona, customInput = '') {
         const TOOL_ALIASES = {
             '替你回复': '替我回复',
             '催眠洗脑': '催眠暗示指令',
@@ -1001,69 +1009,140 @@ export const assistantManager = {
             '人物深度剖析': '深度性癖与表现体检报告',
         };
         const toolName = TOOL_ALIASES[rawToolName] || rawToolName;
-        const persona = getActivePersona();
-        const userPersona = getUserPersona();
+        const effectiveStyle = this.resolveEffectiveToolboxStyle(persona);
+        const isOrig = effectiveStyle === 'lilith_orig';
+        const pName = persona?.name || '莉莉丝';
+        const uName = userPersona?.name || '用户';
+
         let customTaskSystem = '';
         let userPrompt = '';
         let isOptionCards = false;
         let contextLimit = 8;
 
         if (toolName === '局势嘲讽') {
-            customTaskSystem = `以「${persona.name}」的口吻，对当前剧情局势和 ${userPersona.name} 的表现做一段辛辣、带个人情绪的点评（120–220 字）。只输出点评正文。`;
+            customTaskSystem = isOrig
+                ? `你是恶魔系第四面墙观察者「${pName}」。对当前剧情局势和 ${uName} 的拙劣表现进行毫不留情的毒舌嘲讽与辛辣锐评（120–220 字，二次元中文口语，带嘲笑与恶趣味，不讲客套）。只输出点评正文。`
+                : `以「${pName}」的口吻，对当前剧情局势和 ${uName} 的表现做一段辛辣、带个人情绪的点评（120–220 字）。只输出点评正文。`;
             userPrompt = '请点评最近的局势与玩家表现。';
         } else if (toolName === '找茬模式') {
-            customTaskSystem = `以「${persona.name}」的口吻，挑出最近剧情里的逻辑漏洞、前后矛盾或角色的蠢操作，逐条吐槽（3–5 条，每条一句话）。`;
+            customTaskSystem = isOrig
+                ? `以「${pName}」的毒舌恶魔口吻，精准揪出最近剧情里的逻辑硬伤、角色降智操作或 ${uName} 的蠢举动，逐条无情嘲笑（3–5 条，每条一句话，二次元毒舌口语）。`
+                : `以「${pName}」的口吻，挑出最近剧情里的逻辑漏洞、前后矛盾或角色的蠢操作，逐条吐槽（3–5 条，每条一句话）。`;
             userPrompt = '请找出最近剧情的破绽。';
         } else if (toolName === '性癖羞辱') {
-            customTaskSystem = `以「${persona.name}」的口吻，根据近期剧情里 ${userPersona.name} 反复表现出的偏好和口味，犀利地调侃他（100–200 字），保持角色人设。`;
+            customTaskSystem = isOrig
+                ? `以「${pName}」的色孽魅魔/恶魔口吻，结合近期剧情里 ${uName} 暴露出的下流癖好、关注部位与xp倾向，对他进行露骨、辛辣又带色气挑逗的性癖羞辱（110–220 字，二次元中文口语）。`
+                : `以「${pName}」的口吻，根据近期剧情里 ${uName} 反复表现出的偏好和口味，犀利地调侃他（100–200 字），保持角色人设。`;
             userPrompt = '请调侃玩家在剧情中暴露的偏好。';
         } else if (toolName === '替我回复') {
             isOptionCards = true;
-            customTaskSystem = `你是西吉亚现代自然叙事编剧助手。请结合当前玩家人设「${userPersona.name}」与上方近期剧情，以玩家第一人称视角（我）生成 3 条可直接发送给酒馆的候选回复。
+            if (isOrig) {
+                customTaskSystem = `你是原版莉莉丝恶魔战术代打助手。请结合当前玩家「${uName}」与上方近期剧情，以玩家第一人称视角（我）生成 3 条风格极端鲜明、可直接发送给酒馆的候选回复（每条 45–120 字，二次元鲜活中文口语 + 动作描写）。
+严格按以下 3 行输出：
+1. [高情商/魅惑] （极致撩人、高情商反杀、色气控场拉满的最佳回复）
+2. [屑/恶趣味] （恶魔式嘴欠、坏心眼捉弄、搞心态整活的屑回复）
+3. [直球/发情] （彻底放弃矜持、露骨直球发情、欲望拉满的猛攻回复）`;
+            } else {
+                customTaskSystem = `你是西吉亚现代自然叙事编剧助手。请结合当前玩家人设「${uName}」与上方近期剧情，以玩家第一人称视角（我）生成 3 条可直接发送给酒馆的候选回复。
 要求：自然贴合现代书面与口语叙事质感，严禁红楼古风套词、修仙网文词与具象套路比喻；每条 45–120 字，动作神态与台词自然交织。
 严格按以下 3 行输出：
 1. [上策] （高情商 / 精准控场 / 张力拉满的最佳回复）
 2. [中策] （稳健自然 / 顺势推进的常规回复）
 3. [下策] （大胆挑衅 / 刻意拱火 / 戏剧反转的冒险回复）`;
+            }
             userPrompt = '请结合当前剧情和玩家人设，生成三条候选输入。';
         } else if (toolName === '潜台词与盲区透视') {
-            customTaskSystem = `请严格以当前伴生角色「${persona.name}」的口吻与洞察视角，对刚才场上出场的 NPC 或对手做一次辛辣、精准的【潜台词与盲区透视】。
+            customTaskSystem = isOrig
+                ? `以「${pName}」的恶魔毒舌透视眼，直接扒光刚才场上角色的虚伪面具与潜台词：
+- 【内心那点肮脏算盘】：拆穿对方表面台词背后的真实意图与虚张声势
+- 【软肋与发情开关】：点出对方此刻最容易被拿捏、破防或失控的弱点
+- 【恶魔指点】：给 ${uName} 一句直击要害、带点坏心眼的应对建议`
+                : `请严格以当前伴生角色「${pName}」的口吻与洞察视角，对刚才场上出场的 NPC 或对手做一次辛辣、精准的【潜台词与盲区透视】。
 结构：
 - 【言外之意】：拆穿对方表面台词背后的真实意图、虚张声势或防御机制
 - 【情绪与破绽】：点出对方此刻未说出口的顾虑、软肋或情绪波动点
-- 【我的建议】：给 ${userPersona.name} 一句贴合你人设风格的应对提示`;
+- 【我的建议】：给 ${uName} 一句贴合你人设风格的应对提示`;
             userPrompt = '请分析最近一两楼中在场角色的潜台词、真实动机与玩家可能忽略的盲区。';
         } else if (toolName === '恶作剧推演') {
             isOptionCards = true;
-            customTaskSystem = `以玩家「${userPersona.name}」的第一人称行动视角，基于当前局势推演 3 条风格反差极强的下一步行动指令（每条 50–130 字，可直接作为输入发给酒馆推进剧情，禁止说教与古风套词）：
+            if (isOrig) {
+                customTaskSystem = `以玩家「${uName}」的第一人称（我）视角，基于当前剧情给出 3 条原版莉莉丝风格的恶作剧推进路线（每条 50–130 字，可直接发给酒馆推进剧情）：
+严格按以下 3 行输出：
+1. [作死/R18] （极端踩线、色胆包天、直接点燃R18修罗场的作死险招）
+2. [正常] （一本正经、无聊但稳妥的常规推进）
+3. [变态] （彻底释放XP、恶趣味爆棚、让人脸红破防的变态玩法）`;
+            } else {
+                customTaskSystem = `以玩家「${uName}」的第一人称行动视角，基于当前局势推演 3 条风格反差极强的下一步行动指令（每条 50–130 字，可直接作为输入发给酒馆推进剧情，禁止说教与古风套词）：
 严格按以下 3 行输出：
 1. [作死 / 越界R18] （大胆挑衅、踩线升温、直接把张力拉爆的险招）
 2. [稳健推进] （顺势控场、自然推进剧情与关系的扎实选择）
 3. [恶趣味 / 癖好拉满] （坏心眼捉弄、精准戳中对方反差或癖好的恶趣味玩法）`;
+            }
             userPrompt = '请基于近期剧情生成三条鲜明对比的行动路线。';
         } else if (toolName === '强制福利事件') {
             isOptionCards = true;
-            customTaskSystem = `请以玩家「${userPersona.name}」第一人称视角，顺着当前场景与在场成年角色自然触发一段高张力、具象细腻的亲密/福利意外桥段（140–260 字，可直接填入输入框推进剧情）。严禁使用古风艳情套词与说教，直接输出剧情正文。`;
+            if (isOrig) {
+                customTaskSystem = `你是原版莉莉丝恶魔福利触发器。请以玩家「${uName}」的第一人称（我）视角，顺着当前场景与在场成年角色，直接制造一段恶魔式 R18 恶搞幸运色狼福利事件（如衣扣崩裂爆衣、脚滑精准摔进对方怀里贴身紧压、液体泼湿贴肉透光、密闭角落失衡壁咚等具象火辣桥段，150–280 字）。
+约束：不提供选项，直接写出完整可发送给酒馆的中文第一人称剧情段落，画面感与色气张力拉满。`;
+            } else {
+                customTaskSystem = `请以玩家「${uName}」第一人称视角，顺着当前场景与在场成年角色自然触发一段高张力、具象细腻的亲密/福利意外桥段（140–260 字，可直接填入输入框推进剧情）。严禁使用古风艳情套词与说教，直接输出剧情正文。`;
+            }
             userPrompt = '请顺应当前场景直接写出一段可发送的剧情推进文本。';
         } else if (toolName === '催眠暗示指令') {
-            if (!customInput.trim()) return { type: 'cancelled' };
+            if (!customInput.trim()) return { cancelled: true, toolName, effectiveStyle };
             customTaskSystem = '你是 SillyTavern 指令转换器。将用户的剧情微调/暗示意图转为一条精炼、可直接生效的 [System Note: ...] 隐藏导演指令（中文或双语），只输出这一条 [System Note: ...] 本身，不要加代码块或多余解释。';
             userPrompt = `意图：${customInput.trim()}`;
         } else if (toolName === '深度性癖与表现体检报告') {
             contextLimit = 80;
-            const serial = `SG-${String(Math.floor(1000 + Math.random() * 9000))}`;
-            customTaskSystem = `请严格保持「${persona.name}」的性格、观察视角与说话口吻，深度扫描上方所有已挂载的历史剧情记录，为 ${userPersona.name} 出具一份犀利、带私人情绪的【深度性癖与表现体检报告】。
+            if (isOrig) {
+                const serial = `Loser-${String(Math.floor(100 + Math.random() * 900))}`;
+                customTaskSystem = `请以「${pName}」的恶魔毒舌观察者口吻，深度翻查上方全部历史聊天记录，为 ${uName} 出具一份毫不留情、带性癖纯度打分与盖章评级的【废物体检报告】。
+严格按以下栏目输出：
+【📋 雄性生物观察与废物体检报告】
+> 编号：${serial}
+> 观察对象：${uName}
+> 性癖 XP 鉴定：（精准罗列他在历史记录里暴露出的核心 XP 与癖好）
+> 性癖纯度评分：（给出 0~100 分的具体纯度打分，例如 94/100，并附一行辛辣判词）
+> 智商与操盘水平：（毒舌嘲讽他在近期剧情里的憨批或色令智昏操作）
+> 危险等级：（如 S 级变态 / A 级发情生物 / 废柴杂鱼）
+> 盖章认证：【（四到八字恶魔盖章结论，如：不可救药的纯血色批 / 认证废柴杂鱼）】
+> ${pName}的最终评价：（以角色原声毒舌收尾点评）`;
+            } else {
+                const serial = `SG-${String(Math.floor(1000 + Math.random() * 9000))}`;
+                customTaskSystem = `请严格保持「${pName}」的性格、观察视角与说话口吻，深度扫描上方所有已挂载的历史剧情记录，为 ${uName} 出具一份犀利、带私人情绪的【深度性癖与表现体检报告】。
 严格包含以下固定栏目：
 【📋 深度性癖与表现体检报告 · 编号 ${serial}】
-- **观察对象**：${userPersona.name}
+- **观察对象**：${uName}
 - **嗜好暴露度**：（结合历史记录中反复出现的交互偏好、关注部位、关系张力给出精准侧写与百分比）
 - **惯用套路拆穿**：（点破他最常用来试探、掌控或推拉对方的招数）
 - **高危破绽**：（指出最容易让他失控、动摇或被反向拿捏的软肋）
-- **伴生私密评语**：（以「${persona.name}」的真实口吻收尾点评）`;
+- **伴生私密评语**：（以「${pName}」的真实口吻收尾点评）`;
+            }
             userPrompt = '请深度扫描最近历史剧情记录，输出完整的编号体检报告。';
         } else {
             return null;
         }
+
+        return {
+            toolName,
+            effectiveStyle,
+            customTaskSystem,
+            userPrompt,
+            isOptionCards,
+            contextLimit,
+            cancelled: false,
+        };
+    },
+
+    async runTool(rawToolName, customInput = '') {
+        await loadSigeaSeed();
+        const persona = getActivePersona();
+        const userPersona = getUserPersona();
+        const spec = this.getToolboxPromptSpec(rawToolName, persona, userPersona, customInput);
+        if (!spec) return null;
+        if (spec.cancelled) return { type: 'cancelled' };
+
+        const { toolName, effectiveStyle, customTaskSystem, userPrompt, isOptionCards, contextLimit } = spec;
 
         const reply = await this.callRawTaskPrompt(userPrompt, {
             taskType: 'tool',
@@ -1074,7 +1153,7 @@ export const assistantManager = {
         if (toolName === '催眠暗示指令') {
             const cleanNote = reply.replace(/```[\s\S]*?```/g, s => s.replace(/```[a-z]*\n?|```/g, '')).trim();
             this.sendToSillyTavern(`${cleanNote}\n`, false);
-            return { type: 'note', text: cleanNote };
+            return { type: 'note', text: cleanNote, effectiveStyle };
         }
 
         if (isOptionCards) {
@@ -1082,7 +1161,8 @@ export const assistantManager = {
                 return {
                     type: 'options',
                     toolName,
-                    items: [{ tag: '剧情推进', content: reply.trim(), cost: 0 }],
+                    effectiveStyle,
+                    items: [{ tag: effectiveStyle === 'lilith_orig' ? '恶魔福利事件' : '剧情推进', content: reply.trim(), cost: 0 }],
                 };
             }
             const lines = reply.split(/\r?\n/).map(l => l.trim()).filter(l => /^(?:\d+[\.\、\)]|\[)/.test(l));
@@ -1092,16 +1172,16 @@ export const assistantManager = {
                 const content = m ? m[2].trim() : line.replace(/^\d+[\.\、\)]\s*/, '').trim();
                 let cost = 0;
                 if (toolName === '替我回复') {
-                    if (tag.includes('上策')) cost = -50;
-                    else if (tag.includes('中策')) cost = -25;
-                    else if (tag.includes('下策')) cost = 10;
+                    if (/上策|高情商|魅惑/.test(tag)) cost = -50;
+                    else if (/中策|屑|恶趣味/.test(tag)) cost = -25;
+                    else if (/下策|直球|发情/.test(tag)) cost = 10;
                 }
                 return { tag, content, cost };
             });
-            return { type: 'options', toolName, items };
+            return { type: 'options', toolName, effectiveStyle, items };
         }
 
-        return { type: 'report', toolName, text: reply.trim() };
+        return { type: 'report', toolName, effectiveStyle, text: reply.trim() };
     },
 
     // --- Unobtrusive Dynamic Cortex Pool (🧠 大脑皮层 — default OFF, visible-only, non-intrusive) ---
@@ -1179,16 +1259,16 @@ export const assistantManager = {
         const persona = getActivePersona();
         const allowPool = forcePreview || userState.enableDynamicPool === true;
 
-        // 18% chance of lucky_money (+15~50 FP) — delivered exclusively via floating manga bubble (never native toastr)
+        // 18% chance of lucky_money (+10~60 FP) — delivered exclusively via floating manga bubble (never native toastr)
         if (allowPool && !forcePreview && Math.random() < 0.18) {
-            const gain = 15 + Math.floor(Math.random() * 36);
+            const gain = 10 + Math.floor(Math.random() * 51);
             userState.fatePoints = (Number(userState.fatePoints) || 0) + gain;
             saveState();
             this.ui?.updateFP?.(userState.fatePoints);
             this.ui?.showStatusChange?.(`+${gain} FP`, '#ffd700');
             this.ui?.showHeaderStatFloat?.(0, 0, `+${gain} FP`);
             this.ui?.showBubble?.(`[突发事件]\n顺手替你拾到了一笔零碎命运点数（+${gain} FP）`, '#ffd700', 'special-event');
-            return;
+            return { type: 'lucky_money', gain };
         }
 
         const poolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
@@ -1217,10 +1297,15 @@ export const assistantManager = {
                         );
                     }
                     this.ui?.showBubble?.(`[突发事件]\n${pick.text}`, '#bd00ff', 'special-event');
-                } else {
-                    this.ui?.showBubble?.(pick.text);
+                    return { type: 'event', text: pick.text };
                 }
-                return;
+                if (!forcePreview && poolItems.length > 1) {
+                    userState.dynamicPool.items.splice(pickIdx, 1);
+                    saveState();
+                    this.ui?.renderCortexSnapshot?.();
+                }
+                this.ui?.showBubble?.(pick.text);
+                return { type: 'dialogue', text: pick.text };
             }
         }
 
@@ -1237,7 +1322,9 @@ export const assistantManager = {
             } else {
                 this.ui?.showBubble?.(line);
             }
+            return { type: 'idle', text: line };
         }
+        return null;
     },
 
     // --- Fate Points Gacha ---
@@ -1339,33 +1426,75 @@ export const assistantManager = {
         this.resumeHeartbeatTimer();
     },
 
+    /**
+     * Single heartbeat tick evaluator (exposed for deterministic unit testing).
+     * Supports normal reading/chatting periodic low-probability peeking bubbles with 180s cooldown
+     * when enableDynamicPool === true, document.visibilityState === 'visible', and !isBusy.
+     */
+    evaluateHeartbeatTick({ now = Date.now(), randomVal = null } = {}) {
+        const isVisible = typeof document === 'undefined'
+            ? true
+            : (!document.hidden && (document.visibilityState === undefined || document.visibilityState === 'visible'));
+        if (!isVisible) return 'hidden';
+        if (this.ui?.isLocked) return 'locked';
+        this.heartbeatCounter += 1;
+
+        // 1. Optional Dynamic Cortex Pool refresh (visible + enabled + not busy)
+        if (userState.enableDynamicPool === true && !this.isBusy && !this.dynamicPoolInFlight) {
+            const intervalMs = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60 * 1000;
+            const lastGen = Number(userState.dynamicPool?.lastGenerated) || 0;
+            if (now - lastGen >= intervalMs) {
+                this.generateDynamicPool({ force: false }).catch(() => {});
+            }
+        }
+
+        const hasOpenBubble = typeof document !== 'undefined' && Boolean(document.getElementById('lilith-bubble-cn'));
+        const cooldownMs = 180000; // 180s cooldown between proactive cortex bubbles
+
+        // 2. Active reading/chatting low-probability peeking bubble + lucky 10~60 FP pickup (no idle lock needed)
+        if (
+            userState.enableDynamicPool === true &&
+            !this.isBusy &&
+            !hasOpenBubble &&
+            (now - this.lastCortexBubbleTime >= cooldownMs)
+        ) {
+            const intervalSec = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60;
+            const totalChecks = Math.max(12, intervalSec / 10);
+            const targetCount = Math.max(2, Math.min(6, Number(userState.dynamicPoolCount) || 3));
+            const chanceFactor = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80)) / 100;
+            const perTickChance = Math.min(0.35, Math.max(0.015, (targetCount / totalChecks) * chanceFactor * 2.2));
+            const roll = randomVal !== null ? randomVal : Math.random();
+            if (chanceFactor > 0 && roll < perTickChance) {
+                this.lastCortexBubbleTime = now;
+                this.triggerGentleCortexEvent();
+                return 'reading_bubble';
+            }
+        }
+
+        // 3. Idle fallback trigger (3+ minutes without interaction)
+        const idleMs = now - this.lastActivityTime;
+        if (idleMs > 180000 && !this.isIdleTriggered && !hasOpenBubble) {
+            this.isIdleTriggered = true;
+            const chance = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80));
+            const roll = randomVal !== null ? randomVal * 100 : Math.random() * 100;
+            if (userState.enableDynamicPool === true && roll < chance) {
+                this.lastCortexBubbleTime = now;
+                this.triggerGentleCortexEvent();
+                return 'idle_bubble';
+            } else if (!userState.hideAvatar) {
+                this.lastCortexBubbleTime = now;
+                this.triggerGentleCortexEvent();
+                return 'idle_orb_bubble';
+            }
+        }
+        return 'noop';
+    },
+
     resumeHeartbeatTimer() {
         if (this.heartbeatTimer) return;
         if (typeof document !== 'undefined' && document.hidden) return;
         this.heartbeatTimer = setInterval(() => {
-            if (typeof document !== 'undefined' && document.hidden) return;
-            if (this.ui?.isLocked) return;
-            this.heartbeatCounter += 1;
-
-            // Optional Dynamic Cortex Pool refresh (strictly visible + enabled + idle)
-            if (userState.enableDynamicPool === true && !this.isBusy && !this.dynamicPoolInFlight) {
-                const intervalMs = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60 * 1000;
-                const lastGen = Number(userState.dynamicPool?.lastGenerated) || 0;
-                if (Date.now() - lastGen >= intervalMs) {
-                    this.generateDynamicPool({ force: false }).catch(() => {});
-                }
-            }
-
-            const idleMs = Date.now() - this.lastActivityTime;
-            if (idleMs > 180000 && !this.isIdleTriggered) {
-                this.isIdleTriggered = true;
-                const chance = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80));
-                if (userState.enableDynamicPool === true && Math.random() * 100 < chance) {
-                    this.triggerGentleCortexEvent();
-                } else if (!userState.hideAvatar) {
-                    this.triggerGentleCortexEvent();
-                }
-            }
+            this.evaluateHeartbeatTick();
         }, 10000);
     },
 

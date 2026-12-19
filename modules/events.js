@@ -114,7 +114,7 @@ export const EventManager = {
             const lastMsg = chat[lastIdx];
             if (!lastMsg) return;
 
-            if ((userState.entityEnabled === true || userState.captureStoryStatTags === true) && lastMsg.mes) {
+            if (((userState.entityEnabled === true && userState.entityAllowMainQuestTags === true) || userState.captureStoryStatTags === true) && lastMsg.mes) {
                 await EntityManager.processTags(lastMsg.mes, lastIdx).catch(() => {});
             }
 

@@ -1,8 +1,22 @@
-// modules/inner_world_manager.js — Void Core / ACU dashboard (original layout, inline editors)
+// modules/inner_world_manager.js — Void Core / ACU dashboard (v3.0.0: 7 skins, centered ACCESS_CONSOLE glassmorphism modal & decoupled AI/UI toggles)
 import { userState, saveState, getSTContext } from './storage.js';
-import { FALLBACK_AVATAR, resolveAssetUrl } from './config.js';
+import { FALLBACK_AVATAR, DASHBOARD_STYLES, resolveAssetUrl } from './config.js';
 
 const getUI = () => (typeof window !== 'undefined' ? window.SigeaWorld?.UIManager : null);
+
+function buildStyleDotsHtml(styleMode) {
+    return Object.entries(DASHBOARD_STYLES)
+        .map(([key, meta]) => `<div class="style-dot ${styleMode === key ? 'active' : ''}" data-style="${key}" title="${meta.label}" style="background:${meta.dot};"></div>`)
+        .join('');
+}
+
+function getPointerCoords(e) {
+    const pt = e?.touches?.[0] || e?.changedTouches?.[0] || e || {};
+    return {
+        x: Number.isFinite(pt.clientX) ? pt.clientX : Math.round((typeof window !== 'undefined' ? window.innerWidth : 394) / 2),
+        y: Number.isFinite(pt.clientY) ? pt.clientY : Math.round((typeof window !== 'undefined' ? window.innerHeight : 853) / 2),
+    };
+}
 
 /**
  * 里世界管理器 (Inner World Manager)
@@ -176,12 +190,9 @@ export const InnerWorldManager = {
                         </div>
                     </div>
                     
-                    <!-- 样式快捷切换 (4套官方皮肤) -->
+                    <!-- 样式快捷切换 (7套全量皮肤) -->
                     <div class="dash-style-switcher">
-                        <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝暗霓虹" style="background:var(--l-main);"></div>
-                        <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="古卷羊皮" style="background:#b07b42;"></div>
-                        <div class="style-dot ${styleMode === 'scifi' ? 'active' : ''}" data-style="scifi" title="赛博星舰终端" style="background:#00f3ff;"></div>
-                        <div class="style-dot ${styleMode === 'minimal' ? 'active' : ''}" data-style="minimal" title="极简暗灰" style="background:#94a3b8;"></div>
+                        ${buildStyleDotsHtml(styleMode)}
                     </div>
                 </div>
                 
@@ -220,9 +231,13 @@ export const InnerWorldManager = {
                         <h3 style="margin:0; color:var(--l-main); font-size:16px; text-transform:uppercase; letter-spacing:1px;">LILITH · 虚空最核心 (THE_CORE)</h3>
                         <div class="toggle-container" style="display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:4px;">
                             <small style="color:var(--l-cyan); opacity:0.8; font-family: 'Share Tech Mono', monospace;">链路状态: ${externalData ? '同步稳定' : '离线状态'}</small>
-                            <div class="toggle-item" title="控制聊天区域下方是否显示虚空核心看板" style="display:flex; align-items:center; border:1px solid rgba(255,0,85,0.2); border-radius:3px; padding:1px 6px; background:rgba(255,0,85,0.05); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-inject-dash'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
+                            <div class="toggle-item" title="检测到 AutoCardUpdaterAPI 时，后台将数据库摘要喂给伴生 AI 防穿帮" style="display:flex; align-items:center; border:1px solid rgba(52,211,153,0.3); border-radius:3px; padding:1px 6px; background:rgba(52,211,153,0.08); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-feed-ai'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
+                                <input type="checkbox" id="cfg-inner-feed-ai" ${userState.feedAcuSummaryToAi !== false ? 'checked' : ''} style="width:10px; height:10px; margin:0 4px 0 0; cursor:pointer;" onclick="event.stopPropagation();"> 
+                                <span style="font-size:9px; color:#34d399; font-weight:bold; white-space:nowrap; letter-spacing:0.5px;">伴生读库摘要</span>
+                            </div>
+                            <div class="toggle-item" title="控制聊天最新楼底部是否挂载可视化 HTML 看板" style="display:flex; align-items:center; border:1px solid rgba(255,0,85,0.25); border-radius:3px; padding:1px 6px; background:rgba(255,0,85,0.05); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-inject-dash'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
                                 <input type="checkbox" id="cfg-inner-inject-dash" ${userState.injectDashboard ? 'checked' : ''} style="width:10px; height:10px; margin:0 4px 0 0; cursor:pointer;" onclick="event.stopPropagation();"> 
-                                <span style="font-size:9px; color:var(--l-main); font-weight:bold; white-space:nowrap; letter-spacing:0.5px;">核心链路注入</span>
+                                <span style="font-size:9px; color:var(--l-main); font-weight:bold; white-space:nowrap; letter-spacing:0.5px;">底栏挂载看板</span>
                             </div>
                             <!-- [新增] 一致性检测开关 -->
                             <div class="toggle-item" title="监测不同表格间的数据关联是否正确" style="display:flex; align-items:center; border:1px solid rgba(0,243,255,0.2); border-radius:3px; padding:1px 6px; background:rgba(0,243,255,0.05); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-consistency-check'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
@@ -496,10 +511,7 @@ export const InnerWorldManager = {
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:8px;">
                 <span style="font-size:10px; color:#666; font-family:'Share Tech Mono';">VIEW_THEME: ${styleMode.toUpperCase()}</span>
                 <div class="dash-style-switcher">
-                    <div class="style-dot ${styleMode === 'modern' ? 'active' : ''}" data-style="modern" title="莉莉丝暗霓虹" style="background:var(--l-main);"></div>
-                    <div class="style-dot ${styleMode === 'parchment' ? 'active' : ''}" data-style="parchment" title="古卷羊皮" style="background:#b07b42;"></div>
-                    <div class="style-dot ${styleMode === 'scifi' ? 'active' : ''}" data-style="scifi" title="赛博星舰终端" style="background:#00f3ff;"></div>
-                    <div class="style-dot ${styleMode === 'minimal' ? 'active' : ''}" data-style="minimal" title="极简暗灰" style="background:#94a3b8;"></div>
+                    ${buildStyleDotsHtml(styleMode)}
                 </div>
             </div>
         ` : '';
@@ -607,6 +619,22 @@ export const InnerWorldManager = {
                     this.isDashCollapsed = !this.isDashCollapsed;
                     this.renderDashboardOnly(container, showBubbleMethod, showStatusMethod);
                 });
+            });
+        }
+
+        // 2.0 后台向伴生 AI 注入数据库摘要独立开关
+        const innerFeedAi = container.querySelector('#cfg-inner-feed-ai');
+        if (innerFeedAi) {
+            innerFeedAi.addEventListener('change', () => {
+                userState.feedAcuSummaryToAi = innerFeedAi.checked;
+                saveState();
+                getUI()?.syncSettingsDrawerValues?.();
+                const cfgCb = document.getElementById('cfg-feed-acu-ai');
+                if (cfgCb) cfgCb.checked = userState.feedAcuSummaryToAi;
+                showStatusMethod?.(
+                    userState.feedAcuSummaryToAi ? '已开启伴生 AI 读取 ACU 摘要' : '已关闭伴生 AI 读取 ACU 摘要',
+                    userState.feedAcuSummaryToAi ? '#34d399' : '#888'
+                );
             });
         }
 
@@ -799,57 +827,78 @@ export const InnerWorldManager = {
         });
     },
 
-    /**
-     * Inline editor host: renders inside #lilith-inner-world scroll area (no overlay popups).
-     */
-    getInlineHost() {
-        const area = document.querySelector('#lilith-inner-world .inner-scroll-area')
-            || document.querySelector('.inner-world-container .inner-scroll-area');
-        if (!area) return null;
-        let host = area.querySelector('.sw-iw-inline-editor');
-        if (!host) {
-            host = document.createElement('div');
-            host.className = 'sw-iw-inline-editor';
-            area.insertBefore(host, area.firstChild);
-        }
-        area.scrollTop = 0;
-        return host;
-    },
-
-    closeInline() {
-        document.querySelectorAll('.sw-iw-inline-editor').forEach(el => el.remove());
-    },
-
     rerenderAll(showStatusMethod) {
         const container = document.getElementById('lilith-inner-world');
         if (container) this.render(container, null, showStatusMethod);
         getUI()?.injectEmbeddedDashboard?.();
     },
 
+    closeOverlays() {
+        document.querySelectorAll('.inner-action-menu-overlay, .inner-data-popup-overlay').forEach(el => el.remove());
+    },
+
+    /**
+     * Restored original floating action menu with mobile Luker viewport boundary clamping.
+     */
     showActionMenu(e, tableId, rowIndex, colIndex, title, value, showStatusMethod) {
-        const host = this.getInlineHost();
-        if (!host) {
-            this.showEditDialog(tableId, rowIndex, colIndex, title, value, showStatusMethod);
-            return;
-        }
+        document.querySelectorAll('.inner-action-menu-overlay').forEach(el => el.remove());
+
         const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        host.innerHTML = `
-            <div style="font-size:10px; color:var(--l-main); margin-bottom:6px; font-weight:bold;">节点 ${esc(tableId)}_R${rowIndex} · ${esc(title)}</div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
-                <button class="tool-btn" data-act="edit">✏️ 编辑内容</button>
-                <button class="tool-btn" data-act="card">🧾 整体编辑</button>
-                <button class="tool-btn" data-act="insert">➕ 插入新行</button>
-                <button class="tool-btn" data-act="delete" style="border-color:#e74c3c; color:#e74c3c;">🗑️ 删除整行</button>
-                <button class="tool-btn" data-act="fill">📝 填入输入框</button>
-                <button class="tool-btn" data-act="close">收起</button>
+        const overlay = document.createElement('div');
+        overlay.className = 'inner-action-menu-overlay';
+        overlay.style.cssText = 'position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.22); z-index:2147483640; touch-action:manipulation;';
+
+        const menu = document.createElement('div');
+        menu.className = 'inner-action-menu';
+        menu.style.cssText = 'position:fixed; background:rgba(14,14,18,0.96); border:1px solid var(--l-main, #ff0055); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,0.85); z-index:2147483647; min-width:170px; max-width:min(220px, 86vw); padding:6px; animation:matrix-fade-in 0.12s ease; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); font-family:var(--l-font); touch-action:manipulation;';
+
+        const pt = getPointerCoords(e);
+        const winW = window.innerWidth || 394;
+        const winH = window.innerHeight || 853;
+        const left = Math.max(10, Math.min(winW - 190, pt.x + 6));
+        const top = Math.max(10, Math.min(winH - 235, pt.y + 6));
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+
+        menu.innerHTML = `
+            <div style="font-size:9px; color:#888; padding:5px 10px; border-bottom:1px solid #262630; margin-bottom:4px; text-transform:uppercase;">
+                Node: ${esc(tableId)}_R${rowIndex} · ${esc(title)}
+            </div>
+            <div class="menu-item" data-act="edit" style="padding:9px 12px; cursor:pointer; font-size:12px; color:#eee; display:flex; align-items:center; gap:10px;">
+                <i class="fa-solid fa-pen" style="width:14px; color:var(--l-cyan);"></i> 编辑内容
+            </div>
+            <div class="menu-item" data-act="card" style="padding:9px 12px; cursor:pointer; font-size:12px; color:#eee; display:flex; align-items:center; gap:10px;">
+                <i class="fa-solid fa-edit" style="width:14px; color:var(--l-main);"></i> 整体编辑
+            </div>
+            <div class="menu-item" data-act="insert" style="padding:9px 12px; cursor:pointer; font-size:12px; color:#eee; display:flex; align-items:center; gap:10px;">
+                <i class="fa-solid fa-plus" style="width:14px; color:#38bdf8;"></i> 插入新行
+            </div>
+            <div class="menu-item" data-act="delete" style="padding:9px 12px; cursor:pointer; font-size:12px; color:#f87171; display:flex; align-items:center; gap:10px; border-top:1px solid #262630;">
+                <i class="fa-solid fa-trash" style="width:14px;"></i> <span>删除整行</span>
+            </div>
+            <div class="menu-item" data-act="fill" style="padding:9px 12px; cursor:pointer; font-size:12px; color:#cbd5e1; display:flex; align-items:center; gap:10px; margin-top:4px; background:rgba(255,255,255,0.04);">
+                <i class="fa-solid fa-pen-nib" style="width:14px;"></i> 填入输入框
             </div>
         `;
-        host.querySelector('[data-act="close"]').onclick = () => this.closeInline();
-        host.querySelector('[data-act="edit"]').onclick = () => this.showEditDialog(tableId, rowIndex, colIndex, title, value, showStatusMethod);
-        host.querySelector('[data-act="card"]').onclick = () => this.showCardEditDialog(tableId, rowIndex, showStatusMethod);
-        host.querySelector('[data-act="insert"]').onclick = async () => {
+
+        overlay.appendChild(menu);
+        document.body.appendChild(overlay);
+
+        const closeMenu = () => overlay.remove();
+        overlay.onclick = closeMenu;
+        menu.onclick = (ev) => ev.stopPropagation();
+
+        menu.querySelector('[data-act="edit"]').onclick = () => {
+            closeMenu();
+            this.showEditDialog(tableId, rowIndex, colIndex, title, value, showStatusMethod);
+        };
+        menu.querySelector('[data-act="card"]').onclick = () => {
+            closeMenu();
+            this.showCardEditDialog(tableId, rowIndex, showStatusMethod);
+        };
+        menu.querySelector('[data-act="insert"]').onclick = async () => {
             const db = this.getExternalDB();
-            if (!db || !db[tableId]) return;
+            if (!db || !db[tableId]) { closeMenu(); return; }
             const sheet = db[tableId];
             const headers = sheet.content[0] || [];
             const headerLen = headers.length || 2;
@@ -860,14 +909,19 @@ export const InnerWorldManager = {
             await this.saveToDB(db);
             showStatusMethod?.('已插入新行', 'var(--l-cyan)');
             this.rerenderAll(showStatusMethod);
-            setTimeout(() => this.showCardEditDialog(tableId, rowIndex + 1, showStatusMethod), 200);
+            closeMenu();
+            setTimeout(() => this.showCardEditDialog(tableId, rowIndex + 1, showStatusMethod), 160);
         };
-        const delBtn = host.querySelector('[data-act="delete"]');
+        const delBtn = menu.querySelector('[data-act="delete"]');
         delBtn.onclick = async () => {
             if (!delBtn.classList.contains('sw-confirm-armed')) {
                 delBtn.classList.add('sw-confirm-armed');
-                delBtn.textContent = '再点一次确认删除';
-                setTimeout(() => { delBtn.classList.remove('sw-confirm-armed'); delBtn.textContent = '🗑️ 删除整行'; }, 3000);
+                const span = delBtn.querySelector('span');
+                if (span) span.textContent = '再点一次确认删除';
+                setTimeout(() => {
+                    delBtn.classList.remove('sw-confirm-armed');
+                    if (span) span.textContent = '删除整行';
+                }, 3000);
                 return;
             }
             const db = this.getExternalDB();
@@ -877,45 +931,75 @@ export const InnerWorldManager = {
                 showStatusMethod?.('目标节点已删除', '#e74c3c');
                 this.rerenderAll(showStatusMethod);
             }
+            closeMenu();
         };
-        host.querySelector('[data-act="fill"]').onclick = () => {
+        menu.querySelector('[data-act="fill"]').onclick = () => {
             const ta = document.getElementById('send_textarea');
             if (ta) {
                 ta.value = (ta.value || '') + (ta.value ? ' ' : '') + value;
                 ta.dispatchEvent(new Event('input', { bubbles: true }));
                 showStatusMethod?.('内容已填入输入框', 'var(--l-cyan)');
             }
-            this.closeInline();
+            closeMenu();
         };
     },
 
+    /**
+     * Restored original floating quick detail bubble with mobile Luker viewport clamping.
+     */
     showQuickBubble(e, tableId, rowIndex, colIndex, title, value, showStatusMethod) {
-        const host = this.getInlineHost();
+        document.querySelectorAll('.inner-action-menu-overlay').forEach(el => el.remove());
+
+        const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const db = this.getExternalDB();
         const table = db ? db[tableId] : null;
-        const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         let detailsHtml = `<div style="font-size:11px; color:#fff;">${esc(value)}</div>`;
         if (table && table.content[rowIndex + 1]) {
             const headers = table.content[0];
             detailsHtml = table.content[rowIndex + 1].map((cell, i) => {
                 if (i === 0 || !cell || cell === '0' || cell === '-' || cell === '数据未写入') return '';
                 return `<div style="margin-bottom:6px; border-bottom:1px solid rgba(255,255,255,0.05); padding-bottom:4px;"><div style="font-size:9px; color:#888; font-weight:bold;">${esc(headers[i] || 'ATTR_' + i)}</div><div style="font-size:11px; color:#fff; word-break:break-all;">${esc(cell)}</div></div>`;
-            }).join('');
+            }).join('') || detailsHtml;
         }
-        if (!host) { showStatusMethod?.(`${title}: ${value}`); return; }
-        host.innerHTML = `
-            <div style="font-size:10px; color:var(--l-main); margin-bottom:8px; font-weight:bold;">ℹ️ ${esc(title)}</div>
-            <div style="max-height:200px; overflow-y:auto;">${detailsHtml}</div>
-            <div style="display:flex; gap:5px; margin-top:6px;">
-                <button class="tool-btn" data-act="jump" style="flex:1;">前往表格</button>
-                <button class="tool-btn" data-act="close" style="flex:1;">收起</button>
+
+        const overlay = document.createElement('div');
+        overlay.className = 'inner-action-menu-overlay';
+        overlay.style.cssText = 'position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.2); z-index:2147483640; touch-action:manipulation;';
+
+        const bubble = document.createElement('div');
+        bubble.className = 'inner-quick-bubble';
+        const winW = window.innerWidth || 394;
+        const winH = window.innerHeight || 853;
+        const bW = Math.min(240, Math.max(190, winW - 24));
+        const pt = getPointerCoords(e);
+        const left = Math.max(10, Math.min(winW - bW - 10, pt.x + 8));
+        const top = Math.max(12, Math.min(winH - 280, pt.y + 8));
+        bubble.style.cssText = `position:fixed; left:${left}px; top:${top}px; width:${bW}px; background:rgba(10,10,14,0.96); border:1px solid var(--l-main, #ff0055); border-radius:10px; box-shadow:0 12px 34px rgba(0,0,0,0.85); padding:12px; z-index:2147483641; animation:matrix-pop 0.18s ease; backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); font-family:var(--l-font); max-height:min(320px, 70vh); overflow-y:auto; box-sizing:border-box;`;
+
+        bubble.innerHTML = `
+            <div style="font-size:10px; color:var(--l-main); margin-bottom:8px; font-weight:bold; border-bottom:1px solid rgba(255,0,85,0.4); padding-bottom:5px; display:flex; justify-content:space-between; align-items:center;">
+                <span><i class="fa-solid fa-circle-info"></i> NODE_DETAIL: ${esc(title)}</span>
+                <span data-act="close" style="cursor:pointer; font-size:14px; padding:0 4px;">×</span>
+            </div>
+            <div style="max-height:210px; overflow-y:auto;">${detailsHtml}</div>
+            <div style="display:flex; gap:6px; margin-top:10px;">
+                <button class="tool-btn" data-act="edit" style="flex:1; font-size:10px;">整体编辑</button>
+                <button class="tool-btn" data-act="jump" style="flex:1; font-size:10px;">前往表格</button>
             </div>`;
-        host.querySelector('[data-act="close"]').onclick = () => this.closeInline();
-        host.querySelector('[data-act="jump"]').onclick = () => { this.activeTableId = tableId; this.rerenderAll(showStatusMethod); };
+
+        overlay.appendChild(bubble);
+        document.body.appendChild(overlay);
+
+        const close = () => overlay.remove();
+        overlay.onclick = close;
+        bubble.onclick = (ev) => ev.stopPropagation();
+        bubble.querySelector('[data-act="close"]').onclick = close;
+        bubble.querySelector('[data-act="edit"]').onclick = () => { close(); this.showCardEditDialog(tableId, rowIndex, showStatusMethod); };
+        bubble.querySelector('[data-act="jump"]').onclick = () => { this.activeTableId = tableId; this.rerenderAll(showStatusMethod); close(); };
     },
 
     showEditDialog(tableId, rowIndex, colIndex, title, value, showStatusMethod) {
-        this.showDataPopup(`编辑属性: ${title}`, `<textarea id="edit-cell-content">${String(value ?? '').replace(/</g, '&lt;')}</textarea>`, showStatusMethod, async () => {
+        this.showDataPopup(`编辑属性: ${title}`, `<textarea id="edit-cell-content" style="width:100%; height:140px; background:#000; color:#fff; border:1px solid var(--l-cyan); padding:10px; font-size:12px; border-radius:4px; outline:none; font-family:inherit; box-sizing:border-box;">${String(value ?? '').replace(/</g, '&lt;')}</textarea>`, showStatusMethod, async () => {
             const newVal = document.getElementById('edit-cell-content')?.value ?? '';
             const db = this.getExternalDB();
             if (db && db[tableId] && db[tableId].content[rowIndex + 1]) {
@@ -938,10 +1022,10 @@ export const InnerWorldManager = {
             if (i === 0) return '';
             const h = String(headers[i] || '');
             if (junk.some(k => h.toLowerCase().includes(k))) return '';
-            return `<div style="margin-bottom:8px;"><div style="font-size:10px; color:#888; margin-bottom:3px;">[ ${h || '未定义属性_' + i} ]</div><textarea class="card-edit-field" data-idx="${i}" style="min-height:44px;">${String(cell ?? '').replace(/</g, '&lt;')}</textarea></div>`;
+            return `<div style="margin-bottom:10px;"><div style="font-size:10px; color:#888; margin-bottom:3px; font-family:'Share Tech Mono', monospace;">[ ${h || '未定义属性_' + i} ]</div><textarea class="card-edit-field" data-idx="${i}" style="width:100%; min-height:48px; background:rgba(0,0,0,0.65); color:#eee; border:1px solid rgba(255,255,255,0.12); padding:8px; border-radius:4px; font-size:12px; box-sizing:border-box; font-family:inherit;">${String(cell ?? '').replace(/</g, '&lt;')}</textarea></div>`;
         }).join('');
-        this.showDataPopup(`整体编辑: 节点_${rowIndex + 1}`, itemsHtml, showStatusMethod, async () => {
-            document.querySelectorAll('.sw-iw-inline-editor .card-edit-field').forEach(ta => {
+        this.showDataPopup(`整体重构: 节点_${rowIndex + 1}`, itemsHtml, showStatusMethod, async () => {
+            document.querySelectorAll('.inner-data-popup-overlay .card-edit-field').forEach(ta => {
                 row[parseInt(ta.dataset.idx, 10)] = ta.value;
             });
             await this.saveToDB(db);
@@ -951,21 +1035,57 @@ export const InnerWorldManager = {
     },
 
     /**
-     * Inline data block (replaces the former full-screen overlay).
+     * Restored original centered glassmorphism modal (ACCESS_CONSOLE), adapted to Luker mobile
+     * via width: min(360px, 92vw); max-height: 82vh.
      */
     showDataPopup(title, contentHtml, showStatusMethod, onConfirm = null) {
-        const host = this.getInlineHost();
-        if (!host) { showStatusMethod?.(title); return; }
-        host.innerHTML = `
-            <div style="color:var(--l-main); font-size:12px; font-weight:bold; margin-bottom:8px;">⚡ ${title}</div>
-            <div style="max-height:260px; overflow-y:auto; color:#eee; font-size:12px; line-height:1.6;">${contentHtml}</div>
-            <div style="display:flex; gap:6px; margin-top:8px;">
-                ${onConfirm ? '<button class="tool-btn" data-act="ok" style="flex:1.5; border-color:var(--l-main); color:var(--l-main);">保存同步</button>' : ''}
-                <button class="tool-btn" data-act="close" style="flex:1;">收起</button>
-            </div>`;
-        host.querySelector('[data-act="close"]').onclick = () => this.closeInline();
-        const ok = host.querySelector('[data-act="ok"]');
-        if (ok) ok.onclick = async () => { ok.disabled = true; await onConfirm(); this.closeInline(); };
+        document.querySelectorAll('.inner-data-popup-overlay').forEach(el => el.remove());
+
+        const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const overlay = document.createElement('div');
+        overlay.className = 'inner-data-popup-overlay';
+        overlay.style.cssText = 'position:fixed; top:0; left:0; width:100vw; height:100vh; height:100dvh; background:rgba(0,0,0,0.82); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); display:flex; align-items:center; justify-content:center; z-index:2147483648; animation:matrix-fade-in 0.2s ease; padding:12px; box-sizing:border-box; touch-action:manipulation;';
+
+        const card = document.createElement('div');
+        card.className = 'inner-access-console-card';
+        card.style.cssText = 'background:rgba(10,10,14,0.94); border:1px solid var(--l-main, #ff0055); border-radius:12px; padding:18px; width:min(360px, 92vw); max-height:82vh; display:flex; flex-direction:column; box-shadow:0 24px 80px rgba(0,0,0,0.92), 0 0 24px rgba(255,0,85,0.18); position:relative; animation:matrix-pop 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275); box-sizing:border-box; backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);';
+
+        card.innerHTML = `
+            <div style="color:var(--l-main, #ff0055); font-size:13px; font-weight:bold; margin-bottom:14px; border-bottom:1px solid rgba(255,0,85,0.4); padding-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span style="letter-spacing:0.8px; text-transform:uppercase; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><i class="fa-solid fa-bolt"></i> ACCESS_CONSOLE // ${esc(title)}</span>
+                <span id="close-pop" style="cursor:pointer; font-size:20px; line-height:1; padding:2px 6px;">×</span>
+            </div>
+            <div style="flex:1; overflow-y:auto; color:#eee; font-size:12px; line-height:1.65; font-family:'Share Tech Mono', sans-serif; padding-right:4px; min-height:0;">
+                ${contentHtml}
+            </div>
+            <div style="margin-top:16px; display:flex; gap:10px; flex-shrink:0;">
+                <button class="tool-btn" id="pop-confirm-btn" style="flex:1.5; font-size:11px; height:36px; font-weight:bold; ${onConfirm ? '' : 'display:none;'} background:var(--l-main, #ff0055); color:#fff; border:none; cursor:pointer; border-radius:4px; letter-spacing:1px;">EXECUTE_SYNC</button>
+                <button class="tool-btn" id="pop-close-btn" style="flex:1; font-size:11px; height:36px; background:transparent; border:1px solid #333; color:#999; cursor:pointer; border-radius:4px; letter-spacing:1px;">TERMINATE</button>
+            </div>
+        `;
+
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+
+        const close = () => overlay.remove();
+        overlay.querySelector('#close-pop').onclick = close;
+        overlay.querySelector('#pop-close-btn').onclick = close;
+        card.onclick = (ev) => ev.stopPropagation();
+
+        const confirmBtn = overlay.querySelector('#pop-confirm-btn');
+        if (confirmBtn && onConfirm) {
+            confirmBtn.onclick = async () => {
+                confirmBtn.disabled = true;
+                confirmBtn.style.opacity = '0.5';
+                confirmBtn.textContent = 'SYNCING...';
+                try {
+                    await onConfirm();
+                } finally {
+                    close();
+                }
+            };
+        }
+        overlay.onclick = (ev) => { if (ev.target === overlay) close(); };
     },
 
     /**
@@ -1020,10 +1140,10 @@ export const InnerWorldManager = {
     },
 
     /**
-     * 获取用于 AI 提示词注入的文本上下文
+     * 获取用于 AI 提示词注入的文本上下文（独立受 feedAcuSummaryToAi 控制，与底栏挂载看板解耦）
      */
     getPromptContext() {
-        if (!userState.injectDashboard) return "";
+        if (userState.feedAcuSummaryToAi === false) return "";
         
         const db = this.getExternalDB();
         if (!db) return "";
@@ -1064,10 +1184,10 @@ export const InnerWorldManager = {
     },
 
     /**
-     * 获取全域链路概览文本 (用于 AI 注入)
+     * 获取全域链路概览文本 (用于 AI 注入；独立受 feedAcuSummaryToAi 控制，默认 true，与底栏挂载看板解耦)
      */
     getSummaryContext() {
-        if (!userState.injectDashboard) return "";
+        if (userState.feedAcuSummaryToAi === false) return "";
         
         const db = this.getExternalDB();
         if (!db) return "";

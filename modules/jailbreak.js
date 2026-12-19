@@ -456,7 +456,7 @@ export function buildPersonaDossier(persona, profileText, { taskType = 'floor_co
         const sanityAdd = s < 30
             ? '\n[MENTAL INSTABILITY]: Your sanity is critically low; your tone is erratic, obsessive, and sharp-edged.'
             : '';
-        dossier = `[角色档案 · ${cName} (speaker_id="${persona.id}")]\n${getLilithDynamicPrompt(persona, f, s)}${sanityAdd}`;
+        dossier = `[角色档案 · ${cName} (speaker_id="${persona.id}")]\n${getLilithDynamicPrompt(persona, f, s, { includePanelFormat: taskType === 'panel_chat' })}${sanityAdd}`;
     } else {
         const rawBody = String(profileText || persona?.fallbackProfile || persona?.prompt || '').trim();
         const clipped = rawBody.length > maxChars ? `${rawBody.slice(0, maxChars - 12)}\n…` : rawBody;
@@ -831,11 +831,11 @@ function buildNeutralFormatTriggerTurn({
             spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中最新互动与指令输出 1 条追评回应（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头) 或 *肢体微动作*、以及 40–130 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则，禁止铁板复读拒聊）${directorReminder}${theaterReminder}。\n- 直接输出回应正文，不加前言或代码块。`;
         }
     } else if (taskType === 'panel_chat') {
-        const statHint = useStats ? '，末尾可附 [F:+/-整数][S:+/-整数]' : '';
+        const statHint = useStats ? '，末尾附 [F:+/-整数][S:+/-整数]' : '';
         if (persona?.source === 'lilith') {
-            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条回应气泡（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 潜意识独白)、可选 1 句 *动作神态* 与 80–180 字直接按上方莉莉丝人设与进化阶段用鲜活二次元口语（Chinese, Colloquial, Anime style）回应的台词${statHint}）${directorReminder}${theaterReminder}：`;
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条完整四层回应气泡，严格按以下 4 层依次输出：\n[E:${EMOTION_LIST.join('|')}]\n(💭 Inner: 一句未出口的潜意识独白)\n[🩸 Status: 简短生理反应或微动作状态，如：体温升高 / 尾巴躁动 / 强装镇定]\n*一句动作或神态描写*\n80–180 字直接按上方莉莉丝人设与进化阶段用鲜活二次元口语（Chinese, Colloquial, Anime style）回应的台词${statHint}${directorReminder}${theaterReminder}：`;
         } else {
-            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条回应气泡（包含 [E:${EMOTION_LIST.join('|')}]、可选 1 句 (💭 0.5秒真实念头)、可选 1 句 *肢体微动作* 与 80–180 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则）${directorReminder}${theaterReminder}：`;
+            spec = `请以「${cName}」第一人称针对上方 <manuscript_context> 中的最新私密互动片段与指令输出 1 条完整四层回应气泡，严格按以下 4 层依次输出：\n[E:${EMOTION_LIST.join('|')}]\n(💭 Inner: 1句0.5秒真实念头与潜台词)\n[🩸 Status: 简短生理体征或微动作状态，如：呼吸微乱 / 指尖发紧 / 嘴角轻扬]\n*一句肢体微动作*\n80–180 字贴合人设的自然口语回应台词${statHint}；遵循身心背离与动态博弈原则${directorReminder}${theaterReminder}：`;
         }
     } else if (taskType === 'polish_erotic') {
         spec = `请将上方 <manuscript_context> 中的 [待细化分镜初稿] 完整保留原动作主导权与感官张力，细化扩写为一段 140–260 字的第一人称（“我”）现代小说正文段落（禁用古风词与套路比喻，描写服饰道具仅写颜色材质外观、不附加未成年学龄词，直接输出正文，不加标题或说明）${theaterReminder}：`;

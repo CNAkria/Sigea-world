@@ -1,4 +1,4 @@
-// modules/ui_manager.js — Sigea world v2.1.2 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v3.0.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
@@ -9,6 +9,7 @@ import {
     BUBBLE_LAYOUT_PRESETS,
     BUBBLE_AVATAR_SIDE_META,
     REASONING_EFFORT_META,
+    TOOLBOX_STYLE_META,
     DASHBOARD_STYLES,
     THEATER_PERSPECTIVE_PRESETS,
     normalizeBubbleAvatarSize,
@@ -50,6 +51,7 @@ import {
     saveCustomPersona,
     deleteUserPersona,
     compressImageFileToDataUrl,
+    isStatModeEnabledFor,
 } from './persona.js';
 import {
     discoverWorldbooks,
@@ -257,6 +259,15 @@ export const UIManager = {
             saveState();
         });
 
+        node.querySelector('#sw-st-toolbox-style')?.addEventListener('change', (e) => {
+            this.setToolboxStyleMode(e.target.value);
+        });
+        node.querySelector('#sw-st-feed-acu-ai')?.addEventListener('change', (e) => {
+            userState.feedAcuSummaryToAi = e.target.checked;
+            saveState();
+            const c1 = $id('cfg-feed-acu-ai'); if (c1) c1.checked = userState.feedAcuSummaryToAi;
+            const c2 = $id('cfg-inner-feed-ai'); if (c2) c2.checked = userState.feedAcuSummaryToAi;
+        });
         node.querySelector('#sw-st-inject-dash')?.addEventListener('change', (e) => this.syncDashboardInjection(e.target.checked));
         node.querySelector('#sw-st-dash-style')?.addEventListener('change', (e) => {
             userState.dashboardStyle = e.target.value;
@@ -339,6 +350,10 @@ export const UIManager = {
         if (fv) fv.textContent = `${userState.commentFrequency ?? 30}%`;
         const orb = root.querySelector('#sw-st-show-orb');
         if (orb) orb.checked = userState.hideAvatar === false;
+        const tStyle = root.querySelector('#sw-st-toolbox-style');
+        if (tStyle) tStyle.value = userState.toolboxStyleMode || 'auto';
+        const feedAi = root.querySelector('#sw-st-feed-acu-ai');
+        if (feedAi) feedAi.checked = userState.feedAcuSummaryToAi !== false;
         const dash = root.querySelector('#sw-st-inject-dash');
         if (dash) dash.checked = Boolean(userState.injectDashboard);
         const dStyle = root.querySelector('#sw-st-dash-style');
@@ -384,7 +399,7 @@ export const UIManager = {
                 <span class="lilith-title">Sigea world <span style="font-size:10px; color:var(--l-cyan);">v${esc(UpdateManager.localVersion || EXTENSION_VERSION)}</span><span class="sw-title-sub" id="sw-title-sub">…</span></span>
                 <div style="display:flex; align-items:center; gap:8px; padding:4px 2px; flex-shrink:0;">
                     <span id="lilith-world-toggle" title="虚空核心" style="cursor:pointer; font-size:18px; padding:4px; display:inline-block;">${userState.isInnerWorld ? '🌟' : '👁️'}</span>
-                    <div id="sw-stat-box" style="position:relative; text-align:right; line-height:1.1; margin-left:2px;">
+                    <div id="sw-stat-box" title="点击展开/收起好感与理智手动调节" style="position:relative; text-align:right; line-height:1.1; margin-left:2px; cursor:pointer;">
                         <div class="stat-row" style="color:#ff0055">好感 <span id="favor-val">${userState.favorability}</span></div>
                         <div class="stat-row" style="color:#00e5ff">理智 <span id="sanity-val">${userState.sanity}</span></div>
                     </div>
@@ -394,7 +409,7 @@ export const UIManager = {
             <div class="scan-line-bg"></div>
             <div class="lilith-tabs" style="${userState.isInnerWorld ? 'display:none;' : ''}">
                 <div class="lilith-tab active" data-target="chat">😈 互动</div>
-                <div class="lilith-tab" data-target="tools">🔪 功能</div>
+                <div class="lilith-tab" data-target="tools">🛠️ 工具</div>
                 <div class="lilith-tab" data-target="entity" style="color:#00ff88;">🧬 实体化</div>
                 <div class="lilith-tab" data-target="memory" style="color:#bd00ff;">🧠 记忆</div>
                 <div class="lilith-tab" data-target="gacha" style="color:var(--l-gold);">🎲 赌狗</div>
@@ -443,6 +458,26 @@ export const UIManager = {
                             </div>
                         </div>
                     </div>
+                    <div id="sw-stat-tuner-bar" class="sw-stat-tuner-bar" style="display:none;">
+                        <div class="sw-stat-tuner-head">
+                            <span>🎚️ 好感 / 理智手动调节 & 阶段直达</span>
+                            <button type="button" id="sw-stat-tuner-close" class="sw-theater-mini-btn">收起</button>
+                        </div>
+                        <div class="sw-stat-slider-row">
+                            <span style="color:#ff4d88;">好感 <b id="sw-chat-fav-val">${userState.favorability}</b></span>
+                            <input type="range" id="sw-chat-fav-slider" min="0" max="100" step="1" value="${userState.favorability}" style="accent-color:#ff0055;">
+                        </div>
+                        <div class="sw-stat-slider-row">
+                            <span style="color:#00e5ff;">理智 <b id="sw-chat-san-val">${userState.sanity}</b></span>
+                            <input type="range" id="sw-chat-san-slider" min="0" max="100" step="1" value="${userState.sanity}" style="accent-color:#00e5ff;">
+                        </div>
+                        <div class="sw-stat-stage-btns">
+                            <button type="button" class="sw-stage-btn" data-fav="20" data-san="80">Stage 1 (20)</button>
+                            <button type="button" class="sw-stage-btn" data-fav="50" data-san="60">Stage 2 破防 (50)</button>
+                            <button type="button" class="sw-stage-btn" data-fav="85" data-san="45">Stage 3 沦陷 (85)</button>
+                            <button type="button" class="sw-stage-btn sw-stage-danger" data-san="15">低理智崩坏 (15)</button>
+                        </div>
+                    </div>
                     <div id="lilith-chat-history"></div>
                     <div class="lilith-chat-footer">
                         <div id="sw-quote-banner" class="sw-quote-banner">
@@ -461,6 +496,14 @@ export const UIManager = {
                     </div>
                 </div>
                 <div id="page-tools" class="lilith-page">
+                    <div id="sw-toolbox-style-bar" class="sw-toolbox-style-bar">
+                        <span class="sw-toolbox-style-label">🛠️ 工具箱风格</span>
+                        <div class="sw-toolbox-style-pills">
+                            ${Object.entries(TOOLBOX_STYLE_META).map(([k, v]) =>
+                                `<button type="button" class="sw-toolbox-pill ${(userState.toolboxStyleMode || 'auto') === k ? 'active' : ''}" data-tb-style="${k}" title="${esc(v.label)}">${esc(v.short)}</button>`
+                            ).join('')}
+                        </div>
+                    </div>
                     <div class="tools-grid">
                         <button class="tool-btn" data-tool="局势嘲讽">🧠 局势嘲讽</button>
                         <button class="tool-btn" data-tool="找茬模式">⚖️ 找茬模式</button>
@@ -486,6 +529,8 @@ export const UIManager = {
                     <div class="cfg-group">
                         <label style="color:#00ff88; font-weight:bold;">🧬 实体化核心控制（9 模块增量保留）</label>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用实体化功能（默认关闭）</span><input type="checkbox" id="cfg-entity-enabled" ${userState.entityEnabled === true ? 'checked' : ''} style="width:auto;"></div>
+                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;" title="开启后点击同步实体化且世界书已有条目时，调用伴生 AI 将近期聊天摘要增量融合进条目；关闭时走本地模板拼装"><span>伴生 AI 增量融合旧条目（默认关）</span><input type="checkbox" id="cfg-entity-ai-merge" ${userState.entityAiIncrementalMerge === true ? 'checked' : ''} style="width:auto;"></div>
+                        <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;" title="开启时在实体化世界书末尾附加 [实体任务] 与 [莉莉丝奖励] 协议并自动兑现奖励；关闭时零污染西吉亚正文"><span>允许主线实体任务与奖励标签（默认关）</span><input type="checkbox" id="cfg-entity-quest-tags" ${userState.entityAllowMainQuestTags === true ? 'checked' : ''} style="width:auto;"></div>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>被动捕获主正文好感/理智标签</span><input type="checkbox" id="cfg-capture-story-stats" ${userState.captureStoryStatTags === true ? 'checked' : ''} style="width:auto;"></div>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用任务系统</span><input type="checkbox" id="cfg-task-enabled" ${userState.taskSystemEnabled ? 'checked' : ''} style="width:auto;"></div>
                         <div class="cfg-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;"><span>启用战斗力同调</span><input type="checkbox" id="cfg-combat-enabled" ${userState.combatAssistEnabled ? 'checked' : ''} style="width:auto;"></div>
@@ -665,12 +710,34 @@ export const UIManager = {
                     </select>
                 </div>
                 <div style="margin-top:8px;">
+                    <label style="font-size:12px; color:#ccc;">战术工具箱风格:</label>
+                    <select id="cfg-toolbox-style">
+                        ${Object.entries(TOOLBOX_STYLE_META).map(([k, v]) => `<option value="${k}" ${(userState.toolboxStyleMode || 'auto') === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                    </select>
+                </div>
+                <div style="margin-top:8px;">
                     <label style="font-size:12px; color:#ccc;">好感 / 理智数值:</label>
                     <select id="cfg-stat-mode">
                         <option value="auto" ${(userState.lilithStatMode || 'auto') === 'auto' ? 'selected' : ''}>自动（莉莉丝开 / 其他关）</option>
                         <option value="on" ${userState.lilithStatMode === 'on' ? 'selected' : ''}>全部开启</option>
                         <option value="off" ${userState.lilithStatMode === 'off' ? 'selected' : ''}>全部关闭</option>
                     </select>
+                    <div id="cfg-stat-tuner-wrap" class="sw-stat-tuner-box" style="margin-top:6px;">
+                        <div class="sw-stat-slider-row">
+                            <span style="color:#ff4d88;">好感 <b id="cfg-fav-val">${userState.favorability}</b></span>
+                            <input type="range" id="cfg-fav-slider" min="0" max="100" step="1" value="${userState.favorability}" style="accent-color:#ff0055;">
+                        </div>
+                        <div class="sw-stat-slider-row">
+                            <span style="color:#00e5ff;">理智 <b id="cfg-san-val">${userState.sanity}</b></span>
+                            <input type="range" id="cfg-san-slider" min="0" max="100" step="1" value="${userState.sanity}" style="accent-color:#00e5ff;">
+                        </div>
+                        <div class="sw-stat-stage-btns">
+                            <button type="button" class="sw-stage-btn" data-fav="20" data-san="80">Stage 1 (20)</button>
+                            <button type="button" class="sw-stage-btn" data-fav="50" data-san="60">Stage 2 破防 (50)</button>
+                            <button type="button" class="sw-stage-btn" data-fav="85" data-san="45">Stage 3 沦陷 (85)</button>
+                            <button type="button" class="sw-stage-btn sw-stage-danger" data-san="15">低理智崩坏 (15)</button>
+                        </div>
+                    </div>
                 </div>
                 <label style="display:flex; align-items:center; font-size:11px; color:#ccc; margin-top:8px;">
                     <input type="checkbox" id="cfg-sync-fp-var" ${userState.syncFatePointsVar === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
@@ -799,7 +866,11 @@ export const UIManager = {
                     <label style="display:flex; align-items:center; margin:0; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-auto-send" ${userState.autoSend ? 'checked' : ''} style="width:auto; margin-right:5px;">自动发送</label>
                 </div>
                 <div style="margin-bottom:8px;">
-                    <label style="font-size:11px; color:#aaa;">ACU 看板视觉皮肤:</label>
+                    <label style="display:flex; align-items:center; font-size:11.5px; color:#6ee7b7; margin-bottom:6px;">
+                        <input type="checkbox" id="cfg-feed-acu-ai" ${userState.feedAcuSummaryToAi !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                        后台向伴生 AI 注入 ACU 数据库摘要（防穿帮）
+                    </label>
+                    <label style="font-size:11px; color:#aaa;">ACU 看板视觉皮肤（7 套全量）:</label>
                     <select id="cfg-dash-style">
                         ${Object.entries(DASHBOARD_STYLES).map(([k, v]) => `<option value="${k}" ${dStyle === k ? 'selected' : ''}>${esc(v.label)} (${k})</option>`).join('')}
                     </select>
@@ -1869,6 +1940,37 @@ export const UIManager = {
             }
         });
 
+        // Tools style switcher bar
+        document.querySelectorAll('#sw-toolbox-style-bar .sw-toolbox-pill[data-tb-style]').forEach(btn => {
+            btn.addEventListener('click', () => this.setToolboxStyleMode(btn.dataset.tbStyle));
+        });
+
+        // Header stat box toggle & inline chat stat tuner (for stat-enabled personas)
+        $id('sw-stat-box')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const tuner = $id('sw-stat-tuner-bar');
+            if (!tuner) return;
+            const visible = tuner.style.display !== 'none';
+            tuner.style.display = visible ? 'none' : 'block';
+        });
+        $id('sw-stat-tuner-close')?.addEventListener('click', () => {
+            const tuner = $id('sw-stat-tuner-bar');
+            if (tuner) tuner.style.display = 'none';
+        });
+        $id('sw-chat-fav-slider')?.addEventListener('input', (e) => {
+            this.applyManualStats({ favorability: parseInt(e.target.value, 10) });
+        });
+        $id('sw-chat-san-slider')?.addEventListener('input', (e) => {
+            this.applyManualStats({ sanity: parseInt(e.target.value, 10) });
+        });
+        document.querySelectorAll('#sw-stat-tuner-bar .sw-stage-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const fav = btn.dataset.fav !== undefined ? parseInt(btn.dataset.fav, 10) : null;
+                const san = btn.dataset.san !== undefined ? parseInt(btn.dataset.san, 10) : null;
+                this.applyManualStats({ favorability: fav, sanity: san, showFloat: true });
+            });
+        });
+
         // Tools
         document.querySelectorAll('#page-tools .tool-btn[data-tool]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1915,6 +2017,8 @@ export const UIManager = {
 
         // Entity
         $id('cfg-entity-enabled')?.addEventListener('change', (e) => { userState.entityEnabled = e.target.checked; saveState(); this.syncSettingsDrawerValues(); });
+        $id('cfg-entity-ai-merge')?.addEventListener('change', (e) => { userState.entityAiIncrementalMerge = e.target.checked; saveState(); });
+        $id('cfg-entity-quest-tags')?.addEventListener('change', (e) => { userState.entityAllowMainQuestTags = e.target.checked; saveState(); });
         $id('cfg-capture-story-stats')?.addEventListener('change', (e) => { userState.captureStoryStatTags = e.target.checked; saveState(); });
         $id('cfg-task-enabled')?.addEventListener('change', (e) => { userState.taskSystemEnabled = e.target.checked; saveState(); });
         $id('cfg-combat-enabled')?.addEventListener('change', (e) => { userState.combatAssistEnabled = e.target.checked; saveState(); });
@@ -1985,7 +2089,17 @@ export const UIManager = {
             }
         });
         on('cfg-comment-mode', 'change', (e) => { userState.commentMode = e.target.value; saveState(); });
+        on('cfg-toolbox-style', 'change', (e) => { this.setToolboxStyleMode(e.target.value); });
         on('cfg-stat-mode', 'change', (e) => { userState.lilithStatMode = e.target.value; saveState(); this.updateUI(); });
+        on('cfg-fav-slider', 'input', (e) => { this.applyManualStats({ favorability: parseInt(e.target.value, 10) }); });
+        on('cfg-san-slider', 'input', (e) => { this.applyManualStats({ sanity: parseInt(e.target.value, 10) }); });
+        document.querySelectorAll('#cfg-stat-tuner-wrap .sw-stage-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const fav = btn.dataset.fav !== undefined ? parseInt(btn.dataset.fav, 10) : null;
+                const san = btn.dataset.san !== undefined ? parseInt(btn.dataset.san, 10) : null;
+                this.applyManualStats({ favorability: fav, sanity: san, showFloat: true });
+            });
+        });
         on('cfg-sync-fp-var', 'change', (e) => { userState.syncFatePointsVar = e.target.checked; saveState(); });
 
         on('cfg-clear-latest-comments', 'click', (e) => {
@@ -2130,6 +2244,12 @@ export const UIManager = {
         // Appearance
         on('cfg-hide-avatar', 'change', (e) => { userState.hideAvatar = e.target.checked; this.updateAvatarStyle(); saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-auto-send', 'change', (e) => { userState.autoSend = e.target.checked; saveState(); });
+        on('cfg-feed-acu-ai', 'change', (e) => {
+            userState.feedAcuSummaryToAi = e.target.checked;
+            saveState();
+            const c = $id('cfg-inner-feed-ai'); if (c) c.checked = userState.feedAcuSummaryToAi;
+            this.syncSettingsDrawerValues();
+        });
         on('cfg-dash-style', 'change', (e) => {
             userState.dashboardStyle = e.target.value;
             saveState();
@@ -2185,6 +2305,51 @@ export const UIManager = {
             });
         });
         on('cfg-check-update', 'click', () => UpdateManager.checkUpdate(false));
+    },
+
+    setToolboxStyleMode(mode) {
+        if (!['auto', 'lilith_orig', 'narrative'].includes(mode)) return;
+        userState.toolboxStyleMode = mode;
+        saveState();
+        document.querySelectorAll('#sw-toolbox-style-bar .sw-toolbox-pill[data-tb-style]').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.tbStyle === mode);
+        });
+        const cfgSel = $id('cfg-toolbox-style');
+        if (cfgSel) cfgSel.value = mode;
+        this.syncSettingsDrawerValues();
+    },
+
+    applyManualStats({ favorability = null, sanity = null, showFloat = false } = {}) {
+        const prevF = Number(userState.favorability) || 20;
+        const prevS = Number(userState.sanity) || 80;
+        if (favorability !== null && Number.isFinite(favorability)) {
+            userState.favorability = Math.max(0, Math.min(100, Math.round(favorability)));
+        }
+        if (sanity !== null && Number.isFinite(sanity)) {
+            userState.sanity = Math.max(0, Math.min(100, Math.round(sanity)));
+        }
+        saveState();
+        this.syncStatControls();
+        if (showFloat) {
+            const dF = userState.favorability - prevF;
+            const dS = userState.sanity - prevS;
+            if (dF || dS) this.showHeaderStatFloat(dF, dS);
+        }
+    },
+
+    syncStatControls() {
+        const f = Math.max(0, Math.min(100, Number(userState.favorability) ?? 20));
+        const s = Math.max(0, Math.min(100, Number(userState.sanity) ?? 80));
+        const fv = $id('favor-val'); if (fv) fv.textContent = `${f}%`;
+        const sv = $id('sanity-val'); if (sv) sv.textContent = `${s}%`;
+        const cfv = $id('sw-chat-fav-val'); if (cfv) cfv.textContent = String(f);
+        const csv = $id('sw-chat-san-val'); if (csv) csv.textContent = String(s);
+        const cfs = $id('sw-chat-fav-slider'); if (cfs) cfs.value = String(f);
+        const css = $id('sw-chat-san-slider'); if (css) css.value = String(s);
+        const sfv = $id('cfg-fav-val'); if (sfv) sfv.textContent = String(f);
+        const ssv = $id('cfg-san-val'); if (ssv) ssv.textContent = String(s);
+        const sfs = $id('cfg-fav-slider'); if (sfs) sfs.value = String(f);
+        const sss = $id('cfg-san-slider'); if (sss) sss.value = String(s);
     },
 
     refreshStaticConfig() {
@@ -2400,10 +2565,10 @@ export const UIManager = {
                 const container = $id('branch-container');
                 res.items.forEach(it => {
                     let color = 'border-color:#444;';
-                    if (it.tag.includes('上策') || it.tag.includes('稳健')) color = 'border-color:#00f3ff; background:rgba(0,243,255,0.08);';
-                    else if (it.tag.includes('作死') || it.tag.includes('越界') || it.tag.includes('R18')) color = 'border-color:#ff0055; background:rgba(255,0,85,0.1);';
-                    else if (it.tag.includes('中策')) color = 'border-color:#34d399; background:rgba(52,211,153,0.08);';
-                    else if (it.tag.includes('下策') || it.tag.includes('恶趣味') || it.tag.includes('癖好')) color = 'border-color:#bd00ff; background:rgba(189,0,255,0.1);';
+                    if (/上策|稳健|高情商|魅惑/.test(it.tag)) color = 'border-color:#00f3ff; background:rgba(0,243,255,0.08);';
+                    else if (/作死|越界|R18|直球|发情|恶魔福利/.test(it.tag)) color = 'border-color:#ff0055; background:rgba(255,0,85,0.1);';
+                    else if (/中策|正常/.test(it.tag)) color = 'border-color:#34d399; background:rgba(52,211,153,0.08);';
+                    else if (/下策|恶趣味|癖好|屑|变态/.test(it.tag)) color = 'border-color:#bd00ff; background:rgba(189,0,255,0.1);';
 
                     const card = document.createElement('div');
                     card.className = 'branch-card';
@@ -2574,11 +2739,14 @@ export const UIManager = {
 
     updateUI() {
         const persona = getActivePersona();
-        const statsOn = persona.source === 'lilith' ? userState.lilithStatMode !== 'off' : userState.lilithStatMode === 'on';
+        const statsOn = isStatModeEnabledFor(persona);
         const box = $id('sw-stat-box');
         if (box) box.style.display = statsOn ? '' : 'none';
-        const fv = $id('favor-val'); if (fv) fv.textContent = `${userState.favorability}%`;
-        const sv = $id('sanity-val'); if (sv) sv.textContent = `${userState.sanity}%`;
+        const chatTuner = $id('sw-stat-tuner-bar');
+        if (chatTuner && !statsOn) chatTuner.style.display = 'none';
+        const cfgTuner = $id('cfg-stat-tuner-wrap');
+        if (cfgTuner) cfgTuner.style.display = statsOn ? 'block' : 'none';
+        this.syncStatControls();
         const un = $id('sw-user-name'); if (un) un.textContent = getSTContext()?.name1 || '用户';
         this.setAvatar();
         this.updateTheme();
@@ -2683,11 +2851,12 @@ export const UIManager = {
         b.style.setProperty('--l-main', accent);
 
         const speakerHtml = `<span class="sw-bubble-speaker" style="color:${esc(accent)}">[${esc(persona?.name || 'Sigea')}]</span>`;
+        const closeBtnHtml = '<button type="button" class="sw-bubble-close-btn" aria-label="关闭气泡" title="点击关闭">×</button>';
 
         if (panelOpen) {
             // State A: panel open — anchor as floating overlay aligned to panel header/top without clipping
             b.className = `lilith-interact-bubble notranslate sw-anchor-panel ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `<div class="sw-bubble-inner">
+            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-inner">
                 <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
                 <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
             </div>`;
@@ -2712,13 +2881,13 @@ export const UIManager = {
                 else if (winW - rect.right < bubbleW / 2) pos = 'pos-left';
             }
             b.className = `lilith-interact-bubble notranslate ${pos} ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `${speakerHtml}${formattedMsg}`;
+            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>`;
             b.dataset.anchorState = 'orb';
             container.appendChild(b);
         } else {
             // State C: orb hidden & panel closed (Luker mobile default) — anchor below compass topbar button
             b.className = `lilith-interact-bubble notranslate sw-anchor-topbar pos-bottom ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `<div class="sw-bubble-inner">
+            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-inner">
                 <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
                 <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
             </div>`;
@@ -2743,9 +2912,19 @@ export const UIManager = {
             }
         }
 
-        b.onclick = () => b.remove();
-        const duration = Math.max(5500, textStr.length * 260);
-        setTimeout(() => { if (b.parentNode) b.remove(); }, duration);
+        // Manual click/tap to dismiss (no auto-dismiss timeout; prevents click-through to chat or panel)
+        const dismissBubble = (e) => {
+            if (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+            if (b.parentNode) b.remove();
+        };
+        b.addEventListener('click', dismissBubble);
+        b.addEventListener('touchend', dismissBubble, { passive: false });
+        b.addEventListener('mousedown', (e) => e.stopPropagation());
+        b.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+        b.querySelector('.sw-bubble-close-btn')?.addEventListener('click', dismissBubble);
     },
 
     repositionActiveBubble() {
@@ -2808,9 +2987,9 @@ export const UIManager = {
             inner = innerMatch[0].replace(/^[\s（(]+|[)）]$/g, '').replace(/^(?:💭|Inner|内心|潜意识)\s*[:：]?\s*/i, '').trim();
             speech = speech.replace(innerMatch[0], '');
         }
-        const statusMatch = speech.match(/\[(?:🩸\s*)?(?:Status|状态)\s*[:：][^\]]*\]/i);
+        const statusMatch = speech.match(/[\[【]\s*(?:🩸\s*)?(?:Status|状态)\s*[:：][^\]】]*[\]】]/i);
         if (statusMatch) {
-            status = statusMatch[0].replace(/^\[(?:🩸\s*)?(?:Status|状态)\s*[:：]\s*|\]$/gi, '').trim();
+            status = statusMatch[0].replace(/^[\[【]\s*(?:🩸\s*)?(?:Status|状态)\s*[:：]\s*|[\]】]$/gi, '').trim();
             speech = speech.replace(statusMatch[0], '');
         }
         const actions = speech.match(/(?:^|\n)\s*\*[^*\n]{2,110}\*\s*(?:\n|$)/g);

@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v2.1.3 core constants, dynamic URL resolver, 20 bubble layouts, avatar side mirroring, 1:1 original Lilith DB, and default config
+// modules/config.js — Sigea world v3.0.0 core constants, dynamic URL resolver, 20 bubble layouts, 7 dashboard skins, toolbox styles & 1:1 original Lilith DB
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '2.1.3';
+export const EXTENSION_VERSION = '3.0.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -150,11 +150,20 @@ export function normalizeBubbleAvatarSide(val, fallback = 'auto') {
     return fallback;
 }
 
+export const TOOLBOX_STYLE_META = {
+    auto:        { label: '自动适配（原版莉莉丝走恶魔风 / 其他走现代叙事风）', short: '自动' },
+    lilith_orig: { label: '全员原版莉莉丝恶魔恶搞风', short: '原版莉莉丝风' },
+    narrative:   { label: '全员现代自然叙事编剧风', short: '现代叙事风' },
+};
+
 export const DASHBOARD_STYLES = {
-    modern:    { label: '莉莉丝暗霓虹', dot: '#ff0055' },
-    parchment: { label: '古卷羊皮',     dot: '#b07b42' },
-    scifi:     { label: '赛博星舰终端', dot: '#00f3ff' },
-    minimal:   { label: '极简暗灰',     dot: '#94a3b8' },
+    modern:     { label: '莉莉丝暗霓虹', dot: '#ff0055' },
+    parchment:  { label: '古卷羊皮',     dot: '#b07b42' },
+    ink:        { label: '水墨丹青',     dot: '#1f2937' },
+    terminal:   { label: '复古绿屏终端', dot: '#00ff41' },
+    industrial: { label: '重工废土',     dot: '#bd00ff' },
+    scifi:      { label: '赛博星舰终端', dot: '#00f3ff' },
+    minimal:    { label: '极简暗灰',     dot: '#94a3b8' },
 };
 
 export const THEATER_PERSPECTIVE_PRESETS = [
@@ -524,12 +533,16 @@ export const DEFAULT_GLOBAL_STATE = {
     syncFatePointsVar: false,
     injectSTContext: true,
     contextMessageLimit: 8,
+    feedAcuSummaryToAi: true,
     injectDashboard: false,
-    dashboardStyle: 'modern', // 'modern' | 'parchment' | 'scifi' | 'minimal'
+    dashboardStyle: 'modern', // 'modern' | 'parchment' | 'ink' | 'terminal' | 'industrial' | 'scifi' | 'minimal'
     checkConsistency: true,
     lilithStatMode: 'auto', // 'auto' (Lilith on, Sigea off) | 'on' | 'off'
+    toolboxStyleMode: 'auto', // 'auto' | 'lilith_orig' | 'narrative'
     // Entity materialization (strictly manual, default OFF)
     entityEnabled: false,
+    entityAiIncrementalMerge: false,
+    entityAllowMainQuestTags: false,
     captureStoryStatTags: false,
     taskSystemEnabled: false,
     combatAssistEnabled: false,

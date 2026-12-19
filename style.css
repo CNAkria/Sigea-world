@@ -1625,64 +1625,106 @@ div.lilith-chat-ui:hover {
 }
 .dash-style-parchment .dash-header-text { color: #5d4037 !important; }
 
-/* 3. 水墨风 (Ink Wash) */
+/* 3. 水墨丹青风 (Ink Wash — offline-safe pure CSS) */
 .dash-style-ink {
-    background: #fff !important;
-    background-image: linear-gradient(rgba(255,255,255,0.9), rgba(255,255,255,0.9)), url('https://www.transparenttextures.com/patterns/rice-paper.png') !important;
-    border: 3px solid #000 !important;
-    color: #000 !important;
-    font-family: "Kaiti", "STKaiti", "楷体", serif;
-    box-shadow: 10px 10px 0px rgba(0,0,0,0.1);
+    background: #f8f6f0 !important;
+    background-image: radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 0) !important;
+    background-size: 16px 16px !important;
+    border: 3px solid #111 !important;
+    color: #111 !important;
+    font-family: "Kaiti", "STKaiti", "楷体", Georgia, serif;
+    box-shadow: 8px 8px 0px rgba(0, 0, 0, 0.16);
 }
 .dash-style-ink .dash-slot-item {
-    border-left: 3px solid #000 !important;
+    background: rgba(0, 0, 0, 0.03) !important;
+    border: 1px solid rgba(0, 0, 0, 0.16) !important;
+    border-left: 3px solid #111 !important;
     padding-left: 10px;
-    margin-bottom: 15px;
+    margin-bottom: 12px;
 }
 .dash-style-ink .dash-slot-title {
     color: #000 !important;
     font-weight: 900;
-    border-bottom: 2px solid #000 !important;
+    border-bottom: 2px solid #111 !important;
     font-size: 14px !important;
 }
-.dash-style-ink .dash-header-text { color: #333 !important; }
+.dash-style-ink .dash-header-text { color: #1f2937 !important; }
 
-/* 4. 赛博星舰终端 (Sci-Fi Terminal) */
-.dash-style-scifi,
+/* 4. 复古绿屏终端 (Retro Matrix Terminal) */
 .dash-style-terminal {
+    background: #050505 !important;
+    border: 1px solid #00ff41 !important;
+    color: #00ff41 !important;
+    font-family: 'Courier New', Courier, monospace;
+    text-shadow: 0 0 4px rgba(0, 255, 65, 0.45);
+    box-shadow: inset 0 0 12px rgba(0, 255, 65, 0.22) !important;
+}
+.dash-style-terminal .dash-slot-item {
+    background: rgba(0, 255, 65, 0.04) !important;
+    border: 1px dashed #00ff41 !important;
+    padding: 8px;
+    margin-bottom: 10px;
+}
+.dash-style-terminal .dash-slot-title {
+    background: #00ff41 !important;
+    color: #000 !important;
+    text-shadow: none !important;
+    padding: 2px 6px;
+    border-radius: 2px;
+    font-size: 13px !important;
+}
+.dash-style-terminal .dash-header-text { color: #00ff41 !important; }
+
+/* 5. 重工废土 (Cyberpunk Industrial) */
+.dash-style-industrial {
+    background: #1a1a1a !important;
+    border-left: 5px solid #bd00ff !important;
+    border-right: 1px solid #333 !important;
+    border-top: 1px solid #333 !important;
+    border-bottom: 1px solid #333 !important;
+    color: #d6d6dc !important;
+    border-radius: 0 !important;
+    box-shadow: 0 8px 24px rgba(189, 0, 255, 0.14);
+}
+.dash-style-industrial .dash-slot-item {
+    background: #222 !important;
+    border: 1px solid #383840 !important;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%) !important;
+    margin-bottom: 10px;
+}
+.dash-style-industrial .dash-slot-title { color: #d946ef !important; }
+.dash-style-industrial .dash-header-text { color: #e879f9 !important; }
+
+/* 6. 赛博星舰终端 (Sci-Fi Starship) */
+.dash-style-scifi {
     background: rgba(4, 12, 20, 0.94) !important;
     border: 1px solid #00f3ff !important;
     color: #c8f7ff !important;
     font-family: 'Courier New', Courier, monospace;
     box-shadow: inset 0 0 14px rgba(0, 243, 255, 0.16), 0 0 12px rgba(0, 243, 255, 0.2) !important;
 }
-.dash-style-scifi .dash-slot-item,
-.dash-style-terminal .dash-slot-item {
+.dash-style-scifi .dash-slot-item {
     background: rgba(0, 243, 255, 0.05) !important;
     border: 1px dashed rgba(0, 243, 255, 0.45) !important;
     padding: 8px;
     margin-bottom: 10px;
 }
-.dash-style-scifi .dash-slot-title,
-.dash-style-terminal .dash-slot-title {
+.dash-style-scifi .dash-slot-title {
     color: #00f3ff !important;
     border-bottom: 1px solid rgba(0, 243, 255, 0.35) !important;
     font-size: 13px !important;
 }
-.dash-style-scifi .dash-header-text,
-.dash-style-terminal .dash-header-text { color: #00f3ff !important; }
+.dash-style-scifi .dash-header-text { color: #00f3ff !important; }
 
-/* 5. 极简暗灰 (Minimal Slate) */
-.dash-style-minimal,
-.dash-style-industrial {
+/* 7. 极简暗灰 (Minimal Slate) */
+.dash-style-minimal {
     background: #16181d !important;
     border: 1px solid #333842 !important;
     border-left: 3px solid #94a3b8 !important;
     color: #d8dee9 !important;
     border-radius: 6px !important;
 }
-.dash-style-minimal .dash-slot-item,
-.dash-style-industrial .dash-slot-item {
+.dash-style-minimal .dash-slot-item {
     background: rgba(255, 255, 255, 0.03) !important;
     border: 1px solid #2b303a !important;
     margin-bottom: 10px;
@@ -3397,4 +3439,184 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
 .sw-layout-sticky-bar .sw-av-side-btn {
     padding: 3px 5px;
     font-size: 10px;
+}
+
+/* ==========================================================================
+   v3.0.0 Pure Lilith Restorations (Manual-Close Bubble, Status Capsule, Toolbox Bar, Stat Tuner)
+   ========================================================================== */
+#lilith-bubble-cn {
+    padding-right: 28px !important;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+.sw-bubble-close-btn {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(15, 16, 26, 0.85);
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    z-index: 5;
+    touch-action: manipulation;
+    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.sw-bubble-close-btn:hover,
+.sw-bubble-close-btn:active {
+    background: var(--l-main, #ff0055);
+    border-color: #fff;
+    transform: scale(1.08);
+}
+
+/* Panel Private Chat 🩸 Status Capsule Pill */
+#lilith-chat-history .msg.lilith.complex-msg .l-status-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: fit-content;
+    max-width: calc(100% - 12px);
+    margin: 6px 8px 3px 8px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    color: #ffe4e6;
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.28), rgba(189, 0, 255, 0.2));
+    border: 1px solid rgba(244, 63, 94, 0.55);
+    box-shadow: 0 0 8px rgba(244, 63, 94, 0.2);
+}
+
+/* Toolbox 3-Mode Style Switcher Bar */
+.sw-toolbox-style-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.sw-toolbox-style-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--l-cyan, #00f3ff);
+    white-space: nowrap;
+}
+.sw-toolbox-style-pills {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.sw-toolbox-pill {
+    padding: 3px 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(15, 18, 28, 0.72);
+    color: #cbd5e1;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: all 0.15s ease;
+}
+.sw-toolbox-pill.active {
+    border-color: var(--l-main, #ff0055);
+    background: rgba(255, 0, 85, 0.22);
+    color: #fff;
+    box-shadow: 0 0 8px rgba(255, 0, 85, 0.28);
+}
+
+/* Favorability / Sanity Manual Tuner & Quick Stage Jump */
+.sw-stat-tuner-bar,
+.sw-stat-tuner-box {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(15, 16, 26, 0.88);
+    border: 1px solid rgba(255, 0, 85, 0.32);
+    margin: 4px 0 6px 0;
+}
+.sw-stat-tuner-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #fda4af;
+    margin-bottom: 6px;
+}
+.sw-stat-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 11px;
+}
+.sw-stat-slider-row > span {
+    width: 64px;
+    flex-shrink: 0;
+    font-weight: 600;
+}
+.sw-stat-slider-row input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+.sw-stat-stage-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-top: 6px;
+}
+.sw-stage-btn {
+    padding: 4px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    border-radius: 5px;
+    border: 1px solid rgba(0, 243, 255, 0.35);
+    background: rgba(0, 243, 255, 0.08);
+    color: #e0f2fe;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: all 0.15s ease;
+}
+.sw-stage-btn:hover,
+.sw-stage-btn:active {
+    background: rgba(0, 243, 255, 0.22);
+    border-color: #00f3ff;
+}
+.sw-stage-btn.sw-stage-danger {
+    border-color: rgba(244, 63, 94, 0.55);
+    background: rgba(244, 63, 94, 0.14);
+    color: #fecdd3;
+}
+.sw-stage-btn.sw-stage-danger:hover,
+.sw-stage-btn.sw-stage-danger:active {
+    background: rgba(244, 63, 94, 0.28);
+    border-color: #ff0055;
+}
+
+/* Inner World Floating Action Menu Hover */
+.inner-action-menu .menu-item {
+    border-radius: 5px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.inner-action-menu .menu-item:hover {
+    background: rgba(255, 0, 85, 0.16) !important;
+    color: #fff !important;
 }

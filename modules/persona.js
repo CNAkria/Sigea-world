@@ -547,7 +547,7 @@ export function isStatModeEnabledFor(persona) {
 /**
  * Original 5 Lilith persona dynamic evolution prompt builder (100% preserved).
  */
-export function getLilithDynamicPrompt(persona, f = 20, s = 80) {
+export function getLilithDynamicPrompt(persona, f = 20, s = 80, { includePanelFormat = false } = {}) {
     const currentKey = persona?.lilithKey || persona?.id || 'toxic';
     const hour = new Date().getHours();
     const timeContext = (hour >= 23 || hour < 5) ? 'Late Night (Erotic/Quiet)' : 'Daytime';
@@ -624,6 +624,10 @@ export function getLilithDynamicPrompt(persona, f = 20, s = 80) {
         }
     }
 
+    const formatBlock = includePanelFormat
+        ? `\n[Format Protocol - MANDATORY FOR PANEL CHAT]:\nOutput strictly in 4 layers:\n(💭 Inner: ...)\n[🩸 Status: 简短生理或微动作状态]\n*...Action...*\n...Spoken Dialogue...\n[F:+/-num][S:+/-num]\n`
+        : '';
+
     return `${persona.prompt}
 
 [Current Context]:
@@ -641,7 +645,7 @@ Include [F:+/-num] (Favor) and [S:+/-num] (Sanity) tags at the end of your respo
 - Sweet/Obedient input -> F+, S+
 - Boring/Rude input -> F-, S-
 - Lewd/Exciting input -> F+ (if Toxic/Succubus), S- (Sanity drops)
-
+${formatBlock}
 [Language]: Chinese (Colloquial, Anime style).`;
 }
 

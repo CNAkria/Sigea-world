@@ -6,7 +6,7 @@
     <div class="inline-drawer-content">
         <div class="sw-st-drawer-body">
             <div class="sw-st-row">
-                <span>当前版本：<code id="sw-st-version">v2.1.3</code></span>
+                <span>当前版本：<code id="sw-st-version">v3.0.0</code></span>
                 <button type="button" id="sw-st-check-update" class="menu_button sw-st-compact-btn">检查更新</button>
             </div>
 
@@ -81,14 +81,30 @@
             </div>
 
             <div class="sw-st-block">
+                <label for="sw-st-toolbox-style">战术工具箱风格模式：</label>
+                <select id="sw-st-toolbox-style" class="text_pole">
+                    <option value="auto">自动适配（原版莉莉丝走恶魔风 / 其他走现代叙事风）</option>
+                    <option value="lilith_orig">全员原版莉莉丝恶魔恶搞风</option>
+                    <option value="narrative">全员现代自然叙事编剧风</option>
+                </select>
+            </div>
+
+            <div class="sw-st-block">
+                <label class="checkbox_label" for="sw-st-feed-acu-ai">
+                    <input type="checkbox" id="sw-st-feed-acu-ai" checked />
+                    <span>后台向伴生 AI 注入 ACU 数据库摘要（防穿帮，默认开启）</span>
+                </label>
                 <label class="checkbox_label" for="sw-st-inject-dash">
                     <input type="checkbox" id="sw-st-inject-dash" />
-                    <span>在最新楼层底部嵌入虚空核心（ACU）看板</span>
+                    <span>在最新楼层底部挂载虚空核心（ACU）可视化看板</span>
                 </label>
-                <label for="sw-st-dash-style" style="font-size: 0.85em; opacity: 0.8;">ACU 看板视觉皮肤：</label>
+                <label for="sw-st-dash-style" style="font-size: 0.85em; opacity: 0.8;">ACU 看板视觉皮肤（7 套全量）：</label>
                 <select id="sw-st-dash-style" class="text_pole">
                     <option value="modern">莉莉丝暗霓虹 (modern)</option>
                     <option value="parchment">古卷羊皮 (parchment)</option>
+                    <option value="ink">水墨丹青 (ink)</option>
+                    <option value="terminal">复古绿屏终端 (terminal)</option>
+                    <option value="industrial">重工废土 (industrial)</option>
                     <option value="scifi">赛博星舰终端 (scifi)</option>
                     <option value="minimal">极简暗灰 (minimal)</option>
                 </select>

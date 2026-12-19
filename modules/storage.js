@@ -112,9 +112,7 @@ function isLegacyDefaultPool(pool) {
 
 function normalizeDashboardStyle(style) {
     if (!style || typeof style !== 'string') return 'modern';
-    if (['modern', 'parchment', 'scifi', 'minimal'].includes(style)) return style;
-    if (style === 'terminal') return 'scifi';
-    if (style === 'industrial' || style === 'ink') return 'minimal';
+    if (['modern', 'parchment', 'ink', 'terminal', 'industrial', 'scifi', 'minimal'].includes(style)) return style;
     return 'modern';
 }
 
@@ -245,6 +243,12 @@ export function validateState() {
     if (!['auto', 'low', 'medium', 'high', 'none'].includes(g.reasoningEffort)) {
         g.reasoningEffort = 'auto';
     }
+    if (!['auto', 'lilith_orig', 'narrative'].includes(g.toolboxStyleMode)) {
+        g.toolboxStyleMode = 'auto';
+    }
+    g.feedAcuSummaryToAi = g.feedAcuSummaryToAi !== false;
+    g.entityAiIncrementalMerge = Boolean(g.entityAiIncrementalMerge);
+    g.entityAllowMainQuestTags = Boolean(g.entityAllowMainQuestTags);
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
     g.schemaVersion = SCHEMA_VERSION;
 

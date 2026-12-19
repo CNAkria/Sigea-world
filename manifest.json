@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "2.1.3",
-  "description": "Sigea world v2.1.3 — 西吉亚跨界伴生吐槽与心声扩展（适配手机端 Luker 与桌面端 SillyTavern：5 位原版莉莉丝 1:1 设定与提示词链路独立还原、无裸星号清爽动作行排版、20 套气泡排版与左右头像方位自由镜像切换、头像大小 0~84px 调节、插件内实时排版工坊、OOC 导演指令高优兑现与同名表里双词条自动合流）",
+  "version": "3.0.0",
+  "description": "Sigea world v3.0.0 — 纯莉莉丝完整原味收口版（战术工具箱三档风格自选、大脑皮层正常阅读期低概率冒泡与手动关闭气泡、面板私聊 [🩸 Status] 胶囊回归、虚空核心 7 套全量皮肤与原版居中毛玻璃浮窗、ACU 伴生读库与看板挂载双开关解耦、实体化双子开关与好感/理智滑块直达）",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

@@ -112,8 +112,11 @@ export const EntityManager = {
             ? `仅 ${userName} 可感知并交互，旁人无法察觉其伴生显化。`
             : `作为真实实体显化在现场，场上角色可直接看到并与之互动。`;
 
+        const allowQuestTags = userState.entityAllowMainQuestTags === true;
         const taskNote = userState.taskSystemEnabled
-            ? `\n- 动态任务引擎已启用：可按当前局势向 ${userName} 下达 [实体任务]...[/实体任务] 并以 [实体奖励] 好感度+X，理智值+Y，PF+Z [/实体奖励] 结算。`
+            ? (allowQuestTags
+                ? `\n- 动态任务引擎已启用：可按当前局势在回复末尾向 ${userName} 下达 [实体任务: 任务内容] 并以 [莉莉丝奖励: 好感度+X, 理智值+Y, 命运点数+Z] 结算。`
+                : `\n- 互动目标推进已启用：围绕当前局势向 ${userName} 提出自然的角色内请求或小目标（不输出系统结算标签）。`)
             : '';
 
         const combatNote = userState.combatAssistEnabled
@@ -146,15 +149,19 @@ export const EntityManager = {
         };
 
         let aiMap = {};
-        if (this.assistant && userState.apiConfig?.apiKey) {
+        const allowAiMerge = userState.entityAiIncrementalMerge === true && Boolean(existingContent && existingContent.trim());
+        if (allowAiMerge && this.assistant && userState.apiConfig?.apiKey) {
             try {
                 const dynamicOnlyHint = isSamePersona && oldSections['基本信息'] && oldSections['外貌与衣着']
-                    ? '已有静态段落（基本信息、外貌与衣着）将被系统保留；请重点重写以下动态段落：### 当前与主角关系及知情边界、### 性格底色与表里反差、### 色情敏感点与私密张力、### 伴生记忆锚点、### 行动动机与当前目标、### 能力与战力同调。'
-                    : `请完整输出以下全部 9 个 ### 模块（严格保持标题一字不差）：${ENTITY_SECTIONS_9.map(s => `### ${s}`).join('、')}。`;
+                    ? '已有静态段落（基本信息、外貌与衣着）将被系统保留；请将近期聊天摘要增量融合并重点重写以下动态段落：### 当前与主角关系及知情边界、### 性格底色与表里反差、### 色情敏感点与私密张力、### 伴生记忆锚点、### 行动动机与当前目标、### 能力与战力同调。'
+                    : `请结合旧条目内容与近期聊天摘要增量融合，完整输出以下全部 9 个 ### 模块（严格保持标题一字不差）：${ENTITY_SECTIONS_9.map(s => `### ${s}`).join('、')}。`;
 
-                const prompt = `请根据以下基础资料，为伴生角色「${persona.name}」整理世界内视角的 SillyTavern 世界书实体化条目。
+                const prompt = `请根据以下基础资料与旧世界书条目，为伴生角色「${persona.name}」执行增量融合并更新 SillyTavern 世界书实体化条目。
 ${dynamicOnlyHint}
 要求：现代自然书面中文，禁止修仙网文词、禁止红楼艳情套词、禁止场外元说明，总长 700–1300 字。
+
+[旧世界书条目片段]
+${String(existingContent).slice(0, 1800)}
 
 [本体资料]
 ${profileSnippet}
@@ -169,13 +176,13 @@ ${worldbookContext}${taskNote}${combatNote}`;
                 const refined = await this.assistant.callRawTaskPrompt(prompt, {
                     taskType: 'tool',
                     customTaskSystem: '你是世界书条目编撰引擎，只输出以 ### 标题开头的 9 模块结构化正文，不加前言与解释。',
-                    contextLimit: 4,
+                    contextLimit: 6,
                 });
                 if (refined && refined.length > 80) {
                     aiMap = parseMarkdownSections(refined);
                 }
             } catch (err) {
-                console.warn('[Sigea world] AI 9-module entity refinement skipped, using template:', err);
+                console.warn('[Sigea world] AI 9-module entity incremental merge skipped, using local template:', err);
             }
         }
 
@@ -188,6 +195,14 @@ ${worldbookContext}${taskNote}${combatNote}`;
                 body = aiMap[title] || fallbackMap[title] || oldSections[title];
             }
             assembled.push(`### ${title}\n${body.trim()}`);
+        }
+
+        if (allowQuestTags) {
+            assembled.push(
+                `### 实体任务与奖励协议\n` +
+                `- 仅当本协议被显式开启时生效：可在主线互动中按局势向 ${userName} 下达 \`[实体任务: 任务内容]\`。\n` +
+                `- 任务完成或阶段结算时，在回复末尾附加 \`[莉莉丝奖励: 好感度+X, 理智值+Y, 命运点数+Z]\` 以自动兑现数值变动。`
+            );
         }
 
         return assembled.join('\n\n').trim();
@@ -382,9 +397,9 @@ ${worldbookContext}${taskNote}${combatNote}`;
      * (when captureStoryStatTags === true) without mutating msg.mes.
      */
     async processTags(message, messageId = null) {
-        const allowEntity = userState.entityEnabled === true;
+        const allowQuestReward = userState.entityEnabled === true && userState.entityAllowMainQuestTags === true;
         const allowPassiveCapture = userState.captureStoryStatTags === true;
-        if ((!allowEntity && !allowPassiveCapture) || !message) return false;
+        if ((!allowQuestReward && !allowPassiveCapture) || !message) return false;
         if (messageId !== null && userState.lastProcessedMessageId === messageId) return false;
 
         let changed = false;
@@ -392,18 +407,28 @@ ${worldbookContext}${taskNote}${combatNote}`;
         let deltaSan = 0;
         let deltaPF = 0;
 
-        if (allowEntity) {
-            const rewardRegex = /\[(?:实体奖励|莉莉丝奖励)\]([\s\S]*?)\[\/(?:实体奖励|实体任务|莉莉丝奖励|莉莉丝任务)\]/g;
+        const parseRewardBody = (body) => {
+            const fM = body.match(/好感度?\s*[:：]?\s*([+-]\d+)/);
+            const sM = body.match(/理智值?\s*[:：]?\s*([+-]\d+)/);
+            const pfM = body.match(/(?:命运点数|PF|FP)\s*[:：]?\s*([+-]\d+)/i);
+            let hit = false;
+            if (fM) { deltaFav += parseInt(fM[1], 10); hit = true; }
+            if (sM) { deltaSan += parseInt(sM[1], 10); hit = true; }
+            if (pfM) { deltaPF += parseInt(pfM[1], 10); hit = true; }
+            return hit;
+        };
+
+        if (allowQuestReward) {
+            // 1. Paired format: [莉莉丝奖励]好感度+5, 理智值-2, 命运点数+30[/莉莉丝奖励]
+            const pairedRewardRegex = /\[(?:实体奖励|莉莉丝奖励)\]([\s\S]*?)\[\/(?:实体奖励|实体任务|莉莉丝奖励|莉莉丝任务)\]/g;
             let match;
-            while ((match = rewardRegex.exec(message)) !== null) {
-                const body = match[1];
-                const fM = body.match(/好感度?\s*([+-]\d+)/);
-                const sM = body.match(/理智值?\s*([+-]\d+)/);
-                const pfM = body.match(/(?:PF|FP)\s*([+-]\d+)/i);
-                if (fM) deltaFav += parseInt(fM[1], 10);
-                if (sM) deltaSan += parseInt(sM[1], 10);
-                if (pfM) deltaPF += parseInt(pfM[1], 10);
-                changed = true;
+            while ((match = pairedRewardRegex.exec(message)) !== null) {
+                if (parseRewardBody(match[1])) changed = true;
+            }
+            // 2. Single-bracket colon format: [莉莉丝奖励: 好感度+5, 理智值-2, 命运点数+30]
+            const inlineRewardRegex = /[\[【]\s*(?:实体奖励|莉莉丝奖励)\s*[:：]\s*([^\]】]+)[\]】]/g;
+            while ((match = inlineRewardRegex.exec(message)) !== null) {
+                if (parseRewardBody(match[1])) changed = true;
             }
         }
 
@@ -429,11 +454,12 @@ ${worldbookContext}${taskNote}${combatNote}`;
             saveState();
 
             this.assistant?.ui?.refreshHeaderStats?.();
-            if (deltaFav || deltaSan) {
-                this.assistant?.ui?.showHeaderStatFloat?.(deltaFav, deltaSan);
+            if (deltaPF) this.assistant?.ui?.updateFP?.(userState.fatePoints);
+            if (deltaFav || deltaSan || deltaPF) {
+                this.assistant?.ui?.showHeaderStatFloat?.(deltaFav, deltaSan, deltaPF ? `${deltaPF > 0 ? '+' : ''}${deltaPF} FP` : '');
             }
 
-            if (allowEntity) {
+            if (allowQuestReward) {
                 const lastStats = userState.lastInjectedStats || { sanity: 80, favorability: 20 };
                 if (
                     Math.abs(userState.sanity - lastStats.sanity) >= 10 ||
