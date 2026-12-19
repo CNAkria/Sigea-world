@@ -68,7 +68,7 @@ async function boot() {
                     EntityManager,
                 };
             }
-            console.log('[Sigea world] v2.1.1 initialized successfully.');
+            console.log('[Sigea world] v2.1.2 initialized successfully.');
         } catch (err) {
             console.error('[Sigea world] Boot error:', err);
         } finally {

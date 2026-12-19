@@ -1,11 +1,11 @@
 {
-  "display_name": "Sigea world",
+  "display_name": "📦 CN的Sigea伴生世界",
   "loading_order": 20,
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "2.1.1",
-  "description": "Sigea world v2.1.1 — 西吉亚跨界伴生吐槽与心声扩展（适配手机端 Luker 与桌面端 SillyTavern：20 套气泡排版与左右头像方位自由镜像切换、头像大小 0~84px 调节、插件内实时排版工坊、OOC 导演指令高优兑现与同名表里双词条自动合流、自适应思维链强度与原版三态悬浮跟随漫画气泡）",
+  "version": "2.1.2",
+  "description": "Sigea world v2.1.2 — 西吉亚跨界伴生吐槽与心声扩展（适配手机端 Luker 与桌面端 SillyTavern：20 套气泡排版与左右头像方位自由镜像切换、头像大小 0~84px 调节、插件内实时排版工坊、OOC 导演指令高优兑现与同名表里双词条自动合流、自适应思维链强度与原版三态悬浮跟随漫画气泡）",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

@@ -1,8 +1,8 @@
 // modules/config.js — Sigea world v2.1.1 core constants, dynamic URL resolver, 20 bubble layouts, avatar side mirroring, and default config
 
 export const EXTENSION_NAME = 'Sigea-world';
-export const DISPLAY_NAME = 'Sigea world';
-export const EXTENSION_VERSION = '2.1.1';
+export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
+export const EXTENSION_VERSION = '2.1.2';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
