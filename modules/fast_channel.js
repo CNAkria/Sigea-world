@@ -9,9 +9,9 @@ import {
     KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
     generateKunlunRollBlock,
     extractAndStripModelOutput,
+    parseOpenAiStreamOrJsonResponse,
     isSoftRefusalText,
     isErrorOrEmptyFloor,
-    resolveReasoningEffort,
     substituteMacros,
 } from './jailbreak.js';
 import {
@@ -225,14 +225,16 @@ export function resolveFastChannelApiConfig() {
             baseCfg = { ...baseCfg, ...found.config };
         }
     }
-    const configuredMax = parseInt(userState.fastChannelMaxTokens, 10) || parseInt(baseCfg.maxTokens, 10) || 16384;
+    const configuredMax = parseInt(userState.fastChannelMaxTokens, 10) || parseInt(baseCfg.maxTokens, 10) || 32768;
+    const effortPref = String(userState.fastChannelReasoningEffort || 'low').trim().toLowerCase();
     return {
         apiType: baseCfg.apiType === 'openai' ? 'openai' : 'native',
         baseUrl: String(baseCfg.baseUrl || '').trim(),
         apiKey: String(baseCfg.apiKey || '').trim(),
         model: String(baseCfg.model || '').trim(),
         temperature: 0.25,
-        maxTokens: Math.max(16384, configuredMax),
+        maxTokens: Math.max(32768, configuredMax),
+        reasoningEffort: effortPref === 'none' ? null : effortPref,
     };
 }
 
@@ -322,9 +324,15 @@ ${taskSections.join('\n\n')}
             ],
             max_tokens: apiConfig.maxTokens,
             temperature: apiConfig.temperature,
+            stream: true,
         };
-        const effort = resolveReasoningEffort(apiConfig);
-        if (effort) body.reasoning_effort = effort;
+        const rawEffort = apiConfig.reasoningEffort !== undefined
+            ? apiConfig.reasoningEffort
+            : (userState.fastChannelReasoningEffort || 'low');
+        const effort = String(rawEffort || '').trim().toLowerCase();
+        if (effort && effort !== 'none') {
+            body.reasoning_effort = effort;
+        }
         return { apiType: 'openai', body };
     }
 
@@ -360,6 +368,7 @@ async function sendFastChannelHttp(apiConfig, payloadMeta, { allowReasoningRetry
         const apiRoot = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
         fetchUrl = `${apiRoot}/chat/completions`;
         fetchHeaders.Authorization = `Bearer ${apiKey}`;
+        fetchHeaders.Accept = 'text/event-stream, application/json';
     } else {
         const modelId = model.startsWith('models/') ? model : `models/${model}`;
         const cleanRoot = baseUrl.replace(/\/v1beta$/i, '');
@@ -367,7 +376,7 @@ async function sendFastChannelHttp(apiConfig, payloadMeta, { allowReasoningRetry
     }
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 90000) : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 180000) : null;
     let response;
     try {
         response = await fetch(fetchUrl, {
@@ -408,11 +417,16 @@ async function sendFastChannelHttp(apiConfig, payloadMeta, { allowReasoningRetry
         throw new Error(`HTTP ${response.status}: ${errText.slice(0, 140)}`);
     }
 
-    const rawText = await response.text();
-    if (rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().toLowerCase().startsWith('<html')) {
-        throw new Error('快通道收到 HTML 响应而非 JSON');
+    let data;
+    if (payloadMeta.apiType === 'openai') {
+        data = await parseOpenAiStreamOrJsonResponse(response);
+    } else {
+        const rawText = await response.text();
+        if (rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().toLowerCase().startsWith('<html')) {
+            throw new Error('快通道收到 HTML 响应而非 JSON');
+        }
+        data = JSON.parse(rawText);
     }
-    const data = JSON.parse(rawText);
     const finishReason = String(
         data?.candidates?.[0]?.finishReason || data?.choices?.[0]?.finish_reason || data?.promptFeedback?.blockReason || ''
     ).trim();

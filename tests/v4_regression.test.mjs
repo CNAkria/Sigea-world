@@ -317,12 +317,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.0.1 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.0.2 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.0.1', () => {
+await test('1. Version metadata is 4.0.2', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.1');
-    assert.equal(EXTENSION_VERSION, '4.0.1');
+    assert.equal(manifest.version, '4.0.2');
+    assert.equal(EXTENSION_VERSION, '4.0.2');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -635,7 +635,9 @@ await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content
         const rec0 = await FastChannel.runForFloor(0, { mode: 'both' });
         assert.equal(fetchCalls.length, 1, 'Must issue exactly 1 merged request for colorize + choices');
         assert.equal(fetchCalls[0].url, 'https://gcli.ggchan.dev/v1/chat/completions');
-        assert.ok(fetchCalls[0].body.max_tokens >= 16384, `max_tokens must be >= 16384, got ${fetchCalls[0].body.max_tokens}`);
+        assert.equal(fetchCalls[0].body.stream, true, 'OpenAI FastChannel must default to stream: true');
+        assert.equal(fetchCalls[0].body.reasoning_effort, 'low', 'OpenAI FastChannel must default reasoning_effort to low');
+        assert.ok(fetchCalls[0].body.max_tokens >= 32768, `max_tokens must be >= 32768, got ${fetchCalls[0].body.max_tokens}`);
         const sysPrompt = fetchCalls[0].body.messages[0].content;
         assert.doesNotMatch(sysPrompt, /Succubus|杂鱼|莉莉丝/, 'Channel A must have ZERO Lilith persona');
 
@@ -660,6 +662,45 @@ await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content
         assert.equal(getFastChannelRecord(0, 0).spans[0].roleName, '奎茵');
         assert.equal(getFastChannelRecord(0, 1).spans[0].roleName, '芙蕾雅');
         assert.notEqual(getFastChannelRecord(0, 0).choices[0], getFastChannelRecord(0, 1).choices[0]);
+
+        // Verify SSE text/event-stream response streaming assembly (ignores delta.reasoning_content, merges delta.content)
+        const sseProse = '摩妮娅轻声叹了口气，“别再硬撑了。”';
+        stContext.chat[0].swipe_id = 2;
+        stContext.chat[0].mes = sseProse;
+        const ssePayload = [
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: 'thinking step 1...' } }] })}`,
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '<sigea_annotated_prose><摩妮娅>摩妮娅</摩妮娅>轻声叹了口气，' } }] })}`,
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '<摩妮娅>“别再硬撑了。”</摩妮娅></sigea_annotated_prose>\n<sigea_choices>\n1. 希恩收紧掌心握住她的指尖，“我没硬撑。”\n</sigea_choices>' } }] })}`,
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}`,
+            'data: [DONE]',
+            '',
+        ].join('\n\n');
+        const encoder = new TextEncoder();
+        const bytes = encoder.encode(ssePayload);
+        globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            headers: { get: (k) => (String(k).toLowerCase() === 'content-type' ? 'text/event-stream; charset=utf-8' : null) },
+            body: new ReadableStream({
+                start(controller) {
+                    controller.enqueue(bytes.slice(0, 120));
+                    controller.enqueue(bytes.slice(120, 260));
+                    controller.enqueue(bytes.slice(260));
+                    controller.close();
+                },
+            }),
+            text: async () => ssePayload,
+        });
+        const rec2 = await FastChannel.runForFloor(0, { mode: 'both', force: true });
+        assert.ok(rec2, 'SSE response must be assembled cleanly');
+        assert.equal(rec2.exactMatch, true);
+        assert.equal(rec2.spans.length, 2);
+        assert.equal(rec2.spans[0].roleName, '摩妮娅');
+        assert.equal(rec2.choices.length, 1);
+
+        // Restore swipe 1 for OptionDock test
+        stContext.chat[0].swipe_id = 1;
+        stContext.chat[0].mes = proseSw1;
 
         // Test silent fallback on HTTP 500 error
         globalThis.fetch = async () => ({

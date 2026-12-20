@@ -39,6 +39,7 @@ import {
 import {
     buildKunlunRequestPayload,
     extractAndStripModelOutput,
+    parseOpenAiStreamOrJsonResponse,
     isErrorOrEmptyFloor,
     isSoftRefusalText,
     GOOGLE_SAFETY_FULL,
@@ -217,12 +218,15 @@ export const assistantManager = {
         }
 
         let fetchUrl = '';
-        let fetchHeaders = { 'Content-Type': 'application/json' };
+        const fetchHeaders = { 'Content-Type': 'application/json' };
+        let reqBody = payloadMeta.body;
 
         if (payloadMeta.apiType === 'openai') {
             const apiRoot = baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`;
             fetchUrl = `${apiRoot}/chat/completions`;
             fetchHeaders.Authorization = `Bearer ${apiKey}`;
+            fetchHeaders.Accept = 'text/event-stream, application/json';
+            reqBody = { ...payloadMeta.body, stream: true };
         } else {
             let modelId = model;
             if (!modelId.startsWith('models/')) {
@@ -235,7 +239,7 @@ export const assistantManager = {
         const response = await fetch(fetchUrl, {
             method: 'POST',
             headers: fetchHeaders,
-            body: JSON.stringify(payloadMeta.body),
+            body: JSON.stringify(reqBody),
         });
 
         if (!response.ok) {
@@ -276,16 +280,23 @@ export const assistantManager = {
         }
 
         const contentType = response.headers.get('content-type') || '';
-        const rawText = await response.text();
-        if (rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().toLowerCase().startsWith('<html')) {
-            throw new Error('接口返回了 HTML 页面而非 JSON，请检查 Base URL 或反代路径');
-        }
-
         let data;
-        try {
-            data = JSON.parse(rawText);
-        } catch {
-            throw new Error(`返回内容不是合法 JSON (${contentType || 'unknown'})`);
+        if (payloadMeta.apiType === 'openai') {
+            try {
+                data = await parseOpenAiStreamOrJsonResponse(response);
+            } catch (parseErr) {
+                throw new Error(parseErr?.message || `返回内容不是合法 SSE/JSON (${contentType || 'unknown'})`);
+            }
+        } else {
+            const rawText = await response.text();
+            if (rawText.trimStart().startsWith('<!DOCTYPE') || rawText.trimStart().toLowerCase().startsWith('<html')) {
+                throw new Error('接口返回了 HTML 页面而非 JSON，请检查 Base URL 或反代路径');
+            }
+            try {
+                data = JSON.parse(rawText);
+            } catch {
+                throw new Error(`返回内容不是合法 JSON (${contentType || 'unknown'})`);
+            }
         }
 
         const finishReason = String(

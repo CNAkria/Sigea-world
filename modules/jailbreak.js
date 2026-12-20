@@ -1105,6 +1105,128 @@ export function extractAndStripModelOutput(apiType, responseJson) {
     return stripReasoningTags(raw);
 }
 
+/**
+ * Parse an OpenAI SSE (`text/event-stream`) or JSON HTTP Response seamlessly.
+ * Accumulates `choices[0].delta.content`, ignores `delta.reasoning_content`, records `finish_reason`,
+ * and returns a standard OpenAI response shape `{ choices: [{ finish_reason, message: { role: 'assistant', content } }] }`
+ * so downstream safety/output extraction works identically for streaming and non-streaming responses.
+ */
+export async function parseOpenAiStreamOrJsonResponse(response) {
+    const contentType = String(response?.headers?.get?.('content-type') || '').toLowerCase();
+
+    const consumeSseText = (sseRaw) => {
+        let content = '';
+        let finishReason = '';
+        let usage = null;
+        const lines = String(sseRaw || '').split(/\r?\n/);
+        for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+                const chunk = JSON.parse(payload);
+                if (chunk?.usage) usage = chunk.usage;
+                const choice = chunk?.choices?.[0];
+                if (!choice) continue;
+                if (choice.finish_reason) finishReason = String(choice.finish_reason);
+                const delta = choice.delta || choice.message || {};
+                if (typeof delta.content === 'string') {
+                    content += delta.content;
+                } else if (Array.isArray(delta.content)) {
+                    for (const part of delta.content) {
+                        if (part && part.type !== 'reasoning' && typeof part.text === 'string') {
+                            content += part.text;
+                        }
+                    }
+                }
+            } catch {
+                // Ignore malformed keepalive or partial SSE line
+            }
+        }
+        return {
+            choices: [
+                {
+                    index: 0,
+                    finish_reason: finishReason || 'stop',
+                    message: { role: 'assistant', content },
+                },
+            ],
+            usage,
+        };
+    };
+
+    // Incremental ReadableStream path when Content-Type is text/event-stream
+    if (contentType.includes('text/event-stream') && response?.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let content = '';
+        let finishReason = '';
+        let usage = null;
+
+        const processLines = (lines) => {
+            for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line || !line.startsWith('data:')) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                try {
+                    const chunk = JSON.parse(payload);
+                    if (chunk?.usage) usage = chunk.usage;
+                    const choice = chunk?.choices?.[0];
+                    if (!choice) continue;
+                    if (choice.finish_reason) finishReason = String(choice.finish_reason);
+                    const delta = choice.delta || choice.message || {};
+                    if (typeof delta.content === 'string') {
+                        content += delta.content;
+                    } else if (Array.isArray(delta.content)) {
+                        for (const part of delta.content) {
+                            if (part && part.type !== 'reasoning' && typeof part.text === 'string') {
+                                content += part.text;
+                            }
+                        }
+                    }
+                } catch {
+                    // Ignore partial or non-JSON comment lines
+                }
+            }
+        };
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split(/\r?\n/);
+            buffer = parts.pop() ?? '';
+            processLines(parts);
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) processLines(buffer.split(/\r?\n/));
+
+        return {
+            choices: [
+                {
+                    index: 0,
+                    finish_reason: finishReason || 'stop',
+                    message: { role: 'assistant', content },
+                },
+            ],
+            usage,
+        };
+    }
+
+    const rawText = await response.text();
+    const trimmed = rawText.trimStart();
+    if (trimmed.startsWith('<!DOCTYPE') || trimmed.toLowerCase().startsWith('<html')) {
+        throw new Error('接口返回了 HTML 页面而非 JSON，请检查 Base URL 或反代路径');
+    }
+    if (contentType.includes('text/event-stream') || trimmed.startsWith('data:')) {
+        return consumeSseText(rawText);
+    }
+    return JSON.parse(rawText);
+}
+
 export function stripReasoningTags(text) {
     if (!text || typeof text !== 'string') return '';
     return text

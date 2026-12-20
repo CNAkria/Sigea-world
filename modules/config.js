@@ -2,7 +2,7 @@
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.0.1';
+export const EXTENSION_VERSION = '4.0.2';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -590,7 +590,8 @@ export const DEFAULT_GLOBAL_STATE = {
     colorizerMode: 'api_with_prepass', // 'api_with_prepass' | 'api_only' | 'local_only'
     colorizerLocalPrepass: true,
     fastChannelPresetName: '',         // "" = reuse current apiConfig; otherwise pick from apiPresets
-    fastChannelMaxTokens: 16384,       // default 16384 to prevent reasoning model truncation
+    fastChannelMaxTokens: 32768,       // default 32768 for reasoning models sharing token budget
+    fastChannelReasoningEffort: 'low', // default 'low' for 2-3x faster Channel A tagging without 524 timeouts
     optionDockLayout: 'vertical',      // 'vertical' | 'horizontal'
     optionDockSendMode: 'fill',        // 'fill' | 'send'
     optionDockCollapsed: false,
