@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.0.0 core constants, dynamic URL resolver, 20 bubble layouts, 7 dashboard skins, Fast Channel colorizer & option dock defaults
+// modules/config.js — Sigea world v4.1.0 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.0.3';
+export const EXTENSION_VERSION = '4.1.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -204,6 +204,14 @@ export const THEATER_PERSPECTIVE_PRESETS = [
         text: '旁观角色与主角仍处敌对、竞争或高傲未驯服阶段，嘴上极尽挑剔冷嘲，但微动作与潜意识心声暴露出对主角身体与举动的过度关注和生理动摇。',
     },
 ];
+
+export const KUNLUN_COMPANION_RULE_TEMPLATE = [
+    '【字数与篇幅要求】：例如：单条楼层吐槽控制在 70–130 字之间，精悍直给，不写拖沓废话。',
+    '【叙事视角与知情边界】：例如：严格遵循当前在场/场外信息差，绝不剧透角色此刻看不到或不知道的私密情报。',
+    '【语言风格与禁词】：例如：使用现代自然中文与鲜活口语，禁用古风套词、红楼艳情词、修仙网文词与套路比喻。',
+    '【对主角称呼】：例如：按角色与 {{user}} 当前真实关系称呼，禁止擅自改口。',
+    '【额外自定义要求】：例如：保留角色独有的小动作与嘴硬心软反差，禁止机械复读上一楼原句。',
+].join('\n');
 
 export const LEGACY_DEFAULT_POOLS = [
     ['sigea_ivere', 'sigea_ailu', 'sigea_anling', 'sigea_lyra', 'toxic'],
@@ -570,11 +578,22 @@ export const DEFAULT_GLOBAL_STATE = {
     reasoningEffort: 'auto', // 'auto' | 'low' | 'medium' | 'high' | 'none'
     skipVerboseThinking: true,
     customJailbreakAddendum: '',
-    // Unobtrusive Dynamic Cortex Pool (default OFF to save tokens)
+    // v4.1.0 Free-form Companion Output Rules (auto IDE/Override wrapped)
+    customCompanionRuleEnabled: true,
+    customCompanionRuleText: '',
+    // v4.1.0 Refusal retry guard (default OFF so each floor fires strictly 1 request)
+    autoRetryOnRefusal: false,
+    // Unobtrusive Dynamic Cortex Pool (default OFF; zero background idle API calls; piggybacks on floor comments)
     enableDynamicPool: false,
+    cortexPiggybackOnComment: true,
+    cortexApiPresetName: '',
     dynamicPoolInterval: 20,
-    dynamicPoolCount: 3,
+    dynamicPoolCount: 6,
     dynamicPoolTriggerChance: 80,
+    // v4.1.0 Floating Bubble Dismiss Controls (no × close button)
+    bubbleDismissOnClickSelf: true,
+    bubbleDismissOnClickOutside: false,
+    bubbleAutoDismissSeconds: 8,
     // Fate points & inventory (global shared wallet)
     fatePoints: 1000,
     gachaInventory: [],
@@ -584,9 +603,10 @@ export const DEFAULT_GLOBAL_STATE = {
     // User-added personas
     importedPersonas: [],
     customPersonas: [],
-    // v4.0.0 In-Scene Channel A Fast Channel (Prose Colorizer + Minimalist Action Options Dock)
+    // v4.0.0 ~ v4.1.0 In-Scene Channel A Fast Channel + Unified Void Core Dock
     enableProseColorizer: true,
     enableActionChoices: true,
+    forceOverrideLegacyRenderer: false,
     colorizerMode: 'api_with_prepass', // 'api_with_prepass' | 'api_only' | 'local_only'
     colorizerLocalPrepass: true,
     fastChannelPresetName: '',         // "" = reuse current apiConfig; otherwise pick from apiPresets
@@ -595,6 +615,9 @@ export const DEFAULT_GLOBAL_STATE = {
     optionDockLayout: 'vertical',      // 'vertical' | 'horizontal'
     optionDockSendMode: 'fill',        // 'fill' | 'send'
     optionDockCollapsed: false,
+    voidCoreCollapsed: false,
+    voidCoreActiveTab: 'choices',      // 'choices' | 'colorizer' | 'database'
+    voidCoreShowDbTabWhenEmpty: false,
     optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS
     colorizerPrefs: {
         renderMode: 'stroke',          // 'stroke' | 'solid' | 'gradient'

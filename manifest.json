@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.0.3",
-  "description": "Sigea world v4.0.3 — 伴生吐槽完整原味 + 场内旁路 </> 打标着色引擎（双通道隔离、每楼合并1次请求、SSE流式防524超时、国名/地名/势力名免染过滤、LCS原文零篡改硬锁、msg.extra旁路持久化、B1 28人+西吉亚全量+终章核心分层配色与T0奎茵动态呼吸）+ 移动端极简行动选项底栏与双抽屉",
+  "version": "4.1.0",
+  "description": "Sigea world v4.1.0 — 虚空核心(VOID_CORE)统一模块化底栏（选项/着色/数据库+7套皮肤+旧渲染器100%智能退让）、零空闲偷跑API与大脑皮层吐槽顺风车、伴生预设自由注入自动IDE/Override包壳、多行自适应输入框与可控气泡弹窗",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

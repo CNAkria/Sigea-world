@@ -23,6 +23,7 @@ import {
 import { getRosterPromptHints, getProtagonistSet } from './palette_registry.js';
 import { collectActiveWorldbookRosterHints } from './worldbook_bridge.js';
 import { purifyMessage } from './purifier.js';
+import { detectLegacyPresetRendererActive } from './legacy_guard.js';
 
 // ==================== Shared Option Tendency Library & Preset Packs (inherited 1:1 from sgb1_renderer v7.1.1) ====================
 
@@ -451,15 +452,20 @@ function getChatScopeKey() {
 
 export const FastChannel = {
     inFlightKeys: new Set(),
+    completedFloorKeys: new Set(),
     statusListeners: new Set(),
     onFloorUpdated: null,
     onDockStatusChange: null,
 
+    clearCompletedFloors() {
+        this.completedFloorKeys.clear();
+    },
+
     isFloorInFlight(mesId, swipeId = null) {
         const sw = swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(mesId);
-        const prefix = `${getChatScopeKey()}:${mesId}:${sw}:`;
+        const prefix = `${getChatScopeKey()}:${mesId}:${sw}`;
         for (const k of this.inFlightKeys) {
-            if (k.startsWith(prefix)) return true;
+            if (k === prefix || k.startsWith(`${prefix}:`)) return true;
         }
         return false;
     },
@@ -486,6 +492,11 @@ export const FastChannel = {
         const msg = chat[idx];
         if (msg.is_user || msg.is_system) return null;
 
+        // Smart yield guard: sleep when legacy preset-embedded SGB1 renderer is active (unless manually forced)
+        if (!force && detectLegacyPresetRendererActive(idx)) {
+            return null;
+        }
+
         const rawMes = String(msg.mes || '');
         const origProse = stripProseForFastChannel(rawMes);
         if (!origProse || (!force && isErrorOrEmptyFloor(rawMes, origProse))) return null;
@@ -509,18 +520,23 @@ export const FastChannel = {
         const swipeId = getCurrentFloorSwipeId(idx);
         const proseHash = computeProseHash(origProse);
         const existing = getFastChannelRecord(idx, swipeId);
+        const floorScopeKey = `${getChatScopeKey()}:${idx}:${swipeId}`;
 
-        // Skip if already processed for this exact (mesId, swipeId, proseHash) unless forced
+        // Strict dedupe lock: skip if already completed or in-flight for this chatKey:mesId:swipeId unless forced
+        if (!force && this.completedFloorKeys.has(floorScopeKey)) {
+            return existing || null;
+        }
         if (!force && existing && existing.annotatedHash === proseHash) {
             const hasSpans = !wantColorize || Array.isArray(existing.spans);
             const hasChoices = !wantChoices || (Array.isArray(existing.choices) && existing.choices.length > 0);
             if (hasSpans && hasChoices) {
+                this.completedFloorKeys.add(floorScopeKey);
                 return existing;
             }
         }
 
-        const lockKey = `${getChatScopeKey()}:${idx}:${swipeId}:${mode}`;
-        if (this.inFlightKeys.has(lockKey)) return null;
+        const lockKey = `${floorScopeKey}:${mode}`;
+        if (this.inFlightKeys.has(lockKey) || (!force && this.isFloorInFlight(idx, swipeId))) return null;
         this.inFlightKeys.add(lockKey);
 
         const statusLabel = wantColorize && wantChoices
@@ -561,7 +577,8 @@ export const FastChannel = {
             }
 
             let reply = '';
-            for (let attempt = 0; attempt < 2; attempt++) {
+            const maxAttempts = userState.autoRetryOnRefusal === true ? 2 : 1;
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
                 const payloadMeta = buildFastChannelPayload({
                     apiConfig,
                     origProse,
@@ -581,7 +598,7 @@ export const FastChannel = {
                     }
                 } catch (err) {
                     if (!err?.isSafety && attempt === 0) throw err;
-                    if (attempt === 1) throw err;
+                    if (attempt + 1 >= maxAttempts) throw err;
                 }
             }
 
@@ -605,6 +622,7 @@ export const FastChannel = {
             }
 
             const saved = saveFastChannelRecord(idx, swipeId, patch);
+            this.completedFloorKeys.add(floorScopeKey);
             this.onFloorUpdated?.(idx, swipeId, saved);
             return saved;
         } catch (err) {

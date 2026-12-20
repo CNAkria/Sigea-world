@@ -229,16 +229,27 @@ await test('1. Tactical toolbox 3-mode style switcher (auto / lilith_orig / narr
     userState.toolboxStyleMode = 'auto';
 });
 
-await test('2. Cortex active reading-period bubble + 180s cooldown + lucky 10~60 FP + manual-close bubble (no auto-dismiss)', () => {
+await test('2. Cortex active reading-period bubble + zero idle API fetch + 180s cooldown + lucky 10~60 FP + configurable bubble dismiss (no ×)', async () => {
     assistantManager.bindUI(UIManager);
     userState.enableDynamicPool = true;
     userState.dynamicPoolTriggerChance = 100;
-    userState.dynamicPool = { lastGenerated: Date.now(), items: [{ type: 'dialogue', text: '正在偷看屏幕呢', emotion: 'mockery', deltaF: 0, deltaS: 0 }] };
+    userState.bubbleDismissOnClickSelf = true;
+    userState.bubbleDismissOnClickOutside = false;
+    userState.bubbleAutoDismissSeconds = 0; // 0 = stay forever (no auto-dismiss timer)
+    userState.dynamicPool = { lastGenerated: 0, items: [{ type: 'dialogue', text: '正在偷看屏幕呢', emotion: 'mockery', deltaF: 0, deltaS: 0 }] };
     assistantManager.isBusy = false;
-    assistantManager.lastActivityTime = Date.now(); // active reading right now (NOT idle!)
+    assistantManager.lastActivityTime = Date.now(); // active reading right now
     assistantManager.lastCortexBubbleTime = 0;
 
-    // Intercept setTimeout to prove showBubble schedules ZERO auto-dismiss timer
+    // Track generateDynamicPool to guarantee ZERO background API fetch on heartbeat
+    const origGenPool = assistantManager.generateDynamicPool;
+    let bgFetchCalls = 0;
+    assistantManager.generateDynamicPool = async (...args) => {
+        bgFetchCalls++;
+        return origGenPool.apply(assistantManager, args);
+    };
+
+    // Intercept setTimeout to prove bubbleAutoDismissSeconds=0 schedules ZERO auto-dismiss timer
     const origSetTimeout = globalThis.setTimeout;
     let bubbleTimeoutCount = 0;
     globalThis.setTimeout = (...args) => {
@@ -248,18 +259,19 @@ await test('2. Cortex active reading-period bubble + 180s cooldown + lucky 10~60
     try {
         const res = assistantManager.evaluateHeartbeatTick({ now: Date.now(), randomVal: 0.001 });
         assert.equal(res, 'reading_bubble');
-        assert.equal(bubbleTimeoutCount, 0, 'showBubble must NOT schedule any auto-dismiss setTimeout');
+        assert.equal(bgFetchCalls, 0, 'Heartbeat must NEVER call generateDynamicPool in background');
+        assert.equal(bubbleTimeoutCount, 0, 'bubbleAutoDismissSeconds=0 must NOT schedule any auto-dismiss setTimeout');
     } finally {
         globalThis.setTimeout = origSetTimeout;
+        assistantManager.generateDynamicPool = origGenPool;
     }
 
     const bubble = document.getElementById('lilith-bubble-cn');
     assert.ok(bubble, 'Floating manga bubble should be mounted');
-    assert.match(bubble.innerHTML, /sw-bubble-close-btn/);
-    assert.match(bubble.innerHTML, />×</);
+    assert.doesNotMatch(bubble.innerHTML, /sw-bubble-close-btn/, 'v4.1.0 must NOT render top-right × close button');
 
-    // While bubble is open, heartbeat must not overwrite it
-    const resWhileOpen = assistantManager.evaluateHeartbeatTick({ now: Date.now() + 200000, randomVal: 0.001 });
+    // While bubble is open (still active within 2 min), heartbeat must not overwrite it
+    const resWhileOpen = assistantManager.evaluateHeartbeatTick({ now: Date.now() + 30000, randomVal: 0.001 });
     assert.equal(resWhileOpen, 'noop');
 
     // Click bubble manually dismisses it and stops propagation
@@ -272,16 +284,22 @@ await test('2. Cortex active reading-period bubble + 180s cooldown + lucky 10~60
     });
     assert.equal(prevented, true);
     assert.equal(stopped, true);
-    assert.equal(document.getElementById('lilith-bubble-cn'), null, 'Bubble must close on manual click');
+    assert.equal(document.getElementById('lilith-bubble-cn'), null, 'Bubble must close on manual click when bubbleDismissOnClickSelf=true');
 
-    // Cooldown 180s prevents immediate re-trigger
-    const resCooldown = assistantManager.evaluateHeartbeatTick({ now: Date.now() + 30000, randomVal: 0.001 });
+    // Idle > 2 minutes: strictly idle_silent (0 popups, 0 API)
+    const resIdle = assistantManager.evaluateHeartbeatTick({ now: assistantManager.lastActivityTime + 150000, randomVal: 0.001 });
+    assert.equal(resIdle, 'idle_silent', 'Idle > 120s must stay completely silent');
+
+    // Cooldown 180s prevents immediate re-trigger even while active
+    const nowActive = Date.now() + 30000;
+    assistantManager.lastActivityTime = nowActive;
+    const resCooldown = assistantManager.evaluateHeartbeatTick({ now: nowActive, randomVal: 0.001 });
     assert.equal(resCooldown, 'noop');
 
     // Background visibility check blocks firing
     document.hidden = true;
     document.visibilityState = 'hidden';
-    const resHidden = assistantManager.evaluateHeartbeatTick({ now: Date.now() + 300000, randomVal: 0.001 });
+    const resHidden = assistantManager.evaluateHeartbeatTick({ now: nowActive + 200000, randomVal: 0.001 });
     assert.equal(resHidden, 'hidden');
     document.hidden = false;
     document.visibilityState = 'visible';
@@ -294,7 +312,8 @@ await test('2. Cortex active reading-period bubble + 180s cooldown + lucky 10~60
     assert.equal(evMin.type, 'lucky_money');
     assert.ok(evMin.gain >= 10 && evMin.gain <= 60, `Expected 10..60 FP, got ${evMin.gain}`);
     assert.equal(userState.fatePoints, fpBefore + evMin.gain);
-    document.getElementById('lilith-bubble-cn')?.remove();
+    UIManager.dismissActiveBubble();
+    userState.bubbleAutoDismissSeconds = 8;
     Math.random = origRand;
 });
 

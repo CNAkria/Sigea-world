@@ -15,6 +15,12 @@ import {
     parseChoiceLines,
 } from './tag_projector.js';
 import { getFastChannelRecord } from './fast_channel.js';
+import {
+    detectLegacyPresetRendererActive,
+    inspectLegacyPresetRenderer,
+} from './legacy_guard.js';
+
+export { detectLegacyPresetRendererActive, inspectLegacyPresetRenderer };
 
 const SKIP_SELECTOR = [
     '.sg-time-card',
@@ -24,6 +30,7 @@ const SKIP_SELECTOR = [
     '.sw-summon-bar',
     '.sigea-embedded-dashboard-container',
     '.acu-embedded-options-container',
+    '.sw-void-core-dock',
     '.sw-colored-span',
 ].join(', ');
 
@@ -315,47 +322,160 @@ export function upgradeLegacyArchivedDom(mesTextEl, { ctxUserName = null } = {})
         }
     }
 
-    // 3. Upgrade raw ⟦SGB1:角色名⟧...⟦/SGB1:角色名⟧ or hidden <choices> text inside TextNodes
+    // 3. Hardened cross-node & unclosed ⟦SGB1:角色名⟧ / ⟦/SGB1:角色名⟧ sanitizer + colorizer
+    // Strips ALL stray/unclosed/cross-node ⟦SGB1:...⟧ markers and colors valid paired spans without mutating msg.mes
     if (doc) {
-        const { segments } = collectVisibleTextNodes(mesTextEl);
-        const sgb1Re = /⟦SGB1:([^⟧\r\n]+?)⟧([\s\S]*?)⟦\/SGB1:\1⟧/g;
-        for (const seg of segments) {
-            const raw = String(seg.node.nodeValue ?? seg.node.textContent ?? '');
-            if (!raw.includes('⟦SGB1:')) continue;
-            const parent = seg.node.parentNode;
-            if (!parent) continue;
-            let last = 0;
-            let m;
-            let touched = false;
-            const nodes = [];
-            sgb1Re.lastIndex = 0;
-            while ((m = sgb1Re.exec(raw)) !== null) {
-                touched = true;
-                if (m.index > last) nodes.push(doc.createTextNode(raw.slice(last, m.index)));
-                const rawTag = m[1].trim();
-                const inner = m[2];
-                const isThought = rawTag.endsWith('心声') && rawTag.length > 2;
-                const roleName = isThought ? rawTag.slice(0, -2) : rawTag;
-                if (/^(?:choices|行动选项)$/i.test(rawTag)) {
-                    // Hide legacy choices block cleanly
-                } else {
-                    const pal = resolveRolePalette(roleName, { ctxUserName });
-                    if (pal && !pal.isProtagonist && pal.tier !== 'T3') {
-                        const kind = isThought ? 'thought' : (/^[“"「『]/.test(inner.trim()) ? 'dialogue' : 'mention');
-                        const sp = buildColoredSpanElement(doc, pal, kind, false);
-                        sp.appendChild(doc.createTextNode(inner));
-                        nodes.push(sp);
-                        legacyRoles.add(pal.name);
+        const { fullText, segments } = collectVisibleTextNodes(mesTextEl);
+        if (fullText.includes('⟦SGB1:') || fullText.includes('⟦/SGB1:')) {
+            const tokenRe = /⟦(\/?)SGB1:([^⟧\r\n]*?)⟧/g;
+            const tokens = [];
+            let tm;
+            while ((tm = tokenRe.exec(fullText)) !== null) {
+                tokens.push({
+                    isClose: tm[1] === '/',
+                    rawTag: String(tm[2] || '').trim(),
+                    start: tm.index,
+                    end: tm.index + tm[0].length,
+                });
+            }
+
+            if (tokens.length > 0) {
+                const stripRanges = []; // ranges whose text must be removed from DOM TextNodes
+                const colorSpans = [];  // valid paired content ranges to wrap in colored spans
+                const stack = [];
+
+                for (const tk of tokens) {
+                    // Always strip the marker token itself
+                    stripRanges.push({ start: tk.start, end: tk.end });
+                    if (!tk.isClose) {
+                        stack.push(tk);
                     } else {
-                        nodes.push(doc.createTextNode(inner));
+                        // Match closest open tag with same rawTag (or top of stack if tag omitted)
+                        let matchIdx = -1;
+                        for (let s = stack.length - 1; s >= 0; s--) {
+                            if (!tk.rawTag || stack[s].rawTag === tk.rawTag) {
+                                matchIdx = s;
+                                break;
+                            }
+                        }
+                        if (matchIdx !== -1) {
+                            const openTk = stack[matchIdx];
+                            stack.splice(matchIdx); // close matched + any unclosed inner markers
+                            const innerStart = openTk.end;
+                            const innerEnd = tk.start;
+                            if (innerEnd > innerStart) {
+                                const rawTag = openTk.rawTag;
+                                if (/^(?:choices|行动选项)$/i.test(rawTag)) {
+                                    // Hide legacy choices block content cleanly
+                                    stripRanges.push({ start: innerStart, end: innerEnd });
+                                } else {
+                                    const isThought = rawTag.endsWith('心声') && rawTag.length > 2;
+                                    const roleName = isThought ? rawTag.slice(0, -2) : rawTag;
+                                    const pal = resolveRolePalette(roleName, { ctxUserName });
+                                    if (pal && !pal.isProtagonist && pal.tier !== 'T3') {
+                                        const innerText = fullText.slice(innerStart, innerEnd);
+                                        const kind = isThought ? 'thought' : (/^[“"「『]/.test(innerText.trim()) ? 'dialogue' : 'mention');
+                                        colorSpans.push({
+                                            start: innerStart,
+                                            end: innerEnd,
+                                            palette: pal,
+                                            kind,
+                                        });
+                                        legacyRoles.add(pal.name);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                last = m.index + m[0].length;
-            }
-            if (touched) {
-                if (last < raw.length) nodes.push(doc.createTextNode(raw.slice(last)));
-                for (const n of nodes) parent.insertBefore(n, seg.node);
-                parent.removeChild(seg.node);
+
+                // Also hide unclosed trailing choices block if any
+                for (const unclosed of stack) {
+                    if (/^(?:choices|行动选项)$/i.test(unclosed.rawTag) && unclosed.end < fullText.length) {
+                        stripRanges.push({ start: unclosed.end, end: fullText.length });
+                    }
+                }
+
+                // Build per-TextNode operations combining strip + color ranges
+                stripRanges.sort((a, b) => a.start - b.start);
+                const mergedStrip = [];
+                for (const r of stripRanges) {
+                    if (mergedStrip.length === 0 || r.start > mergedStrip[mergedStrip.length - 1].end) {
+                        mergedStrip.push({ start: r.start, end: r.end });
+                    } else {
+                        mergedStrip[mergedStrip.length - 1].end = Math.max(mergedStrip[mergedStrip.length - 1].end, r.end);
+                    }
+                }
+
+                const isStrippedAt = (pos) => {
+                    for (const r of mergedStrip) {
+                        if (pos < r.start) return false;
+                        if (pos < r.end) return true;
+                    }
+                    return false;
+                };
+
+                const colorAt = (pos) => {
+                    for (let i = colorSpans.length - 1; i >= 0; i--) {
+                        const c = colorSpans[i];
+                        if (pos >= c.start && pos < c.end) return c;
+                    }
+                    return null;
+                };
+
+                for (const seg of segments) {
+                    const parent = seg.node.parentNode;
+                    if (!parent) continue;
+                    const raw = String(seg.node.nodeValue ?? seg.node.textContent ?? '');
+                    if (!raw) continue;
+
+                    // Quick check: does this TextNode intersect any strip or color range?
+                    const intersectsStrip = mergedStrip.some(r => r.start < seg.end && r.end > seg.start);
+                    const intersectsColor = colorSpans.some(c => c.start < seg.end && c.end > seg.start);
+                    if (!intersectsStrip && !intersectsColor) continue;
+
+                    // Build runs for this TextNode
+                    const runs = [];
+                    let i = 0;
+                    while (i < raw.length) {
+                        const abs = seg.start + i;
+                        if (isStrippedAt(abs)) {
+                            i++;
+                            continue;
+                        }
+                        const col = colorAt(abs);
+                        let j = i + 1;
+                        while (j < raw.length) {
+                            const absJ = seg.start + j;
+                            if (isStrippedAt(absJ)) break;
+                            if (colorAt(absJ) !== col) break;
+                            j++;
+                        }
+                        runs.push({ text: raw.slice(i, j), col });
+                        i = j;
+                    }
+
+                    const frag = doc.createDocumentFragment ? doc.createDocumentFragment() : null;
+                    const outNodes = [];
+                    for (const run of runs) {
+                        if (!run.text) continue;
+                        if (run.col) {
+                            const sp = buildColoredSpanElement(doc, run.col.palette, run.col.kind, false);
+                            sp.appendChild(doc.createTextNode(run.text));
+                            outNodes.push(sp);
+                        } else {
+                            outNodes.push(doc.createTextNode(run.text));
+                        }
+                    }
+
+                    if (frag) {
+                        for (const n of outNodes) frag.appendChild(n);
+                        parent.insertBefore(frag, seg.node);
+                    } else {
+                        for (const n of outNodes) parent.insertBefore(n, seg.node);
+                    }
+                    parent.removeChild(seg.node);
+                }
             }
         }
     }
@@ -416,6 +536,11 @@ export const ProseColorizer = {
 
         const mesText = mesEl.querySelector?.('.mes_text');
         if (!mesText) return { mode: 'noop', wrappedCount: 0, appearedRoles: [] };
+
+        // Smart yield guard: if a legacy preset-embedded SGB1 renderer is active, do NOT touch or wrap DOM
+        if (detectLegacyPresetRendererActive()) {
+            return { mode: 'legacy_yield', wrappedCount: 0, appearedRoles: [] };
+        }
 
         // Step 1: Always unwrap previous `.sw-colored-span` cleanly (100% idempotent)
         unwrapColoredSpans(mesText);

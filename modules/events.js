@@ -96,6 +96,7 @@ export const EventManager = {
         bindSTEvent(eventTypes.CHAT_CHANGED, () => {
             clearWorldbookCache();
             assistantManager.clearAutoEvaluatedSwipes();
+            FastChannel.clearCompletedFloors();
             setTimeout(() => {
                 this.ui?.mountTopbarEntry?.();
                 this.ui?.mountWandMenuEntry?.();
@@ -242,8 +243,9 @@ export const EventManager = {
                         node.classList.contains('sw-colored-span') ||
                         node.classList.contains('sw-fc-shimmer-bar') ||
                         node.classList.contains('acu-embedded-options-container') ||
+                        node.classList.contains('sw-void-core-dock') ||
                         node.classList.contains('sigea-embedded-dashboard-container') ||
-                        Boolean(node.closest?.('.sigea-world-comment-card, .sw-summon-bar, .sigea-embedded-dashboard-container, .acu-embedded-options-container'))
+                        Boolean(node.closest?.('.sigea-world-comment-card, .sw-summon-bar, .sigea-embedded-dashboard-container, .acu-embedded-options-container, .sw-void-core-dock'))
                     );
                 };
 

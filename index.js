@@ -1,4 +1,4 @@
-// index.js — Sigea world v4.0.3 native ES module entry point (SillyTavern PC & Luker Android)
+// index.js — Sigea world v4.1.0 native ES module entry point (SillyTavern PC & Luker Android)
 
 import { validateState, getSTContext } from './modules/storage.js';
 import { loadSigeaSeed } from './modules/persona.js';
@@ -79,7 +79,7 @@ async function boot() {
                     PaletteRegistry,
                 };
             }
-            console.log('[Sigea world] v4.0.3 initialized successfully.');
+            console.log('[Sigea world] v4.1.0 initialized successfully.');
         } catch (err) {
             console.error('[Sigea world] Boot error:', err);
         } finally {

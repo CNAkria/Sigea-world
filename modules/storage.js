@@ -178,7 +178,7 @@ export function validateState() {
                 g.dynamicPoolInterval = Math.max(10, Math.min(60, parseInt(g.dynamicContentInterval, 10) || 20));
             }
             if (g.dynamicPoolCount === undefined && g.dynamicContentCount !== undefined) {
-                g.dynamicPoolCount = Math.max(2, Math.min(4, parseInt(g.dynamicContentCount, 10) || 3));
+                g.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(g.dynamicContentCount, 10) || 6));
             }
             if (g.dynamicPoolTriggerChance === undefined && g.dynamicContentTriggerChance !== undefined) {
                 g.dynamicPoolTriggerChance = Math.max(0, Math.min(100, parseInt(g.dynamicContentTriggerChance, 10) || 80));
@@ -251,18 +251,37 @@ export function validateState() {
     g.entityAllowMainQuestTags = Boolean(g.entityAllowMainQuestTags);
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
 
-    // v4.0.0 Fast Channel, Prose Colorizer & Action Options Dock state guards
+    // v4.0.0 ~ v4.1.0 Fast Channel, Void Core Dock, Cortex Piggyback, Companion Override & Bubble Controls
     g.enableProseColorizer = g.enableProseColorizer !== false;
     g.enableActionChoices = g.enableActionChoices !== false;
+    g.forceOverrideLegacyRenderer = Boolean(g.forceOverrideLegacyRenderer);
     if (!['api_with_prepass', 'api_only', 'local_only'].includes(g.colorizerMode)) {
         g.colorizerMode = 'api_with_prepass';
     }
     g.colorizerLocalPrepass = g.colorizerLocalPrepass !== false;
     g.fastChannelPresetName = typeof g.fastChannelPresetName === 'string' ? g.fastChannelPresetName : '';
-    g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 16384));
+    g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 32768));
     g.optionDockLayout = g.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
     g.optionDockSendMode = g.optionDockSendMode === 'send' ? 'send' : 'fill';
     g.optionDockCollapsed = Boolean(g.optionDockCollapsed);
+    g.voidCoreCollapsed = Boolean(g.voidCoreCollapsed);
+    if (!['choices', 'colorizer', 'database'].includes(g.voidCoreActiveTab)) {
+        g.voidCoreActiveTab = 'choices';
+    }
+    g.voidCoreShowDbTabWhenEmpty = Boolean(g.voidCoreShowDbTabWhenEmpty);
+    g.autoRetryOnRefusal = Boolean(g.autoRetryOnRefusal);
+    g.cortexPiggybackOnComment = g.cortexPiggybackOnComment !== false;
+    g.cortexApiPresetName = typeof g.cortexApiPresetName === 'string' ? g.cortexApiPresetName : '';
+    g.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(g.dynamicPoolCount, 10) || 6));
+    g.customCompanionRuleEnabled = g.customCompanionRuleEnabled !== false;
+    g.customCompanionRuleText = typeof g.customCompanionRuleText === 'string' ? g.customCompanionRuleText : '';
+    g.bubbleDismissOnClickSelf = g.bubbleDismissOnClickSelf !== false;
+    g.bubbleDismissOnClickOutside = Boolean(g.bubbleDismissOnClickOutside);
+    {
+        const rawSec = g.bubbleAutoDismissSeconds;
+        const parsedSec = (rawSec === '' || rawSec === null || rawSec === undefined) ? 8 : Number(rawSec);
+        g.bubbleAutoDismissSeconds = Number.isFinite(parsedSec) ? Math.max(0, Math.min(120, Math.round(parsedSec))) : 8;
+    }
     if (!g.colorizerPrefs || typeof g.colorizerPrefs !== 'object') {
         g.colorizerPrefs = { renderMode: 'stroke', syncBubbleColor: true, overrides: {} };
     } else {

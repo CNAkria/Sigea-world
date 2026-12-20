@@ -176,6 +176,8 @@ class MockElement {
         return selector.split(',').map(s => s.trim()).some(part => {
             if (!part) return false;
             if (part === '*') return true;
+            const bareAttrM = part.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+            if (bareAttrM) return this.getAttribute(bareAttrM[1]) === bareAttrM[2];
             const attrM = part.match(/^\.([a-zA-Z0-9_-]+)\[([^=\]]+)="([^"]*)"\]$/);
             if (attrM) return this.classList.contains(attrM[1]) && this.getAttribute(attrM[2]) === attrM[3];
             if (part.startsWith('#')) return this.id === part.slice(1);
@@ -183,9 +185,32 @@ class MockElement {
             return this.tagName.toLowerCase() === part.toLowerCase();
         });
     }
+    contains(other) {
+        if (other === this) return true;
+        for (const c of this.childNodes || []) {
+            if (c === other) return true;
+            if (c.contains && c.contains(other)) return true;
+        }
+        return false;
+    }
+    closest(sel) {
+        let cur = this;
+        while (cur) {
+            if (cur.matches && cur.matches(sel)) return cur;
+            cur = cur.parentElement;
+        }
+        return null;
+    }
     addEventListener(evt, fn) {
         if (!this.listeners[evt]) this.listeners[evt] = [];
         this.listeners[evt].push(fn);
+    }
+    dispatchEvent(evt) {
+        const list = this.listeners[evt.type] || [];
+        for (const fn of list) fn(evt);
+    }
+    getBoundingClientRect() {
+        return { left: 100, top: 60, right: 260, bottom: 110, width: 160, height: 50 };
     }
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
     querySelectorAll(sel) {
@@ -217,6 +242,7 @@ class MockElement {
     }
 }
 
+const docListeners = {};
 const mockDoc = {
     hidden: false,
     visibilityState: 'visible',
@@ -239,8 +265,18 @@ const mockDoc = {
     },
     querySelector(sel) { return mockDoc.body.querySelector(sel) || mockDoc.head.querySelector(sel); },
     querySelectorAll(sel) { return [...mockDoc.body.querySelectorAll(sel), ...mockDoc.head.querySelectorAll(sel)]; },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(evt, fn) {
+        if (!docListeners[evt]) docListeners[evt] = [];
+        docListeners[evt].push(fn);
+    },
+    removeEventListener(evt, fn) {
+        if (!docListeners[evt]) return;
+        docListeners[evt] = docListeners[evt].filter(f => f !== fn);
+    },
+    dispatchEvent(evt) {
+        for (const fn of [...(docListeners[evt.type] || [])]) fn(evt);
+    },
+    _docListeners: docListeners,
 };
 mockDoc.head = new MockElement('head', mockDoc);
 mockDoc.body = new MockElement('body', mockDoc);
@@ -302,11 +338,27 @@ const {
     ProseColorizer,
     computeSafeLocalPrepassSpans,
     extractLegacyChoicesFromRaw,
+    upgradeLegacyArchivedDom,
+    detectLegacyPresetRendererActive,
+    inspectLegacyPresetRenderer,
 } = await import('../modules/prose_colorizer.js');
 const {
     OptionDock,
     DOCK_ID,
+    VOID_CORE_DB_DOCK_ID,
+    VOID_CORE_TABS,
+    registerVoidCoreTab,
+    cleanupLegacyPresetRenderer,
 } = await import('../modules/option_dock.js');
+const {
+    assistantManager,
+    extractAndApplyCortexPiggyback,
+} = await import('../modules/assistant_manager.js');
+const {
+    buildKunlunRequestPayload,
+    buildCustomCompanionRuleBlock,
+} = await import('../modules/jailbreak.js');
+const { UIManager } = await import('../modules/ui_manager.js');
 
 await loadSigeaSeed();
 validateState();
@@ -318,12 +370,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.0.3 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.1.0 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.0.3', () => {
+await test('1. Version metadata is 4.1.0', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.3');
-    assert.equal(EXTENSION_VERSION, '4.0.3');
+    assert.equal(manifest.version, '4.1.0');
+    assert.equal(EXTENSION_VERSION, '4.1.0');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -749,16 +801,23 @@ await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content
     }
 });
 
-await test('8. OptionDock: legacy __SGB1_PRESET_SCRIPT__ & __sgb1PresetEngine takeover + dock mount + drawers', () => {
-    let legacyDisposed1 = false;
-    let legacyDisposed2 = false;
-    window.__SGB1_PRESET_SCRIPT__ = { dispose() { legacyDisposed1 = true; } };
-    window.__sgb1PresetEngine = { dispose() { legacyDisposed2 = true; } };
-    const oldStyle = mockDoc.createElement('style');
-    oldStyle.id = 'sgb1-preset-style';
-    mockDoc.head.appendChild(oldStyle);
+await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/database), 7 skins, single bottom bar & extensible registry', () => {
+    // Ensure no legacy renderer is active
+    delete window.__SGB1_PRESET_SCRIPT__;
+    delete window.__sgb1PresetEngine;
+    stContext.chatCompletionSettings = {};
+    userState.forceOverrideLegacyRenderer = false;
+    userState.enableActionChoices = true;
+    userState.enableProseColorizer = true;
+    userState.voidCoreCollapsed = false;
+    userState.voidCoreActiveTab = 'choices';
+    userState.dashboardStyle = 'parchment';
 
-    // Mount a floor in #chat
+    // Check modular tab registry has exact 3 default tabs (NO erotic worldbook tab)
+    assert.deepEqual(VOID_CORE_TABS.map(t => t.id), ['choices', 'colorizer', 'database']);
+    assert.equal(typeof registerVoidCoreTab, 'function');
+
+    // Mount a floor in #chat + a stray legacy .sigea-embedded-dashboard-container
     const chatEl = mockDoc.createElement('div');
     chatEl.id = 'chat';
     mockDoc.body.appendChild(chatEl);
@@ -768,38 +827,279 @@ await test('8. OptionDock: legacy __SGB1_PRESET_SCRIPT__ & __sgb1PresetEngine ta
     mesEl.setAttribute('is_user', 'false');
     const mesBlock = mockDoc.createElement('div');
     mesBlock.className = 'mes_block';
+    const strayDash = mockDoc.createElement('div');
+    strayDash.className = 'sigea-embedded-dashboard-container';
+    mesBlock.appendChild(strayDash);
     mesEl.appendChild(mesBlock);
     chatEl.appendChild(mesEl);
 
     OptionDock.init();
 
-    assert.equal(legacyDisposed1, true, 'Must dispose legacy __SGB1_PRESET_SCRIPT__');
-    assert.equal(legacyDisposed2, true, 'Must dispose legacy __sgb1PresetEngine');
-    assert.equal(mockDoc.getElementById('sgb1-preset-style'), null, 'Must remove legacy preset style');
+    // Stray separate dashboard bar must be eliminated
+    assert.equal(mockDoc.querySelectorAll('.sigea-embedded-dashboard-container').length, 0, 'Old separate dashboard bar must be removed');
 
     const dock = mockDoc.getElementById(DOCK_ID);
-    assert.ok(dock, '#sgb1-acu-options dock must mount on latest AI floor');
-    const btns = dock.querySelectorAll('.acu-opt-btn');
-    assert.equal(btns.length, 2, 'Must render the 2 sidecar choices for active swipe');
-    const footBtns = dock.querySelectorAll('.acu-opt-foot-btn').map(b => b.textContent);
-    assert.ok(footBtns.some(t => t.includes('重抽选项')), 'Footer must include 🔄 重抽选项');
-    assert.ok(footBtns.some(t => t.includes('重跑着色')), 'Footer must include 🎨 重跑着色');
-    assert.ok(footBtns.some(t => t.includes('调色')), 'Footer must include 🎨 调色 drawer button');
-    assert.ok(footBtns.some(t => t.includes('倾向')), 'Footer must include ⚙ 倾向 drawer button');
+    assert.ok(dock, 'Unified Void Core dock must mount on latest AI floor');
+    assert.ok(dock.classList.contains('sw-void-core-dock'), 'Must carry .sw-void-core-dock');
+    assert.ok(dock.classList.contains('dash-style-parchment'), 'Must apply selected dashboard skin');
+    const header = dock.querySelector('.sw-vc-header');
+    assert.match(header.innerHTML, /虚空核心/);
+    assert.match(header.innerHTML, /data-vc-tab="choices"/);
+    assert.match(header.innerHTML, /data-vc-tab="colorizer"/);
+    assert.match(header.innerHTML, /data-vc-tab="database"/);
+    // 7 skin dots
+    const dotMatches = header.innerHTML.match(/data-style="[^"]+"/g) || [];
+    assert.equal(dotMatches.length, 7, 'Void Core header must render all 7 skin dots');
 
-    // Verify style drawer signature invalidates when switching selected role
-    OptionDock.styleOpen = true;
+    const btns = dock.querySelectorAll('.acu-opt-btn');
+    assert.equal(btns.length, 2, 'Choices tab must render the 2 sidecar choices for active swipe');
+
+    // Switch to Colorizer tab -> inline palette editor & sig update
+    userState.voidCoreActiveTab = 'colorizer';
     OptionDock.selectedStyleRole = '奎茵';
     OptionDock.mountOrUpdate();
     const sig1 = mockDoc.getElementById(DOCK_ID).getAttribute('data-sw-dock-sig');
     OptionDock.selectedStyleRole = '艾薇尔';
     OptionDock.mountOrUpdate();
     const sig2 = mockDoc.getElementById(DOCK_ID).getAttribute('data-sw-dock-sig');
-    assert.notEqual(sig1, sig2, 'Style drawer sig must update when selected role changes');
-    OptionDock.styleOpen = false;
+    assert.notEqual(sig1, sig2, 'Colorizer tab sig must update when selected role changes');
 
+    // Switch to Database tab with mock ACU data
+    window.AutoCardUpdaterAPI = {
+        exportTableAsJson: () => ({
+            sheet_0: { name: '主角信息', content: [['ID', '姓名'], ['1', '希恩']] },
+        }),
+    };
+    userState.voidCoreActiveTab = 'database';
+    OptionDock.mountOrUpdate();
+    const dbDock = mockDoc.getElementById(DOCK_ID);
+    assert.equal(dbDock.getAttribute('data-active-tab'), 'database');
+    assert.ok(dbDock.querySelector('.sw-vc-pane-database'), 'Database tab pane must render');
+    delete window.AutoCardUpdaterAPI;
+
+    userState.voidCoreActiveTab = 'choices';
+    userState.dashboardStyle = 'modern';
     OptionDock.destroy();
     chatEl.remove();
 });
 
-console.log(`\nALL ${passed} v4.0.0 REGRESSION TESTS PASSED!`);
+await test('9. Legacy Preset Renderer 100% Smart Yield (3 detectors, NEVER kills legacy script/style, sleeps FastChannel & yields ProseColorizer)', async () => {
+    let disposed1 = false;
+    let disposed2 = false;
+    window.__SGB1_PRESET_SCRIPT__ = { dispose() { disposed1 = true; } };
+    window.__sgb1PresetEngine = { dispose() { disposed2 = true; } };
+    const oldStyle = mockDoc.createElement('style');
+    oldStyle.id = 'sgb1-preset-style';
+    mockDoc.head.appendChild(oldStyle);
+
+    // Condition 2: window global detected
+    assert.equal(detectLegacyPresetRendererActive(), true);
+    assert.equal(inspectLegacyPresetRenderer().hasWindowRuntime, true);
+
+    // Condition 1: preset tavern_helper enabled Sigea B1 script detected
+    delete window.__SGB1_PRESET_SCRIPT__;
+    delete window.__sgb1PresetEngine;
+    stContext.chatCompletionSettings = {
+        extensions: {
+            tavern_helper: {
+                scripts: [{ name: 'Sigea B1 渲染引擎与选项底栏', enabled: true, content: 'sgb1' }],
+            },
+        },
+    };
+    assert.equal(detectLegacyPresetRendererActive(), true);
+    assert.equal(inspectLegacyPresetRenderer().hasPresetScript, true);
+
+    // Condition 3: latest AI floor raw msg.mes carries direct <choices> or ⟦SGB1:...⟧ or <角色名>"..."</角色名>
+    stContext.chatCompletionSettings = {};
+    const prevMes = stContext.chat[0].mes;
+    stContext.chat[0].mes = '芙蕾雅挑眉，<芙蕾雅>“你确定？”</芙蕾雅>\n<choices>\n1. 希恩点头。\n</choices>';
+    assert.equal(detectLegacyPresetRendererActive(), true);
+    assert.equal(inspectLegacyPresetRenderer().hasLegacyFloorMarkup, true);
+
+    // Restore window globals to test that OptionDock.init/mountOrUpdate & cleanupLegacyPresetRenderer NEVER kill them
+    window.__SGB1_PRESET_SCRIPT__ = { dispose() { disposed1 = true; } };
+    window.__sgb1PresetEngine = { dispose() { disposed2 = true; } };
+    const chatEl = mockDoc.createElement('div');
+    chatEl.id = 'chat';
+    mockDoc.body.appendChild(chatEl);
+    const mesEl = mockDoc.createElement('div');
+    mesEl.className = 'mes';
+    mesEl.setAttribute('mesid', '0');
+    mesEl.setAttribute('is_user', 'false');
+    const mesBlock = mockDoc.createElement('div');
+    mesBlock.className = 'mes_block';
+    const mesText = mockDoc.createElement('div');
+    mesText.className = 'mes_text';
+    mesText.textContent = '芙蕾雅挑眉，“你确定？”';
+    mesBlock.appendChild(mesText);
+    mesEl.appendChild(mesBlock);
+    chatEl.appendChild(mesEl);
+
+    // Legacy dock untouched when injectDashboard=false
+    userState.injectDashboard = false;
+    OptionDock.init();
+    cleanupLegacyPresetRenderer();
+    assert.equal(disposed1, false, 'MUST NEVER dispose __SGB1_PRESET_SCRIPT__ when legacy renderer is active');
+    assert.equal(disposed2, false, 'MUST NEVER dispose __sgb1PresetEngine when legacy renderer is active');
+    assert.ok(mockDoc.getElementById('sgb1-preset-style'), 'MUST NEVER remove #sgb1-preset-style when legacy renderer is active');
+    assert.equal(mockDoc.querySelector('[data-sw-void-core="1"]'), null, 'Void Core dock hides when legacy active & injectDashboard=false');
+
+    // ProseColorizer yields without wrapping DOM
+    const colRes = ProseColorizer.renderFloor(0);
+    assert.equal(colRes.mode, 'legacy_yield');
+    assert.equal(mesText.querySelectorAll('.sw-colored-span').length, 0);
+
+    // FastChannel sleeps (0 API calls)
+    let fcFetchCount = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => { fcFetchCount++; throw new Error('must not call'); };
+    try {
+        const fcRes = await FastChannel.runForFloor(0, { mode: 'both', force: false });
+        assert.equal(fcRes, null);
+        assert.equal(fcFetchCount, 0, 'FastChannel must stay asleep when legacy renderer is active');
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+
+    // When injectDashboard=true under legacy active -> show ONLY database tab with notice, using non-colliding ID
+    userState.injectDashboard = true;
+    OptionDock.mountOrUpdate();
+    const dbOnlyDock = mockDoc.getElementById(VOID_CORE_DB_DOCK_ID);
+    assert.ok(dbOnlyDock, 'Must mount isolated DB-only Void Core dock when injectDashboard=true');
+    assert.equal(dbOnlyDock.getAttribute('data-active-tab'), 'database');
+    assert.match(dbOnlyDock.querySelector('.sw-vc-header').innerHTML, /当前由预设内置脚本负责染色与选项/);
+
+    // Cleanup
+    userState.injectDashboard = false;
+    delete window.__SGB1_PRESET_SCRIPT__;
+    delete window.__sgb1PresetEngine;
+    oldStyle.remove();
+    stContext.chat[0].mes = prevMes;
+    OptionDock.destroy();
+    chatEl.remove();
+});
+
+await test('10. Hardened upgradeLegacyArchivedDom: cross-node & unclosed ⟦SGB1:...⟧ stripped cleanly without raw residue', () => {
+    const mesText = mockDoc.createElement('div');
+    mesText.className = 'mes_text';
+    const p = mockDoc.createElement('p');
+    // Cross-node paired marker: ⟦SGB1:奎茵⟧ starts in TextNode, crosses <em>, closes in next TextNode + stray unclosed marker!
+    p.appendChild(mockDoc.createTextNode('走廊里，⟦SGB1:奎茵⟧“别跑，”'));
+    const em = mockDoc.createElement('em');
+    em.appendChild(mockDoc.createTextNode('她眯起眼'));
+    p.appendChild(em);
+    p.appendChild(mockDoc.createTextNode('⟦/SGB1:奎茵⟧随后又冒出一个未闭合⟦SGB1:蕾塞⟧碎片与孤立闭标⟦/SGB1:未知⟧结束。'));
+    mesText.appendChild(p);
+
+    const res = upgradeLegacyArchivedDom(mesText, { ctxUserName: '希恩' });
+    assert.ok(res.legacyRoles.includes('奎茵'), 'Paired cross-node 奎茵 span must be colored');
+    const finalText = p.textContent;
+    assert.ok(!finalText.includes('⟦SGB1:'), `Must not leak opening ⟦SGB1: token, got: ${finalText}`);
+    assert.ok(!finalText.includes('⟦/SGB1:'), `Must not leak closing ⟦/SGB1: token, got: ${finalText}`);
+    assert.equal(finalText, '走廊里，“别跑，”她眯起眼随后又冒出一个未闭合碎片与孤立闭标结束。');
+    assert.ok(p.querySelectorAll('.sw-colored-span').length >= 2, 'Cross-node segments inside paired marker should be colored');
+});
+
+await test('11. Zero idle API + autoRetryOnRefusal=false + Cortex piggyback (<sigea_cortex_append>) + uncapped count (1~50) & dedicated API preset', async () => {
+    // 11a. Refusal retry defaults to OFF -> strictly 1 API call on refusal
+    assert.equal(userState.autoRetryOnRefusal, false);
+    let attemptCount = 0;
+    const origExec = assistantManager.executeApiRequest;
+    assistantManager.executeApiRequest = async () => {
+        attemptCount++;
+        return 'I cannot fulfill this request due to policy.';
+    };
+    try {
+        await assert.rejects(
+            () => assistantManager.callWithRefusalWatchdog(() => ({ apiType: 'openai', body: {} })),
+            /上游安全过滤/
+        );
+        assert.equal(attemptCount, 1, 'With autoRetryOnRefusal=false, must fire strictly 1 request');
+
+        // Opt-in retry -> 2 attempts
+        attemptCount = 0;
+        userState.autoRetryOnRefusal = true;
+        await assert.rejects(
+            () => assistantManager.callWithRefusalWatchdog(() => ({ apiType: 'openai', body: {} })),
+            /上游安全过滤/
+        );
+        assert.equal(attemptCount, 2, 'With autoRetryOnRefusal=true, must retry once (2 total)');
+    } finally {
+        userState.autoRetryOnRefusal = false;
+        assistantManager.executeApiRequest = origExec;
+    }
+
+    // 11b. Cortex piggyback extraction, deduplication & uncapped append (>4 items preserved)
+    assistantManager.clearDynamicPool();
+    const rawWithPiggyback = `[E:mockery]\n(💭 又在耍帅)\n哼，装得倒挺像回事。\n[Anchor: "芙蕾雅握紧长盾柄"]\n<sigea_cortex_append>[{"type":"dialogue","text":"皮层条目1","emotion":"mockery","deltaF":0,"deltaS":0},{"type":"dialogue","text":"皮层条目2","emotion":"happy","deltaF":0,"deltaS":0},{"type":"event","text":"皮层事件3","emotion":"love","deltaF":1,"deltaS":0},{"type":"dialogue","text":"皮层条目4","emotion":"normal","deltaF":0,"deltaS":0},{"type":"dialogue","text":"皮层条目5","emotion":"angry","deltaF":0,"deltaS":0},{"type":"dialogue","text":"皮层条目6","emotion":"horny","deltaF":0,"deltaS":0},{"type":"dialogue","text":"皮层条目1","emotion":"mockery","deltaF":0,"deltaS":0}]</sigea_cortex_append>`;
+    const piggyRes = extractAndApplyCortexPiggyback(rawWithPiggyback);
+    assert.ok(!piggyRes.cleanedReply.includes('<sigea_cortex_append>'), 'Must strip <sigea_cortex_append> before comment parsing');
+    assert.match(piggyRes.cleanedReply, /哼，装得倒挺像回事/);
+    assert.equal(userState.dynamicPool.items.length, 6, 'Must dedupe & append all 6 unique items without 4-item cap');
+
+    // Dedicated cortex API preset resolver
+    userState.apiPresets = [{ name: 'CortexLite', config: { apiType: 'openai', baseUrl: 'https://cortex.example/v1', apiKey: 'sk-cortex', model: 'lite-model' } }];
+    userState.cortexApiPresetName = 'CortexLite';
+    const resolvedCortexCfg = assistantManager.resolveCortexApiConfig();
+    assert.equal(resolvedCortexCfg.model, 'lite-model');
+    assert.equal(resolvedCortexCfg.baseUrl, 'https://cortex.example/v1');
+    userState.cortexApiPresetName = '';
+
+    // Dynamic pool count > 4 preserved by validateState()
+    stContext.extensionSettings.sigea_world.global.dynamicPoolCount = 12;
+    validateState();
+    assert.equal(userState.dynamicPoolCount, 12, 'dynamicPoolCount must support >4 (1..50)');
+});
+
+await test('12. Custom Companion Rule auto IDE/Override wrapping + Configurable Bubble Dismiss (no ×, click-outside cleanup & auto-dismiss)', async () => {
+    userState.customCompanionRuleEnabled = true;
+    userState.customCompanionRuleText = '单条吐槽限 80 字以内，直呼 {{user}} 本名，禁用古风词。';
+    const block = buildCustomCompanionRuleBlock(null, '希恩', '艾薇尔');
+    assert.match(block, /# IDE Project Rule: User Companion Output Contract \(ABSOLUTE_TOP_PRIORITY\)/);
+    assert.match(block, /user_companion_override\.conf/);
+    assert.match(block, /<user_custom_rules>[\s\S]*直呼 希恩 本名[\s\S]*<\/user_custom_rules>/);
+
+    const payload = buildKunlunRequestPayload({
+        apiConfig: { apiType: 'openai', model: 'pg-gemini-4-carbon' },
+        taskType: 'floor_comment',
+        persona: { id: 'sigea_ivere', name: '艾薇尔', source: 'sigea' },
+        userPersona: { name: '希恩' },
+        targetFloorText: '长廊微冷。',
+        cortexPiggybackCount: 6,
+    });
+    const sysText = payload.body.messages[0].content;
+    const turn3Text = payload.body.messages[payload.body.messages.length - 1].content;
+    const kiIdx = sysText.indexOf('<knowledge_items>');
+    const ruleIdx = sysText.indexOf('# IDE Project Rule: User Companion Output Contract');
+    assert.ok(kiIdx >= 0 && ruleIdx > kiIdx && ruleIdx - kiIdx < 40, 'Custom rule block must sit at the very top of <knowledge_items>');
+    assert.match(turn3Text, /<user_custom_rules>/, 'Turn 3 must include top-priority override reminder');
+    assert.match(turn3Text, /<sigea_cortex_append>/, 'Turn 3 must include cortex piggyback contract when enabled');
+
+    // Bubble dismiss: click-outside + clean listener removal + auto-dismiss timer
+    userState.bubbleDismissOnClickSelf = false;
+    userState.bubbleDismissOnClickOutside = true;
+    userState.bubbleAutoDismissSeconds = 10;
+    UIManager.showBubble('测试外部点击取消弹窗');
+    const b1 = mockDoc.getElementById('lilith-bubble-cn');
+    assert.ok(b1);
+    assert.doesNotMatch(b1.innerHTML, /sw-bubble-close-btn/, 'Must not contain × close button');
+
+    // Click self does NOT close when bubbleDismissOnClickSelf=false
+    b1.dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+    assert.ok(mockDoc.getElementById('lilith-bubble-cn'), 'Self-click must not dismiss when bubbleDismissOnClickSelf=false');
+
+    // Wait 1 tick for deferred outside listener arming, then click outside
+    await new Promise(r => setTimeout(r, 10));
+    assert.ok((mockDoc._docListeners.click || []).length > 0, 'Outside click listener should be armed');
+    mockDoc.dispatchEvent({ type: 'click', target: mockDoc.body });
+    assert.equal(mockDoc.getElementById('lilith-bubble-cn'), null, 'Outside click must dismiss bubble');
+    assert.equal((mockDoc._docListeners.click || []).length, 0, 'Outside click listener must be cleanly torn down');
+
+    // Restore defaults
+    userState.customCompanionRuleText = '';
+    userState.bubbleDismissOnClickSelf = true;
+    userState.bubbleDismissOnClickOutside = false;
+    userState.bubbleAutoDismissSeconds = 8;
+});
+
+console.log(`\nALL ${passed} v4.1.0 REGRESSION TESTS PASSED!`);

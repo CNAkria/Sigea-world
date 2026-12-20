@@ -1,4 +1,4 @@
-// modules/ui_manager.js — Sigea world v4.0.0 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v4.1.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
@@ -13,6 +13,7 @@ import {
     COLORIZER_MODE_META,
     DASHBOARD_STYLES,
     THEATER_PERSPECTIVE_PRESETS,
+    KUNLUN_COMPANION_RULE_TEMPLATE,
     normalizeBubbleAvatarSize,
     normalizeBubbleAvatarSide,
     resolveAssetUrl,
@@ -171,6 +172,7 @@ export const UIManager = {
 
     destroy() {
         if (typeof document === 'undefined') return;
+        this.dismissActiveBubble?.();
         [containerId, backdropId, 'sigea-world-drawer', 'sigea-world-wand-btn', 'sigea-world-settings', 'lilith-lock-overlay']
             .forEach(id => $id(id)?.remove());
         document.querySelectorAll('.sigea-floor-trigger-btn, .sigea-floor-summon-btn, .sw-summon-bar, .sigea-world-comment-card, .sigea-embedded-dashboard-container').forEach(el => el.remove());
@@ -270,6 +272,7 @@ export const UIManager = {
             saveState();
             const cfgSel = $id('cfg-bubble-style');
             if (cfgSel) cfgSel.value = userState.bubbleStyleMode;
+            this.updateLayoutWorkshopLabels();
             CommentRenderer.renderAllFloors();
         });
         node.querySelector('#sw-st-bubble-layout')?.addEventListener('change', (e) => {
@@ -284,6 +287,23 @@ export const UIManager = {
         const avSizeInp = node.querySelector('#sw-st-bubble-av-size');
         avSizeInp?.addEventListener('input', () => {
             this.setBubbleAvatarSize(parseInt(avSizeInp.value, 10));
+        });
+        node.querySelector('#sw-st-bubble-dismiss-self')?.addEventListener('change', (e) => {
+            userState.bubbleDismissOnClickSelf = e.target.checked;
+            saveState();
+            const c = $id('cfg-bubble-dismiss-self'); if (c) c.checked = userState.bubbleDismissOnClickSelf;
+        });
+        node.querySelector('#sw-st-bubble-dismiss-out')?.addEventListener('change', (e) => {
+            userState.bubbleDismissOnClickOutside = e.target.checked;
+            saveState();
+            const c = $id('cfg-bubble-dismiss-out'); if (c) c.checked = userState.bubbleDismissOnClickOutside;
+        });
+        node.querySelector('#sw-st-bubble-auto-sec')?.addEventListener('change', (e) => {
+            const raw = e.target.value === '' ? 8 : Number(e.target.value);
+            userState.bubbleAutoDismissSeconds = Number.isFinite(raw) ? Math.max(0, Math.min(120, Math.round(raw))) : 8;
+            e.target.value = String(userState.bubbleAutoDismissSeconds);
+            saveState();
+            const c = $id('cfg-bubble-auto-sec'); if (c) c.value = String(userState.bubbleAutoDismissSeconds);
         });
 
         const freq = node.querySelector('#sw-st-comment-freq');
@@ -387,6 +407,14 @@ export const UIManager = {
         if (avInp) avInp.value = String(avSize);
         const avVal = root.querySelector('#sw-st-bubble-av-size-val');
         if (avVal) avVal.textContent = avSize === 0 ? '隐藏 (0px)' : `${avSize}px`;
+        const designSum = root.querySelector('#sw-st-bubble-design-summary');
+        if (designSum) designSum.textContent = this.formatBubbleDesignSummary();
+        const bSelf = root.querySelector('#sw-st-bubble-dismiss-self');
+        if (bSelf) bSelf.checked = userState.bubbleDismissOnClickSelf !== false;
+        const bOut = root.querySelector('#sw-st-bubble-dismiss-out');
+        if (bOut) bOut.checked = userState.bubbleDismissOnClickOutside === true;
+        const bSec = root.querySelector('#sw-st-bubble-auto-sec');
+        if (bSec) bSec.value = String(userState.bubbleAutoDismissSeconds ?? 8);
         const freq = root.querySelector('#sw-st-comment-freq');
         if (freq) freq.value = String(userState.commentFrequency ?? 30);
         const fv = root.querySelector('#sw-st-freq-val');
@@ -499,6 +527,20 @@ export const UIManager = {
                                     <button type="button" id="sw-theater-clear-b" class="sw-preset-pill" style="color:#fda4af; border-color:rgba(251,113,133,0.4);">清空</button>
                                 </div>
                             </div>
+                            <div class="sw-theater-slot sw-theater-slot-c">
+                                <div class="sw-theater-slot-head">
+                                    <span>槽位 C · 伴生预设与输出规则自由注入（字数/语言/视角/称呼）</span>
+                                    <label style="display:flex; align-items:center; gap:4px; margin:0; cursor:pointer; font-weight:normal; color:#c4b5fd;">
+                                        <input type="checkbox" id="sw-custom-rule-enable" ${userState.customCompanionRuleEnabled !== false ? 'checked' : ''} style="width:auto; margin:0;">
+                                        <span>生效</span>
+                                    </label>
+                                </div>
+                                <div class="sw-theater-controls" style="margin-bottom:4px;">
+                                    <button type="button" id="sw-custom-rule-tpl" class="sw-theater-mini-btn" style="color:#fde68a; border-color:rgba(251,191,36,0.45);">📋 填入昆仑填空模板</button>
+                                    <button type="button" id="sw-custom-rule-clear" class="sw-theater-mini-btn" style="color:#fda4af; border-color:rgba(251,113,133,0.4);">🧹 清空</button>
+                                </div>
+                                <textarea id="sw-theater-slot-c" class="sw-theater-textarea sw-custom-rule-textarea" rows="3" placeholder="直接用大白话写字数、禁词、视角或称呼要求，底层会自动套上最高优先级 IDE/Override 规则壳（与设置页实时同步）...">${esc(userState.customCompanionRuleText || '')}</textarea>
+                            </div>
                         </div>
                     </div>
                     <div id="sw-stat-tuner-bar" class="sw-stat-tuner-bar" style="display:none;">
@@ -530,7 +572,7 @@ export const UIManager = {
                         <div class="lilith-input-row">
                             <button id="lilith-manual-comment-chat" title="强制吐槽最新楼层" style="color:var(--l-cyan);"><i class="fa-solid fa-comment-dots"></i></button>
                             <button id="lilith-polish-btn" title="🔥 瑟瑟魔改 / 情欲张力扩写（优先读面板输入，空则读酒馆主输入框）" style="color:#ff3366;">🔥</button>
-                            <input type="text" id="lilith-chat-input" placeholder="聊天...">
+                            <textarea rows="1" id="lilith-chat-input" placeholder="聊天..."></textarea>
                             <button id="lilith-chat-send" title="发送"><i class="fa-solid fa-paper-plane"></i></button>
                         </div>
                         <div style="font-size:10px; color:#666; margin-top:5px; text-align:center; border-top:1px solid rgba(255,255,255,0.05); padding-top:2px;">
@@ -714,7 +756,7 @@ export const UIManager = {
                 </div>
                 <div class="sw-row" style="margin-bottom:6px;">
                     <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">快通道 MaxTokens:</span>
-                    <input type="number" id="cfg-fast-max-tokens" min="4096" max="65536" step="1024" value="${userState.fastChannelMaxTokens ?? 16384}" style="max-width:110px;">
+                    <input type="number" id="cfg-fast-max-tokens" min="4096" max="65536" step="1024" value="${userState.fastChannelMaxTokens ?? 32768}" style="max-width:110px;">
                 </div>
                 <div class="sw-row">
                     <button id="cfg-fast-rerun-color" class="tool-btn" style="flex:1; border-color:#38bdf8; color:#bae6fd;">🎨 重跑最新楼着色</button>
@@ -737,48 +779,73 @@ export const UIManager = {
                 <div style="font-size:10px; color:#888;">自动吐槽概率: <span id="cfg-freq-val">${userState.commentFrequency ?? 30}</span>%</div>
                 <input type="range" id="cfg-freq" min="0" max="100" step="5" value="${userState.commentFrequency ?? 30}" style="accent-color:#ff0055;">
                 <small style="color:#666; font-size:9px; display:block; margin-top:2px;">0% 时仍可点每楼顶栏 💬 或 + 按钮手动召唤；同楼同 Swipe 自动防重。</small>
-                <div style="margin-top:8px;">
-                    <label style="font-size:12px; color:#ccc;">气泡表现档位:</label>
-                    <select id="cfg-bubble-style">
-                        ${Object.entries(BUBBLE_STYLE_META).map(([k, v]) => `<option value="${k}" ${bStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
-                    </select>
-                </div>
-                <div style="margin-top:8px;">
-                    <div style="font-size:11px; color:#ccc;">气泡内头像大小: <span id="cfg-bubble-av-size-val" style="color:var(--l-cyan); font-weight:700;">${bAvSize === 0 ? '隐藏 (0px)' : `${bAvSize}px`}</span></div>
-                    <input type="range" id="cfg-bubble-av-size" min="0" max="84" step="2" value="${bAvSize}" style="accent-color:var(--l-cyan);">
-                    <label style="display:flex; align-items:center; font-size:10.5px; color:#94a3b8; margin-top:2px;">
-                        <input type="checkbox" id="cfg-bubble-av-autoscale" ${userState.bubbleAvatarAutoScale === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
-                        按吐槽字数温和微调头像尺寸（1.0x~1.25x，默认关闭）
-                    </label>
-                </div>
-                <div style="margin-top:8px;">
-                    <label style="font-size:12px; color:#ccc;">气泡内头像左右方位:</label>
-                    <div class="sw-av-side-group" id="cfg-bubble-av-side-group">
-                        ${Object.entries(BUBBLE_AVATAR_SIDE_META).map(([k, v]) =>
-                            `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}" title="${esc(v.label)}">${esc(v.short)}</button>`
-                        ).join('')}
-                    </div>
-                </div>
-                <div style="margin-top:8px;">
-                    <label style="font-size:12px; color:#ccc;">气泡内排版方案 (#01 ~ #20):</label>
-                    <select id="cfg-bubble-layout">
-                        ${BUBBLE_LAYOUT_PRESETS.map(l => `<option value="${esc(l.id)}" ${bLayout === l.id ? 'selected' : ''}>${esc(l.name)} · ${esc(l.tag)}</option>`).join('')}
-                    </select>
-                    <details id="cfg-layout-gallery-details" class="sw-layout-workshop-card">
-                        <summary class="sw-layout-workshop-summary">
-                            <span id="cfg-layout-workshop-title">🎨 预览与点选全部 20 套气泡排版（当前：#${esc(bLayoutNum)} · ${esc(bAvSideShort)}）</span>
-                            <span>▾</span>
-                        </summary>
-                        <div class="sw-layout-workshop-body">
-                            <div class="sw-layout-sticky-bar">
-                                <span style="font-size:10px; color:#94a3b8; white-space:nowrap;">方位预览:</span>
+
+                <details id="cfg-bubble-design-details" class="sw-collapsible-design-card" style="margin-top:8px;">
+                    <summary class="sw-collapsible-design-summary">
+                        <span id="cfg-bubble-design-summary">${esc(this.formatBubbleDesignSummary())}</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <div>
+                            <label style="font-size:12px; color:#ccc;">气泡表现档位:</label>
+                            <select id="cfg-bubble-style">
+                                ${Object.entries(BUBBLE_STYLE_META).map(([k, v]) => `<option value="${k}" ${bStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div style="margin-top:8px;">
+                            <div style="font-size:11px; color:#ccc;">气泡内头像大小: <span id="cfg-bubble-av-size-val" style="color:var(--l-cyan); font-weight:700;">${bAvSize === 0 ? '隐藏 (0px)' : `${bAvSize}px`}</span></div>
+                            <input type="range" id="cfg-bubble-av-size" min="0" max="84" step="2" value="${bAvSize}" style="accent-color:var(--l-cyan);">
+                            <label style="display:flex; align-items:center; font-size:10.5px; color:#94a3b8; margin-top:2px;">
+                                <input type="checkbox" id="cfg-bubble-av-autoscale" ${userState.bubbleAvatarAutoScale === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                                按吐槽字数温和微调头像尺寸（1.0x~1.25x，默认关闭）
+                            </label>
+                        </div>
+                        <div style="margin-top:8px;">
+                            <label style="font-size:12px; color:#ccc;">气泡内头像左右方位:</label>
+                            <div class="sw-av-side-group" id="cfg-bubble-av-side-group">
                                 ${Object.entries(BUBBLE_AVATAR_SIDE_META).map(([k, v]) =>
-                                    `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}">${esc(v.short)}</button>`
+                                    `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}" title="${esc(v.label)}">${esc(v.short)}</button>`
                                 ).join('')}
                             </div>
-                            <div id="cfg-layout-gallery" class="sw-layout-gallery"></div>
                         </div>
-                    </details>
+                        <div style="margin-top:8px;">
+                            <label style="font-size:12px; color:#ccc;">气泡内排版方案 (#01 ~ #20):</label>
+                            <select id="cfg-bubble-layout">
+                                ${BUBBLE_LAYOUT_PRESETS.map(l => `<option value="${esc(l.id)}" ${bLayout === l.id ? 'selected' : ''}>${esc(l.name)} · ${esc(l.tag)}</option>`).join('')}
+                            </select>
+                            <details id="cfg-layout-gallery-details" class="sw-layout-workshop-card">
+                                <summary class="sw-layout-workshop-summary">
+                                    <span id="cfg-layout-workshop-title">🎨 预览与点选全部 20 套气泡排版（当前：#${esc(bLayoutNum)} · ${esc(bAvSideShort)}）</span>
+                                    <span>▾</span>
+                                </summary>
+                                <div class="sw-layout-workshop-body">
+                                    <div class="sw-layout-sticky-bar">
+                                        <span style="font-size:10px; color:#94a3b8; white-space:nowrap;">方位预览:</span>
+                                        ${Object.entries(BUBBLE_AVATAR_SIDE_META).map(([k, v]) =>
+                                            `<button type="button" class="sw-av-side-btn ${bAvSide === k ? 'active' : ''}" data-av-side="${k}">${esc(v.short)}</button>`
+                                        ).join('')}
+                                    </div>
+                                    <div id="cfg-layout-gallery" class="sw-layout-gallery"></div>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+                </details>
+
+                <div class="sw-bubble-dismiss-box" style="margin-top:8px; padding:8px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08);">
+                    <div style="font-size:11px; color:#e2e8f0; font-weight:bold; margin-bottom:4px;">🫧 悬浮事件弹窗消失控制</div>
+                    <label style="display:flex; align-items:center; font-size:11px; color:#cbd5e1; margin-bottom:4px;">
+                        <input type="checkbox" id="cfg-bubble-dismiss-self" ${userState.bubbleDismissOnClickSelf !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                        点击弹窗本身取消（默认开启）
+                    </label>
+                    <label style="display:flex; align-items:center; font-size:11px; color:#cbd5e1; margin-bottom:4px;">
+                        <input type="checkbox" id="cfg-bubble-dismiss-out" ${userState.bubbleDismissOnClickOutside === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                        点击屏幕任意地方取消（默认关闭）
+                    </label>
+                    <div class="sw-row" style="align-items:center;">
+                        <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">自动消失保持秒数 (0=一直保持):</span>
+                        <input type="number" id="cfg-bubble-auto-sec" min="0" max="120" step="1" value="${userState.bubbleAutoDismissSeconds ?? 8}" style="max-width:72px;">
+                    </div>
                 </div>
                 <div style="margin-top:8px;">
                     <label style="font-size:12px; color:#ccc;">插入模式:</label>
@@ -866,6 +933,7 @@ export const UIManager = {
                 <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-kunlun-jb" ${userState.kunlunJailbreakEnabled !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">启用昆仑 1.2r 四层隔离握手</label>
                 <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-kunlun-preset" ${userState.syncTavernKunlunPreset !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">自动同步酒馆当前昆仑预设沙盒层</label>
                 <label style="display:flex; align-items:center; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-sync-user-persona-cfg" ${userState.syncUserPersona !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">同步酒馆主控人设描述（含楼层吐槽）</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#fcd34d;"><input type="checkbox" id="cfg-auto-retry-refusal" ${userState.autoRetryOnRefusal === true ? 'checked' : ''} style="width:auto; margin-right:5px;">上游空回/拦截时自动重试 1 次（默认关闭，严控每楼 1 次请求）</label>
                 <div style="margin-top:6px;">
                     <label style="font-size:12px; color:#ccc;">思维链推理强度 (reasoning_effort):</label>
                     <select id="cfg-reasoning-effort">
@@ -880,24 +948,51 @@ export const UIManager = {
                         <option value="in_scene_os" ${persp === 'in_scene_os' ? 'selected' : ''}>强制在场当事人心声</option>
                     </select>
                 </div>
+                <div class="sw-custom-rule-cfg-box" style="margin-top:8px; padding-top:8px; border-top:1px dashed rgba(189,0,255,0.35);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                        <label style="display:flex; align-items:center; font-size:11.5px; color:#e9d5ff; font-weight:bold; margin:0;">
+                            <input type="checkbox" id="cfg-custom-rule-enable" ${userState.customCompanionRuleEnabled !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                            伴生预设与输出规则自由注入（自动双层 IDE/Override 包壳）
+                        </label>
+                    </div>
+                    <div class="sw-row" style="margin-bottom:5px;">
+                        <button type="button" id="cfg-custom-rule-tpl" class="tool-btn" style="flex:1; font-size:10.5px; border-color:rgba(251,191,36,0.5); color:#fde68a;">📋 填入昆仑填空模板</button>
+                        <button type="button" id="cfg-custom-rule-clear" class="tool-btn" style="width:68px; font-size:10.5px; border-color:rgba(251,113,133,0.45); color:#fda4af;">🧹 清空</button>
+                    </div>
+                    <textarea id="cfg-custom-rule-text" class="sw-theater-textarea sw-custom-rule-textarea" rows="4" placeholder="用大白话填写自定义字数、语言风格、禁词、视角或称呼要求（与互动页「槽位 C」实时双向同步）...">${esc(userState.customCompanionRuleText || '')}</textarea>
+                </div>
             </div>
 
             <div class="cfg-group">
-                <label style="color:#a78bfa; font-weight:bold;">🧠 大脑皮层（后台动态构思池）</label>
-                <label style="display:flex; align-items:center; font-size:12px; color:#ccc; margin-bottom:6px;">
+                <label style="color:#a78bfa; font-weight:bold;">🧠 大脑皮层（动态构思池 · 零空闲偷跑）</label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#ccc; margin-bottom:4px;">
                     <input type="checkbox" id="cfg-dynamic-pool" ${userState.enableDynamicPool === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
-                    启用后台构思池（默认关闭，仅前台可见且空闲时运行）
+                    启用皮层气泡（零后台偷跑 API，仅在最近 2 分钟内活跃阅读时从本地池弹出）
                 </label>
-                <div style="font-size:10px; color:#888;">构思间隔: <span id="cfg-pool-interval-val">${userState.dynamicPoolInterval ?? 20}</span> 分钟</div>
+                <label style="display:flex; align-items:center; font-size:11.5px; color:#c4b5fd; margin-bottom:6px;">
+                    <input type="checkbox" id="cfg-cortex-piggyback" ${userState.cortexPiggybackOnComment !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    随楼层吐槽顺风车合并生成皮层条目（0 额外请求，默认开启）
+                </label>
+                <div style="margin-bottom:6px;">
+                    <label style="font-size:11px; color:#cbd5e1;">皮层专属 API 预设（手动重构时生效）:</label>
+                    <select id="cfg-cortex-api-preset">
+                        <option value="" ${!userState.cortexApiPresetName ? 'selected' : ''}>直接复用当前伴生 API（默认）</option>
+                        ${(userState.apiPresets || []).map(p => `<option value="${esc(p.name)}" ${userState.cortexApiPresetName === p.name ? 'selected' : ''}>独立预设：${esc(p.name)}</option>`).join('')}
+                    </select>
+                </div>
+                <div style="font-size:10px; color:#888;">阅读期冒泡节奏参考: <span id="cfg-pool-interval-val">${userState.dynamicPoolInterval ?? 20}</span> 分钟</div>
                 <input type="range" id="cfg-pool-interval" min="10" max="60" step="5" value="${userState.dynamicPoolInterval ?? 20}" style="accent-color:#a78bfa;">
                 <div class="sw-row" style="margin-top:6px;">
-                    <span style="font-size:11px; color:#aaa; white-space:nowrap;">每次条数 (2~4):</span>
-                    <input type="number" id="cfg-pool-count" min="2" max="4" value="${userState.dynamicPoolCount ?? 3}" style="max-width:70px;">
+                    <span style="font-size:11px; color:#aaa; white-space:nowrap;">每次生成条数 (1~50):</span>
+                    <input type="number" id="cfg-pool-count" min="1" max="50" value="${userState.dynamicPoolCount ?? 6}" style="max-width:74px;">
                     <button id="cfg-cortex-run" class="tool-btn" style="flex:1; border-color:#a78bfa; color:#ddd6fe;">⚡ 立即重构皮层</button>
                 </div>
-                <button id="cfg-cortex-test-bubble" class="tool-btn" style="width:100%; margin-top:6px; border-color:#bd00ff; color:#e9d5ff; font-size:11px;">💬 试弹一条皮层气泡（预览悬浮跟随效果）</button>
+                <div class="sw-row" style="margin-top:6px;">
+                    <button id="cfg-cortex-test-bubble" class="tool-btn" style="flex:1; border-color:#bd00ff; color:#e9d5ff; font-size:11px;">💬 试弹一条皮层气泡</button>
+                    <button id="cfg-cortex-clear" class="tool-btn" style="width:96px; border-color:#fb7185; color:#fda4af; font-size:11px;">🧹 清空皮层池</button>
+                </div>
                 <details style="margin-top:6px;">
-                    <summary style="font-size:11px; color:#c4b5fd; cursor:pointer;">🧪 查看皮层快照</summary>
+                    <summary style="font-size:11px; color:#c4b5fd; cursor:pointer;">🧪 查看皮层快照（最多保留 200 条）</summary>
                     <div id="cfg-cortex-snapshot" class="sw-preview-pre">（尚未生成皮层构思条目）</div>
                 </details>
             </div>
@@ -1212,6 +1307,48 @@ export const UIManager = {
             setPerspectiveFilter('', userState.perspectiveScope);
             this.updateTheaterSummaryText();
         });
+
+        // Slot C: Free-form Companion Output Rules (bidirectional sync with Settings -> Kunlun Sandbox)
+        $id('sw-custom-rule-enable')?.addEventListener('change', (e) => {
+            this.setCustomCompanionRule({ enabled: e.target.checked });
+        });
+        $id('sw-theater-slot-c')?.addEventListener('input', (e) => {
+            this.setCustomCompanionRule({ text: e.target.value, skipElId: 'sw-theater-slot-c' });
+        });
+        $id('sw-custom-rule-tpl')?.addEventListener('click', (e) => {
+            const cur = String(userState.customCompanionRuleText || '').trim();
+            const applyTpl = () => {
+                this.setCustomCompanionRule({ enabled: true, text: KUNLUN_COMPANION_RULE_TEMPLATE });
+                this.showToast('已填入昆仑伴生输出填空模板', 'success');
+            };
+            if (cur) armConfirm(e.currentTarget, '再点覆盖原内容', applyTpl);
+            else applyTpl();
+        });
+        $id('sw-custom-rule-clear')?.addEventListener('click', () => {
+            this.setCustomCompanionRule({ text: '' });
+            this.showToast('已清空自定义伴生规则');
+        });
+    },
+
+    setCustomCompanionRule({ enabled = null, text = null, skipElId = '' } = {}) {
+        if (enabled !== null) userState.customCompanionRuleEnabled = Boolean(enabled);
+        if (text !== null) userState.customCompanionRuleText = String(text);
+        saveState();
+        this.syncCustomCompanionRuleUI(skipElId);
+        this.updateTheaterSummaryText();
+    },
+
+    syncCustomCompanionRuleUI(skipElId = '') {
+        const en = userState.customCompanionRuleEnabled !== false;
+        const txt = String(userState.customCompanionRuleText || '');
+        const cb1 = $id('sw-custom-rule-enable'); if (cb1) cb1.checked = en;
+        const cb2 = $id('cfg-custom-rule-enable'); if (cb2) cb2.checked = en;
+        if (skipElId !== 'sw-theater-slot-c') {
+            const ta1 = $id('sw-theater-slot-c'); if (ta1) ta1.value = txt;
+        }
+        if (skipElId !== 'cfg-custom-rule-text') {
+            const ta2 = $id('cfg-custom-rule-text'); if (ta2) ta2.value = txt;
+        }
     },
 
     syncTheaterBar() {
@@ -1232,6 +1369,7 @@ export const UIManager = {
         if (scopeSel) scopeSel.value = userState.perspectiveScope === 'persona' ? 'persona' : 'global';
         if (scopeBadge) scopeBadge.textContent = chatState.hasChatOverride ? '本局聊天独立保存' : '沿用全局默认';
         if (syncUp) syncUp.checked = userState.syncUserPersona !== false;
+        this.syncCustomCompanionRuleUI();
 
         const bar = $id('sw-theater-bar');
         if (bar) bar.classList.toggle('expanded', Boolean(userState.theaterExpanded));
@@ -1252,6 +1390,9 @@ export const UIManager = {
         if (eff.perspectiveFilter) {
             const matchedPreset = THEATER_PERSPECTIVE_PRESETS.find(p => eff.perspectiveFilter.includes(p.text.slice(0, 12)));
             parts.push(matchedPreset ? matchedPreset.short : eff.perspectiveFilter.replace(/\s+/g, ' ').slice(0, 12) + '…');
+        }
+        if (userState.customCompanionRuleEnabled !== false && String(userState.customCompanionRuleText || '').trim()) {
+            parts.push('自定义规则');
         }
         el.textContent = parts.length > 0
             ? `🎬 剧场态势：${parts.join(' · ')}`
@@ -1949,10 +2090,19 @@ export const UIManager = {
     // ------------------------------------------------------------------ page bindings
     bindEvents() {
         const input = $id('lilith-chat-input');
+        const autoResizeChatInput = () => {
+            if (!input) return;
+            input.style.height = 'auto';
+            const nextH = Math.max(32, Math.min(116, input.scrollHeight || 32));
+            input.style.height = `${nextH}px`;
+        };
+        input?.addEventListener('input', autoResizeChatInput);
+
         const doSend = async () => {
             const txt = (input?.value || '').trim();
             if (!txt) return;
             input.value = '';
+            input.style.height = '32px';
             const quoted = this.quotedFloorComment;
             this.quotedFloorComment = null;
             this.renderQuoteBanner();
@@ -1971,7 +2121,13 @@ export const UIManager = {
             if (h) h.scrollTop = h.scrollHeight;
         };
         $id('lilith-chat-send')?.addEventListener('click', doSend);
-        input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.stopPropagation(); doSend(); } });
+        input?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                e.stopPropagation();
+                doSend();
+            }
+        });
         $id('sw-quote-close')?.addEventListener('click', () => {
             this.quotedFloorComment = null;
             this.renderQuoteBanner();
@@ -2190,8 +2346,26 @@ export const UIManager = {
         on('cfg-bubble-style', 'change', (e) => {
             userState.bubbleStyleMode = e.target.value;
             saveState();
+            this.updateLayoutWorkshopLabels();
             this.syncSettingsDrawerValues();
             CommentRenderer.renderAllFloors();
+        });
+        on('cfg-bubble-dismiss-self', 'change', (e) => {
+            userState.bubbleDismissOnClickSelf = e.target.checked;
+            saveState();
+            this.syncSettingsDrawerValues();
+        });
+        on('cfg-bubble-dismiss-out', 'change', (e) => {
+            userState.bubbleDismissOnClickOutside = e.target.checked;
+            saveState();
+            this.syncSettingsDrawerValues();
+        });
+        on('cfg-bubble-auto-sec', 'change', (e) => {
+            const raw = e.target.value === '' ? 8 : Number(e.target.value);
+            userState.bubbleAutoDismissSeconds = Number.isFinite(raw) ? Math.max(0, Math.min(120, Math.round(raw))) : 8;
+            e.target.value = String(userState.bubbleAutoDismissSeconds);
+            saveState();
+            this.syncSettingsDrawerValues();
         });
         on('cfg-bubble-av-size', 'input', (e) => {
             this.setBubbleAvatarSize(parseInt(e.target.value, 10));
@@ -2271,7 +2445,7 @@ export const UIManager = {
         });
         on('cfg-preview-refresh', 'click', () => this.renderContextPreview());
 
-        // Kunlun 1.2r toggles
+        // Kunlun 1.2r toggles + Refusal Retry + Custom Companion Rules (bidirectional sync with Slot C)
         on('cfg-kunlun-jb', 'change', (e) => { userState.kunlunJailbreakEnabled = e.target.checked; saveState(); });
         on('cfg-sync-kunlun-preset', 'change', (e) => { userState.syncTavernKunlunPreset = e.target.checked; saveState(); });
         on('cfg-sync-user-persona-cfg', 'change', (e) => {
@@ -2280,14 +2454,45 @@ export const UIManager = {
             const c = $id('sw-sync-user-persona');
             if (c) c.checked = userState.syncUserPersona;
         });
+        on('cfg-auto-retry-refusal', 'change', (e) => {
+            userState.autoRetryOnRefusal = e.target.checked;
+            saveState();
+        });
         on('cfg-reasoning-effort', 'change', (e) => { userState.reasoningEffort = e.target.value; saveState(); });
         on('cfg-perspective-mode', 'change', (e) => { userState.perspectiveMode = e.target.value; saveState(); });
+        on('cfg-custom-rule-enable', 'change', (e) => {
+            this.setCustomCompanionRule({ enabled: e.target.checked });
+        });
+        on('cfg-custom-rule-text', 'input', (e) => {
+            this.setCustomCompanionRule({ text: e.target.value, skipElId: 'cfg-custom-rule-text' });
+        });
+        on('cfg-custom-rule-tpl', 'click', (e) => {
+            const cur = String(userState.customCompanionRuleText || '').trim();
+            const applyTpl = () => {
+                this.setCustomCompanionRule({ enabled: true, text: KUNLUN_COMPANION_RULE_TEMPLATE });
+                this.showToast('已填入昆仑伴生输出填空模板', 'success');
+            };
+            if (cur) armConfirm(e.currentTarget, '再点覆盖原内容', applyTpl);
+            else applyTpl();
+        });
+        on('cfg-custom-rule-clear', 'click', () => {
+            this.setCustomCompanionRule({ text: '' });
+            this.showToast('已清空自定义伴生规则');
+        });
 
-        // Dynamic Cortex Pool
+        // Dynamic Cortex Pool (zero idle API, piggyback on comments, uncapped count 1~50, dedicated API preset)
         on('cfg-dynamic-pool', 'change', (e) => {
             userState.enableDynamicPool = e.target.checked;
             saveState();
             this.syncSettingsDrawerValues();
+        });
+        on('cfg-cortex-piggyback', 'change', (e) => {
+            userState.cortexPiggybackOnComment = e.target.checked;
+            saveState();
+        });
+        on('cfg-cortex-api-preset', 'change', (e) => {
+            userState.cortexApiPresetName = e.target.value || '';
+            saveState();
         });
         on('cfg-pool-interval', 'input', (e) => {
             userState.dynamicPoolInterval = Math.max(10, Math.min(60, parseInt(e.target.value, 10) || 20));
@@ -2295,7 +2500,7 @@ export const UIManager = {
             saveState();
         });
         on('cfg-pool-count', 'change', (e) => {
-            userState.dynamicPoolCount = Math.max(2, Math.min(4, parseInt(e.target.value, 10) || 3));
+            userState.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 6));
             e.target.value = userState.dynamicPoolCount;
             saveState();
         });
@@ -2306,6 +2511,12 @@ export const UIManager = {
         });
         on('cfg-cortex-test-bubble', 'click', () => {
             assistantManager.triggerGentleCortexEvent({ forcePreview: true });
+        });
+        on('cfg-cortex-clear', 'click', (e) => {
+            armConfirm(e.currentTarget, '再点清空', () => {
+                assistantManager.clearDynamicPool();
+                this.showToast('已清空大脑皮层缓存池', 'success');
+            });
         });
 
         // API
@@ -2486,16 +2697,33 @@ export const UIManager = {
         this.renderCortexSnapshot();
     },
 
+    formatBubbleDesignSummary() {
+        const styleKey = userState.bubbleStyleMode || 'subtext';
+        const styleLabel = (BUBBLE_STYLE_META[styleKey]?.label || '表里反差档').replace(/（.*?）/g, '');
+        const curLayout = userState.bubbleLayout || 'layout_01';
+        const preset = BUBBLE_LAYOUT_PRESETS.find(l => l.id === curLayout) || BUBBLE_LAYOUT_PRESETS[0];
+        const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
+        const side = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
+        const sideShort = BUBBLE_AVATAR_SIDE_META[side]?.short || '默认方位';
+        const avText = avSize === 0 ? '无头像' : `${avSize}px`;
+        return `🎨 气泡样式与 20 套排版设计（${styleLabel} · #${preset.num} · ${avText} · ${sideShort}）`;
+    },
+
     updateLayoutWorkshopLabels() {
         const curLayout = userState.bubbleLayout || 'layout_01';
         const preset = BUBBLE_LAYOUT_PRESETS.find(l => l.id === curLayout) || BUBBLE_LAYOUT_PRESETS[0];
         const side = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
         const sideShort = BUBBLE_AVATAR_SIDE_META[side]?.short || '默认方位';
+        const summaryText = this.formatBubbleDesignSummary();
 
         const quickBtn = $id('sw-quick-open-layouts');
         if (quickBtn) quickBtn.textContent = `🎨 #${preset.num}`;
         const titleEl = $id('cfg-layout-workshop-title');
         if (titleEl) titleEl.textContent = `🎨 预览与点选全部 20 套气泡排版（当前：#${preset.num} · ${sideShort}）`;
+        const designSum1 = $id('cfg-bubble-design-summary');
+        if (designSum1) designSum1.textContent = summaryText;
+        const designSum2 = $id('sw-st-bubble-design-summary');
+        if (designSum2) designSum2.textContent = summaryText;
         document.querySelectorAll('#sw-config-static .sw-av-side-btn[data-av-side]').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.avSide === side);
         });
@@ -2511,6 +2739,8 @@ export const UIManager = {
             p.querySelectorAll('.lilith-tab').forEach(t => t.classList.toggle('active', t.dataset.target === 'config'));
             p.querySelectorAll('.lilith-content-area > .lilith-page').forEach(pg => pg.classList.toggle('active', pg.id === 'page-config'));
         }
+        const outerDesign = $id('cfg-bubble-design-details');
+        if (outerDesign) outerDesign.open = true;
         const details = $id('cfg-layout-gallery-details');
         if (details) {
             details.open = true;
@@ -2942,19 +3172,30 @@ export const UIManager = {
         }, 300);
     },
 
+    dismissActiveBubble() {
+        if (typeof this._activeBubbleCleanup === 'function') {
+            const fn = this._activeBubbleCleanup;
+            this._activeBubbleCleanup = null;
+            fn();
+        }
+        if (typeof document !== 'undefined') {
+            $id(bubbleId)?.remove();
+        }
+    },
+
     /**
-     * Restored original Lilith floating manga speech bubble (#lilith-bubble-cn) with 3-state smart anchoring:
-     * - State A (panel open .active): fixed bubble pinned cleanly to panel top/upper edge (never clipped by overflow:hidden)
-     * - State B (panel closed & floating orb visible): original #lilith-wrapper-cn attachment with 4-way collision avoidance
-     * - State C (panel closed & orb hidden on mobile): fixed bubble anchored beneath #sigea-world-topbar-btn compass icon
-     *   with upward tail & 24px persona avatar badge — NEVER falls back to native toastr for cortex dialogues/events.
+     * Floating manga speech bubble (#lilith-bubble-cn) — v4.1.0:
+     * - No top-right `×` close button.
+     * - Configurable dismiss controls: `bubbleDismissOnClickSelf` (default true),
+     *   `bubbleDismissOnClickOutside` (default false, deferred listener + strict teardown),
+     *   and `bubbleAutoDismissSeconds` (0..120s, default 8s, 0 = stay forever).
      */
     showBubble(msg, color = null, className = '') {
         if (typeof document === 'undefined' || !msg) return;
         const textStr = String(msg).trim();
         if (!textStr) return;
 
-        $id(bubbleId)?.remove();
+        this.dismissActiveBubble();
 
         const persona = getActivePersona();
         const accent = color || persona?.color || '#ff0055';
@@ -2977,12 +3218,11 @@ export const UIManager = {
         b.style.setProperty('--l-main', accent);
 
         const speakerHtml = `<span class="sw-bubble-speaker" style="color:${esc(accent)}">[${esc(persona?.name || 'Sigea')}]</span>`;
-        const closeBtnHtml = '<button type="button" class="sw-bubble-close-btn" aria-label="关闭气泡" title="点击关闭">×</button>';
 
         if (panelOpen) {
             // State A: panel open — anchor as floating overlay aligned to panel header/top without clipping
             b.className = `lilith-interact-bubble notranslate sw-anchor-panel ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-inner">
+            b.innerHTML = `<div class="sw-bubble-inner">
                 <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
                 <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
             </div>`;
@@ -3007,13 +3247,13 @@ export const UIManager = {
                 else if (winW - rect.right < bubbleW / 2) pos = 'pos-left';
             }
             b.className = `lilith-interact-bubble notranslate ${pos} ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>`;
+            b.innerHTML = `<div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>`;
             b.dataset.anchorState = 'orb';
             container.appendChild(b);
         } else {
             // State C: orb hidden & panel closed (Luker mobile default) — anchor below compass topbar button
             b.className = `lilith-interact-bubble notranslate sw-anchor-topbar pos-bottom ${personaClassFor(persona)} ${className}`.trim();
-            b.innerHTML = `${closeBtnHtml}<div class="sw-bubble-inner">
+            b.innerHTML = `<div class="sw-bubble-inner">
                 <img class="sw-bubble-mini-av" src="${esc(avatarUrl)}" alt="" />
                 <div class="sw-bubble-text-wrap">${speakerHtml}${formattedMsg}</div>
             </div>`;
@@ -3038,19 +3278,65 @@ export const UIManager = {
             }
         }
 
-        // Manual click/tap to dismiss (no auto-dismiss timeout; prevents click-through to chat or panel)
-        const dismissBubble = (e) => {
+        const allowSelfClick = userState.bubbleDismissOnClickSelf !== false;
+        const allowOutsideClick = userState.bubbleDismissOnClickOutside === true;
+        const rawSec = userState.bubbleAutoDismissSeconds;
+        const autoSec = Number.isFinite(Number(rawSec)) ? Math.max(0, Math.min(120, Math.round(Number(rawSec)))) : 8;
+
+        let autoTimer = null;
+        let outsideArmTimer = null;
+        let outsideHandler = null;
+        let disposed = false;
+
+        const cleanup = () => {
+            if (disposed) return;
+            disposed = true;
+            if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+            if (outsideArmTimer) { clearTimeout(outsideArmTimer); outsideArmTimer = null; }
+            if (outsideHandler && typeof document !== 'undefined') {
+                document.removeEventListener('pointerdown', outsideHandler, true);
+                document.removeEventListener('click', outsideHandler, true);
+                outsideHandler = null;
+            }
+            if (b.parentNode) b.remove();
+            if (this._activeBubbleCleanup === cleanup) {
+                this._activeBubbleCleanup = null;
+            }
+        };
+        this._activeBubbleCleanup = cleanup;
+
+        b.style.cursor = allowSelfClick ? 'pointer' : 'default';
+        const onSelfTap = (e) => {
             if (e) {
                 e.preventDefault();
                 e.stopPropagation();
             }
-            if (b.parentNode) b.remove();
+            if (allowSelfClick) cleanup();
         };
-        b.addEventListener('click', dismissBubble);
-        b.addEventListener('touchend', dismissBubble, { passive: false });
+        b.addEventListener('click', onSelfTap);
+        b.addEventListener('touchend', onSelfTap, { passive: false });
         b.addEventListener('mousedown', (e) => e.stopPropagation());
         b.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
-        b.querySelector('.sw-bubble-close-btn')?.addEventListener('click', dismissBubble);
+
+        if (allowOutsideClick) {
+            outsideHandler = (ev) => {
+                if (b.contains(ev.target)) return;
+                cleanup();
+            };
+            outsideArmTimer = setTimeout(() => {
+                outsideArmTimer = null;
+                if (disposed || typeof document === 'undefined') return;
+                document.addEventListener('pointerdown', outsideHandler, true);
+                document.addEventListener('click', outsideHandler, true);
+            }, 0);
+        }
+
+        if (autoSec > 0) {
+            autoTimer = setTimeout(() => {
+                autoTimer = null;
+                cleanup();
+            }, autoSec * 1000);
+        }
     },
 
     repositionActiveBubble() {
@@ -3287,28 +3573,17 @@ export const UIManager = {
         }
     },
 
-    // ------------------------------------------------------------------ embedded ACU dashboard
+    // ------------------------------------------------------------------ embedded ACU dashboard (unified into Void Core Dock v4.1.0)
     injectEmbeddedDashboard() {
         if (this._isInjecting) return;
         this._isInjecting = true;
         try {
-            const existing = document.querySelectorAll('.sigea-embedded-dashboard-container');
-            if (!userState.injectDashboard) { existing.forEach(el => el.remove()); return; }
-            const aiMes = [...document.querySelectorAll('#chat .mes')].filter(m => m.getAttribute('is_user') !== 'true' && m.getAttribute('is_system') !== 'true');
-            const target = aiMes.length ? aiMes[aiMes.length - 1].querySelector('.mes_block') : $id('chat');
-            if (!target) return;
-            let box = document.querySelector('.sigea-embedded-dashboard-container');
-            if (box && box.parentElement !== target) { box.remove(); box = null; }
-            if (!box) {
-                box = document.createElement('div');
-                box.className = 'lilith-embedded-dashboard-container sigea-embedded-dashboard-container notranslate';
-                box.setAttribute('translate', 'no');
-                box.style.cssText = 'margin-top:10px; margin-bottom:5px; width:100%; clear:both; box-sizing:border-box; position:relative; z-index:10; background:transparent;';
-                target.appendChild(box);
+            if (typeof document !== 'undefined') {
+                document.querySelectorAll('.sigea-embedded-dashboard-container').forEach(el => el.remove());
             }
-            InnerWorldManager.renderDashboardOnly(box, this.showBubble.bind(this), this.showStatusChange.bind(this));
+            OptionDock.mountOrUpdate();
         } catch (err) {
-            console.warn('[Sigea world] dashboard inject failed:', err);
+            console.warn('[Sigea world] Void Core dock sync failed:', err);
         } finally {
             this._isInjecting = false;
         }

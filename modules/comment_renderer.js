@@ -1443,7 +1443,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     const replyBoxHtml = renderOptions.hideActions
         ? ''
         : `<div class="l-cc-reply-box" style="display:none;">
-                <input type="text" class="l-cc-reply-input" placeholder="直接回怼 ${escapeHtml(display.personaName || '她')}..." />
+                <textarea rows="1" class="l-cc-reply-input" placeholder="直接回怼 ${escapeHtml(display.personaName || '她')}..."></textarea>
                 <button type="button" class="l-cc-reply-send">发送</button>
                 <button type="button" class="l-cc-reply-quote" title="引用此条转入私聊">↗ 转私聊</button>
             </div>`;
@@ -1498,13 +1498,24 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     const replySend = card.querySelector('.l-cc-reply-send');
     const replyQuote = card.querySelector('.l-cc-reply-quote');
 
+    const autoResizeReplyInput = () => {
+        if (!replyInput) return;
+        replyInput.style.height = 'auto';
+        const nextH = Math.max(32, Math.min(116, replyInput.scrollHeight || 32));
+        replyInput.style.height = `${nextH}px`;
+    };
+    replyInput?.addEventListener('input', autoResizeReplyInput);
+
     if (replyBtn && replyBox) {
         replyBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
             const isOpen = replyBox.style.display !== 'none';
             replyBox.style.display = isOpen ? 'none' : 'flex';
-            if (!isOpen) replyInput?.focus();
+            if (!isOpen) {
+                autoResizeReplyInput();
+                replyInput?.focus();
+            }
         });
     }
 
@@ -1520,6 +1531,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
                 : null;
             if (res) {
                 replyInput.value = '';
+                replyInput.style.height = '32px';
                 replyBox.style.display = 'none';
             } else {
                 uiEl?.classList.remove('is-loading');
@@ -1540,7 +1552,7 @@ export function buildCommentCardElement(comment, mesId, callbacks = {}, renderOp
     });
     replyInput?.addEventListener('keydown', (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
             e.preventDefault();
             submitInlineReply();
         }

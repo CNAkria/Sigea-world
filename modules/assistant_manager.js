@@ -77,6 +77,98 @@ function getCurrentChatKey() {
     return String(ctx?.chatId || ctx?.chat_id || ctx?.characterId || 'default');
 }
 
+const CORTEX_POOL_MAX_ITEMS = 200;
+
+export function parseCortexJsonItems(rawText) {
+    if (!rawText || typeof rawText !== 'string') return [];
+    const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+    const start = cleaned.indexOf('[');
+    const end = cleaned.lastIndexOf(']');
+    if (start === -1 || end === -1 || end <= start) return [];
+    const jsonStr = cleaned.slice(start, end + 1);
+    let parsed;
+    try {
+        parsed = JSON.parse(jsonStr);
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+    const clampDelta = (v) => Math.max(-2, Math.min(2, parseInt(v, 10) || 0));
+    const now = Date.now();
+    return parsed
+        .filter(it => it && typeof it.text === 'string' && it.text.trim())
+        .map(it => ({
+            type: (it.type === 'event' || it.type === 'moment') ? 'event' : 'dialogue',
+            text: it.text.trim(),
+            emotion: EMOTION_LIST.includes(String(it.emotion || '').toLowerCase())
+                ? String(it.emotion).toLowerCase()
+                : 'normal',
+            deltaF: clampDelta(it.deltaF),
+            deltaS: clampDelta(it.deltaS),
+            ts: now,
+        }));
+}
+
+export function appendDedupedCortexItems(newItems, uiRef = null) {
+    const existing = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
+    const seen = new Set(existing.map(it => String(it?.text || '').trim()).filter(Boolean));
+    const merged = [...existing];
+    let addedCount = 0;
+    for (const it of (Array.isArray(newItems) ? newItems : [])) {
+        const key = String(it?.text || '').trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        merged.push(it);
+        addedCount++;
+    }
+    const trimmed = merged.length > CORTEX_POOL_MAX_ITEMS
+        ? merged.slice(-CORTEX_POOL_MAX_ITEMS)
+        : merged;
+    userState.dynamicPool = {
+        lastGenerated: Date.now(),
+        items: trimmed,
+    };
+    saveState();
+    uiRef?.renderCortexSnapshot?.();
+    return trimmed;
+}
+
+/**
+ * Extract and strip `<sigea_cortex_append>[...]</sigea_cortex_append>` piggybacked onto floor/squad comments.
+ * Appends deduped items to `userState.dynamicPool.items` (up to 200 items) with 0 extra API calls.
+ */
+export function extractAndApplyCortexPiggyback(rawReply, uiRef = null) {
+    const raw = String(rawReply || '');
+    if (!raw || !/<sigea_cortex_append/i.test(raw)) {
+        return { cleanedReply: raw, addedCount: 0, items: [] };
+    }
+    const collected = [];
+    let cleaned = raw.replace(/<sigea_cortex_append\b[^>]*>([\s\S]*?)<\/sigea_cortex_append>/gi, (_m, body) => {
+        const parsed = parseCortexJsonItems(body);
+        if (parsed.length > 0) collected.push(...parsed);
+        return '';
+    });
+    // Fallback if model omitted closing tag at end of reply
+    if (/<sigea_cortex_append\b/i.test(cleaned)) {
+        cleaned = cleaned.replace(/<sigea_cortex_append\b[^>]*>([\s\S]*)$/i, (_m, body) => {
+            const parsed = parseCortexJsonItems(body);
+            if (parsed.length > 0) collected.push(...parsed);
+            return '';
+        });
+    }
+    cleaned = cleaned.trim();
+    const beforeLen = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items.length : 0;
+    let addedCount = 0;
+    if (collected.length > 0) {
+        const after = appendDedupedCortexItems(collected, uiRef);
+        addedCount = Math.max(0, after.length - beforeLen);
+    }
+    return { cleanedReply: cleaned, addedCount, items: collected };
+}
+
 export const assistantManager = {
     ui: null,
     isBusy: false,
@@ -199,9 +291,21 @@ export const assistantManager = {
         }
     },
 
+    resolveCortexApiConfig() {
+        const presetName = String(userState.cortexApiPresetName || '').trim();
+        let baseCfg = this.getApiConfig();
+        if (presetName && Array.isArray(userState.apiPresets)) {
+            const found = userState.apiPresets.find(p => p && p.name === presetName);
+            if (found?.config) {
+                baseCfg = { ...baseCfg, ...found.config };
+            }
+        }
+        return baseCfg;
+    },
+
     // --- Low-level standalone API transport (with auto reasoning_effort & safetySettings downgrade) ---
-    async executeApiRequest(payloadMeta, { allowSafetyRetry = true, allowReasoningRetry = true } = {}) {
-        const cfg = this.getApiConfig();
+    async executeApiRequest(payloadMeta, { allowSafetyRetry = true, allowReasoningRetry = true, apiConfigOverride = null } = {}) {
+        const cfg = apiConfigOverride ? { ...this.getApiConfig(), ...apiConfigOverride } : this.getApiConfig();
         const apiKey = String(cfg.apiKey || '').trim();
         if (!apiKey) {
             throw new Error('请先在「设置」页填写独立的 API Key');
@@ -257,7 +361,7 @@ export const assistantManager = {
                 delete bodyWithoutReasoning.reasoning_effort;
                 return this.executeApiRequest(
                     { ...payloadMeta, body: bodyWithoutReasoning },
-                    { allowSafetyRetry, allowReasoningRetry: false }
+                    { allowSafetyRetry, allowReasoningRetry: false, apiConfigOverride }
                 );
             }
             // Auto-downgrade Google Native safetySettings from 5 categories to 4 if proxy rejects CIVIC_INTEGRITY
@@ -274,7 +378,7 @@ export const assistantManager = {
                         safetySettings: GOOGLE_SAFETY_CORE4,
                     },
                 };
-                return this.executeApiRequest(retryMeta, { allowSafetyRetry: false, allowReasoningRetry });
+                return this.executeApiRequest(retryMeta, { allowSafetyRetry: false, allowReasoningRetry, apiConfigOverride });
             }
             throw new Error(`HTTP ${response.status}: ${errText.slice(0, 160) || response.statusText}`);
         }
@@ -318,15 +422,16 @@ export const assistantManager = {
     },
 
     /**
-     * Soft-refusal watchdog: rebuilds high-entropy <roll_number> payload and retries once automatically
-     * if upstream emits a soft refusal or safety finishReason truncation; throws SoftRefusalError on second hit so drafts are never saved.
+     * Soft-refusal watchdog: sends strictly 1 request by default (userState.autoRetryOnRefusal === false);
+     * when user opts in (`autoRetryOnRefusal === true`), retries once with fresh Kunlun entropy seed.
      */
-    async callWithRefusalWatchdog(payloadBuilderFn) {
+    async callWithRefusalWatchdog(payloadBuilderFn, { apiConfigOverride = null } = {}) {
         let lastPayload = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
+        const maxAttempts = userState.autoRetryOnRefusal === true ? 2 : 1;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
             lastPayload = payloadBuilderFn(attempt);
             try {
-                const reply = await this.executeApiRequest(lastPayload);
+                const reply = await this.executeApiRequest(lastPayload, { apiConfigOverride });
                 if (!isSoftRefusalText(reply)) {
                     return { reply, payload: lastPayload };
                 }
@@ -335,7 +440,9 @@ export const assistantManager = {
                     throw err;
                 }
             }
-            console.warn(`[Sigea world] Soft refusal or safety finish detected on attempt ${attempt + 1}, re-rolling Kunlun entropy seed.`);
+            if (attempt + 1 < maxAttempts) {
+                console.warn(`[Sigea world] Soft refusal or safety finish detected on attempt ${attempt + 1}, re-rolling Kunlun entropy seed.`);
+            }
         }
         throw new SoftRefusalError();
     },
@@ -395,7 +502,7 @@ export const assistantManager = {
         }
     },
 
-    async callRawTaskPrompt(userInput, { taskType = 'tool', customTaskSystem = '', personaOverride = null, contextLimit = 8, silentBusy = false } = {}) {
+    async callRawTaskPrompt(userInput, { taskType = 'tool', customTaskSystem = '', personaOverride = null, contextLimit = 8, silentBusy = false, apiConfigOverride = null } = {}) {
         await loadSigeaSeed();
         const persona = personaOverride || getActivePersona();
         const resolved = await resolvePersonaProfile(persona);
@@ -406,11 +513,12 @@ export const assistantManager = {
         const innerWorldSummary = InnerWorldManager.getSummaryContext();
         const extraWorldbookContext = await resolveSelectedExtraEntries(userState.selectedWorldbookEntries);
         const theaterContext = getEffectiveTheaterContext(persona?.id);
+        const effApiCfg = apiConfigOverride ? { ...this.getApiConfig(), ...apiConfigOverride } : this.getApiConfig();
 
         if (!silentBusy) this.setBusy(true);
         try {
             const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
-                apiConfig: this.getApiConfig(),
+                apiConfig: effApiCfg,
                 taskType,
                 persona,
                 profileText: resolved.text,
@@ -426,7 +534,7 @@ export const assistantManager = {
                 userInput,
                 customTaskSystem,
                 safetySettings: GOOGLE_SAFETY_FULL,
-            }));
+            }), { apiConfigOverride: effApiCfg });
             return reply;
         } finally {
             if (!silentBusy) this.setBusy(false);
@@ -553,6 +661,10 @@ export const assistantManager = {
                 }
                 const theaterContext = getEffectiveTheaterContext(squadPersonas[0]?.id);
 
+                const piggybackCount = (userState.enableDynamicPool === true && userState.cortexPiggybackOnComment !== false)
+                    ? Math.max(1, Math.min(50, parseInt(userState.dynamicPoolCount, 10) || 6))
+                    : 0;
+
                 const { reply } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
                     apiConfig: this.getApiConfig(),
                     taskType: 'squad_comment',
@@ -573,10 +685,12 @@ export const assistantManager = {
                     targetNumberedText: numberedText,
                     existingFloorComments: existingOnSwipe,
                     bubbleStyleMode: userState.bubbleStyleMode || 'subtext',
+                    cortexPiggybackCount: piggybackCount,
                     safetySettings: GOOGLE_SAFETY_FULL,
                 }));
 
-                const comments = parseSquadCommentOutput(reply, squadPersonas, {
+                const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui);
+                const comments = parseSquadCommentOutput(piggyRes.cleanedReply, squadPersonas, {
                     paragraphs,
                     userName: userPersona?.name,
                     swipeId,
@@ -622,6 +736,10 @@ export const assistantManager = {
             const resolved = await resolvePersonaProfile(persona);
             const theaterContext = getEffectiveTheaterContext(persona?.id);
 
+            const piggybackCount = (userState.enableDynamicPool === true && userState.cortexPiggybackOnComment !== false)
+                ? Math.max(1, Math.min(50, parseInt(userState.dynamicPoolCount, 10) || 6))
+                : 0;
+
             const { reply, payload } = await this.callWithRefusalWatchdog(() => buildKunlunRequestPayload({
                 apiConfig: this.getApiConfig(),
                 taskType: 'floor_comment',
@@ -641,10 +759,12 @@ export const assistantManager = {
                 targetNumberedText: numberedText,
                 existingFloorComments: existingOnSwipe,
                 bubbleStyleMode: userState.bubbleStyleMode || 'subtext',
+                cortexPiggybackCount: piggybackCount,
                 safetySettings: GOOGLE_SAFETY_FULL,
             }));
 
-            const commentObj = parseCommentOutput(reply, persona, {
+            const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui);
+            const commentObj = parseCommentOutput(piggyRes.cleanedReply, persona, {
                 id: replaceCommentId || undefined,
                 modeBadge: payload.perspective.modeBadge,
                 paragraphs,
@@ -1195,20 +1315,28 @@ export const assistantManager = {
         return { type: 'report', toolName, effectiveStyle, text: reply.trim() };
     },
 
-    // --- Unobtrusive Dynamic Cortex Pool (🧠 大脑皮层 — default OFF, visible-only, non-intrusive) ---
+    // --- Unobtrusive Dynamic Cortex Pool (🧠 大脑皮层 — zero idle API calls, piggybacks on floor comments, uncapped up to 200 items) ---
+    clearDynamicPool() {
+        userState.dynamicPool = { lastGenerated: 0, items: [] };
+        saveState();
+        this.ui?.renderCortexSnapshot?.();
+        return true;
+    },
+
     async generateDynamicPool({ force = false } = {}) {
         await loadSigeaSeed();
         if (this.dynamicPoolInFlight) return null;
+        const cortexCfg = this.resolveCortexApiConfig();
         if (!force) {
             if (userState.enableDynamicPool !== true) return null;
             if (typeof document !== 'undefined' && document.hidden) return null;
             if (this.ui?.isLocked) return null;
-            if (!String(this.getApiConfig()?.apiKey || '').trim()) return null;
+            if (!String(cortexCfg?.apiKey || '').trim()) return null;
         }
 
         const persona = getActivePersona();
-        const count = Math.max(2, Math.min(4, parseInt(userState.dynamicPoolCount, 10) || 3));
-        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的伴生窥屏碎碎念（type="dialogue"）与 1 条轻量突发小插曲（type="event"）。
+        const count = Math.max(1, Math.min(50, parseInt(userState.dynamicPoolCount, 10) || 6));
+        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的伴生窥屏碎碎念（type="dialogue"）与轻量突发小插曲（type="event"）。
 要求：
 - 严格返回合法 JSON 数组，每项格式：{"type":"dialogue"|"event","text":"简短中文内容(20-75字)","emotion":"${EMOTION_LIST.join('|')}","deltaF":0,"deltaS":0}
 - 其中 event 可附带轻微好感或理智波动（deltaF / deltaS 为 -2 到 +2 整数），dialogue 的 deltaF 与 deltaS 为 0。
@@ -1223,42 +1351,20 @@ export const assistantManager = {
                     customTaskSystem,
                     contextLimit: 12,
                     silentBusy: !force,
+                    apiConfigOverride: cortexCfg,
                 }
             );
-            const start = reply.indexOf('[');
-            const end = reply.lastIndexOf(']');
-            const jsonStr = start !== -1 && end !== -1 ? reply.slice(start, end + 1) : reply;
-            const parsed = JSON.parse(jsonStr);
-            if (!Array.isArray(parsed)) throw new Error('皮层输出格式非数组');
+            const items = parseCortexJsonItems(reply);
+            if (items.length === 0) throw new Error('皮层输出未解析到有效条目');
 
-            const clampDelta = (v) => Math.max(-2, Math.min(2, parseInt(v, 10) || 0));
-            const items = parsed
-                .filter(it => it && typeof it.text === 'string' && it.text.trim())
-                .slice(0, 6)
-                .map(it => ({
-                    type: (it.type === 'event' || it.type === 'moment') ? 'event' : 'dialogue',
-                    text: it.text.trim(),
-                    emotion: EMOTION_LIST.includes(String(it.emotion || '').toLowerCase())
-                        ? String(it.emotion).toLowerCase()
-                        : 'normal',
-                    deltaF: clampDelta(it.deltaF),
-                    deltaS: clampDelta(it.deltaS),
-                    ts: Date.now(),
-                }));
-
-            userState.dynamicPool = {
-                lastGenerated: Date.now(),
-                items,
-            };
-            saveState();
-            this.ui?.renderCortexSnapshot?.();
-            if (force) this.ui?.showBubble?.(`大脑皮层已重构 ${items.length} 条窥屏构思。`, '#a78bfa');
+            const merged = appendDedupedCortexItems(items, this.ui);
+            if (force) this.ui?.showBubble?.(`大脑皮层已追加 ${items.length} 条构思（池内共 ${merged.length} 条）。`, '#a78bfa');
             return items;
         } catch (err) {
             if (force) {
                 this.notify(`皮层构思失败：${err.message}`, 'error');
             } else {
-                console.warn('[Sigea world] Background dynamic pool skipped:', err.message);
+                console.warn('[Sigea world] Dynamic pool skipped:', err.message);
             }
             return null;
         } finally {
@@ -1439,8 +1545,11 @@ export const assistantManager = {
 
     /**
      * Single heartbeat tick evaluator (exposed for deterministic unit testing).
-     * Supports normal reading/chatting periodic low-probability peeking bubbles with 180s cooldown
-     * when enableDynamicPool === true, document.visibilityState === 'visible', and !isBusy.
+     * v4.1.0 Iron Rule:
+     * - ZERO background timed API calls (never calls generateDynamicPool on idle/interval).
+     * - Local cache pool bubbles ONLY fire while user is actively reading/interacting (lastActivityTime <= 120s),
+     *   visible, enableDynamicPool === true, !isBusy, !hasOpenBubble, and 180s cooldown satisfied.
+     * - Leaving the phone idle on a desk triggers strictly 0 API calls and 0 idle popups.
      */
     evaluateHeartbeatTick({ now = Date.now(), randomVal = null } = {}) {
         const isVisible = typeof document === 'undefined'
@@ -1450,28 +1559,27 @@ export const assistantManager = {
         if (this.ui?.isLocked) return 'locked';
         this.heartbeatCounter += 1;
 
-        // 1. Optional Dynamic Cortex Pool refresh (visible + enabled + not busy)
-        if (userState.enableDynamicPool === true && !this.isBusy && !this.dynamicPoolInFlight) {
-            const intervalMs = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60 * 1000;
-            const lastGen = Number(userState.dynamicPool?.lastGenerated) || 0;
-            if (now - lastGen >= intervalMs) {
-                this.generateDynamicPool({ force: false }).catch(() => {});
-            }
+        // Active user gate: if screen untouched for > 2 minutes, strictly 0 popups & 0 API calls
+        const idleMs = now - this.lastActivityTime;
+        if (idleMs > 120000) {
+            return 'idle_silent';
         }
 
         const hasOpenBubble = typeof document !== 'undefined' && Boolean(document.getElementById('lilith-bubble-cn'));
         const cooldownMs = 180000; // 180s cooldown between proactive cortex bubbles
+        const poolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
 
-        // 2. Active reading/chatting low-probability peeking bubble + lucky 10~60 FP pickup (no idle lock needed)
+        // Active reading/chatting low-probability peeking bubble from local pool (zero network calls)
         if (
             userState.enableDynamicPool === true &&
             !this.isBusy &&
             !hasOpenBubble &&
+            (poolItems.length > 0 || !userState.hideAvatar) &&
             (now - this.lastCortexBubbleTime >= cooldownMs)
         ) {
             const intervalSec = Math.max(10, Math.min(60, Number(userState.dynamicPoolInterval) || 20)) * 60;
             const totalChecks = Math.max(12, intervalSec / 10);
-            const targetCount = Math.max(2, Math.min(6, Number(userState.dynamicPoolCount) || 3));
+            const targetCount = Math.max(2, Math.min(12, Number(userState.dynamicPoolCount) || 6));
             const chanceFactor = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80)) / 100;
             const perTickChance = Math.min(0.35, Math.max(0.015, (targetCount / totalChecks) * chanceFactor * 2.2));
             const roll = randomVal !== null ? randomVal : Math.random();
@@ -1482,22 +1590,6 @@ export const assistantManager = {
             }
         }
 
-        // 3. Idle fallback trigger (3+ minutes without interaction)
-        const idleMs = now - this.lastActivityTime;
-        if (idleMs > 180000 && !this.isIdleTriggered && !hasOpenBubble) {
-            this.isIdleTriggered = true;
-            const chance = Math.max(0, Math.min(100, Number(userState.dynamicPoolTriggerChance) ?? 80));
-            const roll = randomVal !== null ? randomVal * 100 : Math.random() * 100;
-            if (userState.enableDynamicPool === true && roll < chance) {
-                this.lastCortexBubbleTime = now;
-                this.triggerGentleCortexEvent();
-                return 'idle_bubble';
-            } else if (!userState.hideAvatar) {
-                this.lastCortexBubbleTime = now;
-                this.triggerGentleCortexEvent();
-                return 'idle_orb_bubble';
-            }
-        }
         return 'noop';
     },
 
