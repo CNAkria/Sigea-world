@@ -286,6 +286,7 @@ const {
     getAllPaletteEntries,
 } = await import('../modules/palette_registry.js');
 const {
+    NON_CHARACTER_ENTITY_SET,
     stripProseForFastChannel,
     parseFastChannelResponse,
     parseAnnotatedProse,
@@ -317,12 +318,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.0.2 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.0.3 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.0.2', () => {
+await test('1. Version metadata is 4.0.3', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.2');
-    assert.equal(EXTENSION_VERSION, '4.0.2');
+    assert.equal(manifest.version, '4.0.3');
+    assert.equal(EXTENSION_VERSION, '4.0.3');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -397,6 +398,37 @@ await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T
     assert.equal(theEndProj.exactMatch, true);
     assert.equal(theEndProj.spans.length, 2);
     assert.ok(theEndProj.spans.every(s => s.roleName === '摩妮娅'), 'Gaiseric must never produce a colored span');
+
+    // Verify NON_CHARACTER_ENTITY_SET has ZERO conflict with getAllPaletteEntries() name / fullName / aliases
+    assert.ok(NON_CHARACTER_ENTITY_SET.size >= 46, `Expected >=46 non-character entities, got ${NON_CHARACTER_ENTITY_SET.size}`);
+    for (const entry of all) {
+        const fields = [entry.name, entry.fullName, ...(entry.aliases || [])].filter(Boolean);
+        for (const f of fields) {
+            assert.equal(
+                NON_CHARACTER_ENTITY_SET.has(String(f).trim().toLowerCase()),
+                false,
+                `NON_CHARACTER_ENTITY_SET conflict with palette entry ${entry.id} (${entry.name}): "${f}"`
+            );
+        }
+    }
+
+    // Verify nation/region/faction tags are stripped losslessly with NO span, while real names like 塞拉菲娜 & 艾薇尔 emit spans normally
+    const geoOrig = '路过塞拉菲南境与索拉斯交界集镇时，塞拉菲娜停下脚步，艾薇尔道：“我没意见。”破晓者车队随即启程。';
+    const geoAnn = '路过<塞拉菲>塞拉菲</塞拉菲>南境与<索拉斯>索拉斯</索拉斯>交界集镇时，<塞拉菲娜>塞拉菲娜</塞拉菲娜>停下脚步，<艾薇尔>艾薇尔</艾薇尔>道：<艾薇尔>“我没意见。”</艾薇尔><破晓者>破晓者</破晓者>车队随即启程。';
+    const parsedGeo = parseAnnotatedProse(geoAnn);
+    assert.equal(parsedGeo.subPlain, geoOrig, 'subPlain must stay 100% lossless after stripping non-character entity tags');
+    assert.equal(parsedGeo.spans.length, 3, 'Only 塞拉菲娜 + 艾薇尔 mention + 艾薇尔 dialogue should emit spans');
+    assert.deepEqual(parsedGeo.spans.map(s => s.roleName), ['塞拉菲娜', '艾薇尔', '艾薇尔']);
+    assert.equal(geoOrig.slice(parsedGeo.spans[0].subStart, parsedGeo.spans[0].subEnd), '塞拉菲娜');
+    assert.equal(geoOrig.slice(parsedGeo.spans[2].subStart, parsedGeo.spans[2].subEnd), '“我没意见。”');
+
+    // Also test exact ASCII double quotes example from spec
+    const quoteSpec = parseAnnotatedProse('路过<塞拉菲>塞拉菲</塞拉菲>，<塞拉菲娜>塞拉菲娜</塞拉菲娜>听见<艾薇尔>"我没意见。"</艾薇尔>');
+    assert.equal(quoteSpec.subPlain, '路过塞拉菲，塞拉菲娜听见"我没意见。"');
+    assert.equal(quoteSpec.spans.length, 2);
+    assert.equal(quoteSpec.spans[0].roleName, '塞拉菲娜');
+    assert.equal(quoteSpec.spans[1].roleName, '艾薇尔');
+    assert.equal(quoteSpec.spans[1].kind, 'dialogue');
 
     // User custom override & bubble sync & reset
     setRoleColorOverride('艾薇尔', { c1: '#FF1188', c2: '#7700FF', tier: 'T0' });

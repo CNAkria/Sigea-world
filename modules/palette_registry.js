@@ -22,6 +22,22 @@ export const COMMON_WORD_EXEMPT_NAMES = Object.freeze(new Set([
 ]));
 
 /**
+ * Non-character entity blacklist (nations, cities, regions, continents & factions):
+ * Exact lowercase match on roleName — strictly exempt from character palette registration,
+ * local prepass, roster hints, and Fast Channel semantic span emission (while leaving real
+ * character names such as "塞拉菲娜" completely untouched).
+ */
+export const NON_CHARACTER_ENTITY_SET = Object.freeze(new Set([
+    '塞拉菲', '塞拉菲王国', '索拉斯', '索拉斯帝国', '拉特兰', '新拉特兰', '圣城拉特兰',
+    '卡里巴', '伊斯瓦特', '埃兰缇斯', '乌萨斯', '萨尔贡', '莱塔尼亚', '拉布雷利', '塞萨利',
+    '瓦什拉', '克拉莱纳', '谢拉格', '蓬莱', '青丘', '菲尔拉迪纳', '菲尔拉迪纳山',
+    '雷姆必拓', '陆珊瑚', '镜之城', '罗德尔', '西吉亚', '西吉亚大陆', '幽光', '幽光深渊',
+    '天之泪', '天之泪教团', '圣王教会', '黄金树', '破晓者', '混沌破坏者', '六指议会',
+    '壁炉之家', '云顶商会', '血伶密教', '武之圣地', '雷亚卢卡利亚', '莱茵星学会',
+    '黑钢国际', '深海猎人', '暗鸦守卫',
+].map(s => s.toLowerCase())));
+
+/**
  * Locked T3 Protagonist names — NEVER colored in any mode.
  * Includes THE END ancient royal identity (圣王加尔赛力克 / Gaiseric).
  */
@@ -495,12 +511,17 @@ function rebuildCatalogIfNeeded() {
         const baseName = cleanDisplayBase(name) || name;
         const norm = normalizeRoleKey(baseName);
 
+        // Skip non-character organization/region/kingdom entries (e.g. "塞拉菲 | 欧洛克斯家族")
+        if (NON_CHARACTER_ENTITY_SET.has(normalizeRoleKey(name)) || NON_CHARACTER_ENTITY_SET.has(norm)) {
+            continue;
+        }
+
         // Merge aliases into existing B1 entry if same person (e.g. 奎茵·席尔瓦, 蕾塞, 美月, 芙蕾雅, 米娜)
         const existing = aliasMap.get(normalizeRoleKey(name)) || aliasMap.get(norm) || byNormName.get(norm);
         if (existing) {
             const extraKeys = [name, baseName, ...(Array.isArray(p.triggerKeys) ? p.triggerKeys : [])]
                 .map(k => String(k || '').trim())
-                .filter(Boolean);
+                .filter(k => k && !NON_CHARACTER_ENTITY_SET.has(k.toLowerCase()));
             for (const k of extraKeys) {
                 if (!existing.aliases.includes(k)) existing.aliases.push(k);
             }
@@ -521,7 +542,7 @@ function rebuildCatalogIfNeeded() {
             name,
             baseName,
             ...(Array.isArray(p.triggerKeys) ? p.triggerKeys : []),
-        ].map(k => String(k || '').trim()).filter(Boolean))];
+        ].map(k => String(k || '').trim()).filter(k => k && !NON_CHARACTER_ENTITY_SET.has(k.toLowerCase())))];
 
         const entry = {
             id: p.id || `sigea_${fnv1aHash(name).toString(36)}`,

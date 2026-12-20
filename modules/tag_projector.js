@@ -1,7 +1,9 @@
 // modules/tag_projector.js — Hard Lock #1: Lossless </> tag parser, exact-match & block-anchored LCS character coordinate projector
 // Invariant: NEVER mutates or replaces origText; emits ONLY validated [start, end) spans referencing origText.
 
-import { isProtagonistName } from './palette_registry.js';
+import { isProtagonistName, NON_CHARACTER_ENTITY_SET } from './palette_registry.js';
+
+export { NON_CHARACTER_ENTITY_SET };
 
 const STANDARD_HTML_OR_PROTOCOL_TAGS = new Set([
     'a', 'abbr', 'address', 'area', 'article', 'aside', 'audio', 'b', 'base', 'bdi', 'bdo',
@@ -206,7 +208,7 @@ export function parseAnnotatedProse(annotatedText, { protagonistNames = null, ct
                 if (subEnd > open.subStart) {
                     const isThought = tagName.endsWith('心声') && tagName.length > 2;
                     const roleName = isThought ? tagName.slice(0, -2).trim() : tagName.trim();
-                    if (roleName && !isProtag(roleName)) {
+                    if (roleName && !isProtag(roleName) && !NON_CHARACTER_ENTITY_SET.has(roleName.toLowerCase())) {
                         const slice = subPlain.slice(open.subStart, subEnd);
                         const kind = isThought ? 'thought' : (isDialogueSlice(slice) ? 'dialogue' : 'mention');
                         spans.push({
