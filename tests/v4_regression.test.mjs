@@ -317,15 +317,15 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.0.0 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.0.1 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.0.0', () => {
+await test('1. Version metadata is 4.0.1', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.0.0');
-    assert.equal(EXTENSION_VERSION, '4.0.0');
+    assert.equal(manifest.version, '4.0.1');
+    assert.equal(EXTENSION_VERSION, '4.0.1');
 });
 
-await test('2. Palette Registry: B1 28 + Sigea 423 + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
+await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
     assert.equal(B1_PALETTE_28.length, 28);
     const all = getAllPaletteEntries();
     assert.ok(all.length >= 420, `Expected >=420 total registered roles, got ${all.length}`);
@@ -350,12 +350,53 @@ await test('2. Palette Registry: B1 28 + Sigea 423 + Tiered T0/T1/T2/T3 + Custom
         assert.match(p.c2, /^#[0-9A-F]{6}$/i);
     }
 
-    // T3 Protagonist lock (NEVER colored)
-    for (const protag of ['希恩', 'Shion', 'shion']) {
+    // T1 THE END key leads (including static fallback entries not in sigea_seed.json)
+    const monia = resolveRolePalette('摩妮娅');
+    assert.equal(monia.tier, 'T1');
+    assert.equal(monia.c1, '#F43F5E');
+    assert.equal(monia.c2, '#3B82F6');
+    assert.equal(resolveRolePalette('圣摩妮娅·贞德·梅斯塔隆').name, '摩妮娅');
+    assert.equal(resolveRolePalette('Monia').c1, '#F43F5E');
+
+    const celista = resolveRolePalette('塞丽斯塔·瓦尔索恩');
+    assert.equal(celista.tier, 'T1');
+    assert.equal(celista.c1, '#38BDF8');
+    assert.equal(celista.c2, '#818CF8');
+    assert.equal(resolveRolePalette('Celista').name, '塞丽斯塔');
+
+    const gawain = resolveRolePalette('象牙王');
+    assert.equal(gawain.name, '高雯');
+    assert.equal(gawain.tier, 'T1');
+    assert.equal(gawain.c1, '#FDE68A');
+
+    const mitsuri = resolveRolePalette('蜜璃');
+    assert.equal(mitsuri.tier, 'T1');
+    assert.equal(mitsuri.c1, '#FB7185');
+    assert.equal(mitsuri.c2, '#34D399');
+
+    // T3 Protagonist lock (NEVER colored, including THE END ancient identity Gaiseric)
+    for (const protag of ['希恩', 'Shion', 'shion', '加尔赛力克', '圣王加尔赛力克', 'Gaiseric']) {
         const p = resolveRolePalette(protag);
-        assert.equal(p.tier, 'T3');
-        assert.equal(p.isProtagonist, true);
+        assert.equal(p.tier, 'T3', `${protag} must be locked T3`);
+        assert.equal(p.isProtagonist, true, `${protag} must be protagonist`);
     }
+
+    // Verify stripProseForFastChannel strips "THE END: subtitle..." header cleanly
+    const theEndRaw = `**THE END: 千年前走错路的霸王啊.....**\n【世界：西吉亚｜时间：第三纪元初期｜地点：拉特兰产房】\n摩妮娅轻声唤着加尔赛力克的名字。`;
+    assert.equal(
+        stripProseForFastChannel(theEndRaw),
+        '摩妮娅轻声唤着加尔赛力克的名字。',
+        'THE END: subtitle header and 5-part status card must be stripped'
+    );
+
+    // Verify Gaiseric tags emitted by LLM are strictly stripped while Monia tags are preserved
+    const theEndProj = projectTagsToSpans(
+        '摩妮娅握住加尔赛力克的手，“别走。”',
+        '<摩妮娅>摩妮娅</摩妮娅>握住<圣王加尔赛力克>加尔赛力克</圣王加尔赛力克>的手，<摩妮娅>“别走。”</摩妮娅>'
+    );
+    assert.equal(theEndProj.exactMatch, true);
+    assert.equal(theEndProj.spans.length, 2);
+    assert.ok(theEndProj.spans.every(s => s.roleName === '摩妮娅'), 'Gaiseric must never produce a colored span');
 
     // User custom override & bubble sync & reset
     setRoleColorOverride('艾薇尔', { c1: '#FF1188', c2: '#7700FF', tier: 'T0' });

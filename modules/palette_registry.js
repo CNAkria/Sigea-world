@@ -23,9 +23,11 @@ export const COMMON_WORD_EXEMPT_NAMES = Object.freeze(new Set([
 
 /**
  * Locked T3 Protagonist names — NEVER colored in any mode.
+ * Includes THE END ancient royal identity (圣王加尔赛力克 / Gaiseric).
  */
 export const DEFAULT_PROTAGONIST_NAMES = Object.freeze([
     '希恩', 'Shion', 'shion', '希恩·卡斯兰娜',
+    '加尔赛力克', '圣王加尔赛力克', 'Gaiseric', 'gaiseric',
 ]);
 
 export const RENDER_MODE_META = Object.freeze({
@@ -245,7 +247,71 @@ export const SIGEA_T1_OVERRIDES = Object.freeze({
     '令':           { tier: 'T1', c1: '#38BDF8', c2: '#818CF8' },
     '夕':           { tier: 'T1', c1: '#10B981', c2: '#6366F1' },
     '黍':           { tier: 'T1', c1: '#84CC16', c2: '#10B981' },
+
+    // 终章 THE END 核心角色（拉特兰皇室 / 雷亚卢卡利亚）
+    '摩妮娅':       { tier: 'T1', c1: '#F43F5E', c2: '#3B82F6' },
+    '圣摩妮娅':     { tier: 'T1', c1: '#F43F5E', c2: '#3B82F6' },
+    '塞丽斯塔':     { tier: 'T1', c1: '#38BDF8', c2: '#818CF8' },
+    '塞丽斯塔·瓦尔索恩': { tier: 'T1', c1: '#38BDF8', c2: '#818CF8' },
+    '高雯':         { tier: 'T1', c1: '#FDE68A', c2: '#F59E0B' },
+    '高雯·梅斯塔隆': { tier: 'T1', c1: '#FDE68A', c2: '#F59E0B' },
+    '蜜璃':         { tier: 'T1', c1: '#FB7185', c2: '#34D399' },
 });
+
+/**
+ * Curated static fallback entries for major canon leads that may not appear in sigea_seed.json
+ * (e.g., THE END route key characters), ensuring exact T1 palettes, aliases & prepass support.
+ */
+export const STATIC_SPECIAL_PALETTES = Object.freeze([
+    {
+        id: 'special_monia',
+        name: '摩妮娅',
+        fullName: '圣摩妮娅·贞德·梅斯塔隆',
+        group: '拉特兰皇室',
+        faction: '圣王教会',
+        tier: 'T1',
+        c1: '#F43F5E',
+        c2: '#3B82F6',
+        glowStrength: 0.4,
+        aliases: ['摩妮娅', '圣摩妮娅', '圣摩妮娅·贞德·梅斯塔隆', 'Monia'],
+    },
+    {
+        id: 'special_celista',
+        name: '塞丽斯塔',
+        fullName: '塞丽斯塔·瓦尔索恩',
+        group: '雷亚卢卡利亚',
+        faction: '雷亚卢卡利亚',
+        tier: 'T1',
+        c1: '#38BDF8',
+        c2: '#818CF8',
+        glowStrength: 0.4,
+        aliases: ['塞丽斯塔', '塞丽斯塔·瓦尔索恩', 'Celista', 'Celista Valthorne'],
+    },
+    {
+        id: 'special_gawain',
+        name: '高雯',
+        fullName: '高雯·梅斯塔隆',
+        group: '拉特兰皇室',
+        faction: '圣王教会',
+        tier: 'T1',
+        c1: '#FDE68A',
+        c2: '#F59E0B',
+        glowStrength: 0.4,
+        aliases: ['高雯', '高雯·梅斯塔隆', '象牙王', 'Gawain'],
+    },
+    {
+        id: 'special_mitsuri',
+        name: '蜜璃',
+        fullName: '蜜璃·梅斯塔隆',
+        group: '拉特兰皇室',
+        faction: '圣王教会',
+        tier: 'T1',
+        c1: '#FB7185',
+        c2: '#34D399',
+        glowStrength: 0.4,
+        aliases: ['蜜璃', '蜜璃·梅斯塔隆', 'Mitsuri'],
+    },
+]);
 
 /**
  * Faction/Region base HSL hues for deterministic, glare-free T2 palette generation.
@@ -402,6 +468,26 @@ function rebuildCatalogIfNeeded() {
         registerAliases(entry, [b1.name, b1.fullName, ...b1.aliases]);
     }
 
+    // 1b. Register curated static fallback canon leads (e.g. THE END route: 摩妮娅 / 塞丽斯塔 / 高雯 / 蜜璃)
+    for (const sp of STATIC_SPECIAL_PALETTES) {
+        const entry = {
+            id: sp.id,
+            name: sp.name,
+            fullName: sp.fullName,
+            group: sp.group,
+            faction: sp.faction || sp.group,
+            tier: sp.tier,
+            c1: sp.c1,
+            c2: sp.c2,
+            glowStrength: sp.glowStrength,
+            aliases: [...sp.aliases],
+            source: 'special_static',
+        };
+        entries.push(entry);
+        byNormName.set(normalizeRoleKey(sp.name), entry);
+        registerAliases(entry, [sp.name, sp.fullName, ...sp.aliases]);
+    }
+
     // 2. Integrate all 423 Sigea seed + imported + custom personas
     for (const p of allPersonas) {
         if (!p || !p.name || p.source === 'lilith') continue;
@@ -464,7 +550,7 @@ function rebuildCatalogIfNeeded() {
     const COMMON_DESC_EXEMPT = new Set(['召唤', '暗鸦', '黑骑士', '狮子王', '睚眦', '小树', '小轴', '妈妈酱', '仙王座']);
 
     for (const entry of entries) {
-        const safeNames = entry.source === 'b1_28'
+        const safeNames = (entry.source === 'b1_28' || entry.source === 'special_static')
             ? [entry.name, entry.fullName, ...entry.aliases]
             : [entry.name, entry.fullName];
 

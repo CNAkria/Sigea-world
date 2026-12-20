@@ -75,9 +75,9 @@ export function stripProseForFastChannel(rawMes) {
     text = text.replace(/^[ \t]*【[^【】\r\n]*(?:世界|时间|地点|天气|氛围|日期|时间线)[^【】\r\n]*】[ \t]*\r?\n?/gmi, '');
     text = text.replace(/^[ \t]*\[[^\[\]\r\n]*(?:世界|时间|地点|天气)[^\[\]\r\n]*\|[^\[\]\r\n]*\][ \t]*\r?\n?/gmi, '');
 
-    // Strip Route & THE END header lines
+    // Strip Route & THE END header lines (supports bare THE END as well as "THE END: subtitle..." / "THE END — ...")
     text = text.replace(/^[ \t]*(?:[*_#]{1,3}[ \t]*)?[✦✧◆◇★☆◈❖•]?[ \t]*(?:(?:Free|Main|IF)[ \t]+)?Route[ \t]+[A-Za-z0-9.\-]+[ \t]*[:：|｜—\-][^\r\n]*\r?\n?/gmi, '');
-    text = text.replace(/^[ \t]*(?:[*_#]{1,3}[ \t]*)?(?:—+\s*)?THE\s+END(?:\s*—+)?[ \t]*[*_]*[ \t]*\r?\n?/gmi, '');
+    text = text.replace(/^[ \t]*(?:[*_#]{1,3}[ \t]*)?[✦✧◆◇★☆◈❖•]?[ \t]*(?:—+\s*)?THE[ \t]+END(?:[ \t]*[:：|｜—\-][^\r\n]*|(?:\s*—+)?[ \t]*[*_]*)[ \t]*\r?\n?/gmi, '');
     text = text.replace(/(?:\r?\n)*^[ \t]*IF\.\.\.\?[ \t]*(?:\r?\n[ \t]*IF[ \t]+Route[ \t]+[^\r\n]+)+[ \t]*$/gmi, '');
 
     // Strip any legacy role tags if present in archived messages (so input is clean prose)

@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.0.0",
-  "description": "Sigea world v4.0.0 — 伴生吐槽完整原味 + 场内旁路 </> 打标着色引擎（双通道隔离、每楼合并1次请求、LCS原文零篡改硬锁、msg.extra旁路持久化、B1 28人+西吉亚423人分层配色与T0奎茵动态呼吸）+ 移动端极简行动选项底栏与双抽屉",
+  "version": "4.0.1",
+  "description": "Sigea world v4.0.1 — 伴生吐槽完整原味 + 场内旁路 </> 打标着色引擎（双通道隔离、每楼合并1次请求、LCS原文零篡改硬锁、msg.extra旁路持久化、B1 28人+西吉亚423人+终章核心分层配色与T0奎茵动态呼吸）+ 移动端极简行动选项底栏与双抽屉",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }
