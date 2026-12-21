@@ -6,7 +6,7 @@
     <div class="inline-drawer-content">
         <div class="sw-st-drawer-body">
             <div class="sw-st-row">
-                <span>当前版本：<code id="sw-st-version">v4.1.0</code></span>
+                <span>当前版本：<code id="sw-st-version">v4.2.0</code></span>
                 <button type="button" id="sw-st-check-update" class="menu_button sw-st-compact-btn">检查更新</button>
             </div>
 
@@ -24,12 +24,63 @@
                     <input type="checkbox" id="sw-st-enable-choices" checked />
                     <span>🎯 场内极简行动选项底栏（每楼合并 1 次快通道请求）</span>
                 </label>
+                <label class="checkbox_label" for="sw-st-enable-thought-fold">
+                    <input type="checkbox" id="sw-st-enable-thought-fold" />
+                    <span>🎭 启用角色表里心声点击展开渲染（默认关闭）</span>
+                </label>
                 <label for="sw-st-colorizer-mode" style="font-size: 0.85em; opacity: 0.85;">正文着色运行模式：</label>
                 <select id="sw-st-colorizer-mode" class="text_pole">
                     <option value="api_with_prepass">智能旁路（等待期安全预染 + 副API语义精标）</option>
                     <option value="api_only">仅副API语义精标（无本地预染）</option>
                     <option value="local_only">纯本地零API着色（跳过19单字名与通用词）</option>
                 </select>
+                <label for="sw-st-option-card-style" style="font-size: 0.85em; opacity: 0.85; margin-top: 4px;">行动选项条视觉样式（1~4）：</label>
+                <select id="sw-st-option-card-style" class="text_pole">
+                    <option value="style_1">样式 1 · 霓虹左色带渐变底（默认）</option>
+                    <option value="style_2">样式 2 · 白字彩边辉光底</option>
+                    <option value="style_3">样式 3 · 染色倾向短签琉璃底</option>
+                    <option value="style_4">样式 4 · 紧凑双线战术刻度底</option>
+                </select>
+                <details class="sw-collapsible-design-card" style="margin-top: 6px;" id="sw-st-fc-api-details">
+                    <summary class="sw-collapsible-design-summary">
+                        <span>⚡ 场内快通道（着色 &amp; 选项）独立 API 配置</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <label for="sw-st-fc-mode" style="font-size: 0.85em;">快通道接口来源：</label>
+                        <select id="sw-st-fc-mode" class="text_pole">
+                            <option value="preset">🔗 复用伴生 API 预设</option>
+                            <option value="dedicated">⚡ 独立专属 API（与吐槽彻底分开）</option>
+                        </select>
+                        <div id="sw-st-fc-dedicated-wrap" style="display:none; margin-top:4px;">
+                            <label for="sw-st-fc-type" style="font-size:0.82em;">接口协议：</label>
+                            <select id="sw-st-fc-type" class="text_pole">
+                                <option value="openai">OpenAI 兼容反代 (/v1/chat/completions)</option>
+                                <option value="native">Google Gemini 原生接口</option>
+                            </select>
+                            <label for="sw-st-fc-url" style="font-size:0.82em;">Base URL：</label>
+                            <input type="text" id="sw-st-fc-url" class="text_pole" placeholder="https://api.example.com/v1" />
+                            <label for="sw-st-fc-key" style="font-size:0.82em;">API Key：</label>
+                            <input type="password" id="sw-st-fc-key" class="text_pole" placeholder="sk-..." />
+                            <label for="sw-st-fc-model" style="font-size:0.82em;">模型名称：</label>
+                            <input type="text" id="sw-st-fc-model" class="text_pole" placeholder="pg-gemini-helium" />
+                        </div>
+                        <label for="sw-st-fc-effort" style="font-size:0.82em; margin-top:4px;">思维强度 (Reasoning Effort)：</label>
+                        <select id="sw-st-fc-effort" class="text_pole">
+                            <option value="none">关闭 / 不发送 (none)</option>
+                            <option value="minimal">极速 (minimal)</option>
+                            <option value="low">低 (low · 推荐)</option>
+                            <option value="medium">中 (medium)</option>
+                            <option value="high">高 (high)</option>
+                        </select>
+                        <div class="sw-st-row" style="margin-top:4px;">
+                            <span style="font-size:0.82em;">最大输出 Tokens：</span>
+                            <input type="number" id="sw-st-fc-max-tokens" class="text_pole" min="4096" max="65536" step="1024" value="32768" style="width:92px;" />
+                        </div>
+                        <label for="sw-st-fc-extra" style="font-size:0.82em; margin-top:4px;">附加生成要求（仅注入快通道）：</label>
+                        <textarea id="sw-st-fc-extra" class="text_pole" rows="2" placeholder="可选：补充选项口语习惯、人称或角色识别偏好..."></textarea>
+                    </div>
+                </details>
                 <div class="sw-st-btn-group" style="margin-top: 6px;">
                     <button type="button" id="sw-st-fast-rerun-color" class="menu_button">🎨 重跑最新楼着色</button>
                     <button type="button" id="sw-st-fast-reroll-choices" class="menu_button">🔄 重抽最新楼选项</button>

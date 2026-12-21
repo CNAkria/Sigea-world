@@ -32,6 +32,8 @@ const SKIP_SELECTOR = [
     '.acu-embedded-options-container',
     '.sw-void-core-dock',
     '.sw-colored-span',
+    '.sw-thought-fold',
+    '.sw-th-surface',
 ].join(', ');
 
 const SKIP_TAG_NAMES = new Set([
@@ -68,15 +70,27 @@ function shouldSkipElement(el) {
 }
 
 /**
- * Idempotently unwrap all `.sw-colored-span` nodes inside `root`, restoring original clean TextNodes.
+ * Idempotently unwrap all `.sw-colored-span` & `.sw-thought-fold` nodes inside `root`,
+ * stripping decorative `.sw-th-surface` badges first and restoring original clean TextNodes 100% losslessly.
  */
 export function unwrapColoredSpans(root) {
     if (!root || typeof root.querySelectorAll !== 'function') return 0;
-    const existing = Array.from(root.querySelectorAll('.sw-colored-span'));
+    const existing = Array.from(root.querySelectorAll('.sw-colored-span, .sw-thought-fold'));
     let count = 0;
     for (const span of existing) {
         const parent = span.parentNode;
         if (!parent) continue;
+        // Strip decorative thought-fold surface labels so ZERO extra characters leak into restored textContent
+        if (typeof span.querySelectorAll === 'function') {
+            span.querySelectorAll('.sw-th-surface').forEach(s => s.remove());
+        }
+        const rawWrap = typeof span.querySelector === 'function' ? span.querySelector('.sw-th-raw') : null;
+        if (rawWrap) {
+            while (rawWrap.firstChild) {
+                parent.insertBefore(rawWrap.firstChild, span);
+            }
+            rawWrap.remove();
+        }
         while (span.firstChild) {
             parent.insertBefore(span.firstChild, span);
         }
@@ -86,6 +100,8 @@ export function unwrapColoredSpans(root) {
         }
         count++;
     }
+    // Safety sweep for any orphan surface labels
+    root.querySelectorAll('.sw-th-surface').forEach(s => s.remove());
     if (count > 0 && typeof root.normalize === 'function') {
         root.normalize();
     }
@@ -124,17 +140,87 @@ export function collectVisibleTextNodes(root) {
     return { fullText, segments };
 }
 
-function buildColoredSpanElement(doc, palette, kind, isPrepass = false) {
+function bindThoughtFoldInteraction(foldEl) {
+    if (!foldEl || typeof foldEl.addEventListener !== 'function') return;
+    let startX = 0;
+    let startY = 0;
+    let moved = false;
+
+    const onDown = (e) => {
+        const pt = e?.touches?.[0] || e;
+        startX = Number(pt?.clientX ?? 0);
+        startY = Number(pt?.clientY ?? 0);
+        moved = false;
+    };
+    const onMove = (e) => {
+        const pt = e?.touches?.[0] || e;
+        const dx = Math.abs(Number(pt?.clientX ?? 0) - startX);
+        const dy = Math.abs(Number(pt?.clientY ?? 0) - startY);
+        if (dx > 10 || dy > 10) moved = true;
+    };
+    const toggleOpen = (e) => {
+        if (moved) { moved = false; return; }
+        try {
+            const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+                ? String(window.getSelection()?.toString?.() || '')
+                : '';
+            if (sel.trim().length > 0) return;
+        } catch { /* ignore */ }
+        e?.stopPropagation?.();
+        const nextOpen = foldEl.getAttribute('data-open') === '1' ? '0' : '1';
+        foldEl.setAttribute('data-open', nextOpen);
+        foldEl.setAttribute('aria-expanded', nextOpen === '1' ? 'true' : 'false');
+    };
+
+    foldEl.addEventListener('pointerdown', onDown, { passive: true });
+    foldEl.addEventListener('pointermove', onMove, { passive: true });
+    foldEl.addEventListener('click', toggleOpen);
+    foldEl.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter' || e?.key === ' ') {
+            e.preventDefault?.();
+            toggleOpen(e);
+        }
+    });
+}
+
+function buildColoredSpanElement(doc, palette, kind, isPrepass = false, { thoughtFold = false, rawText = null } = {}) {
     const span = doc.createElement('span');
     const tierCls = `sw-tier-${String(palette.tier || 'T2').toLowerCase()}`;
     const modeCls = `sw-mode-${palette.renderMode || 'stroke'}`;
     const kindCls = `sw-kind-${kind || 'mention'}`;
-    span.className = `sw-colored-span ${tierCls} ${modeCls} ${kindCls}${isPrepass ? ' sw-prepass' : ''}`;
+    const useFold = Boolean(thoughtFold && kind === 'thought');
+    span.className = `sw-colored-span ${tierCls} ${modeCls} ${kindCls}${isPrepass ? ' sw-prepass' : ''}${useFold ? ' sw-thought-fold' : ''}`;
     span.setAttribute('data-sw-role', palette.name);
     span.setAttribute('data-sw-kind', kind || 'mention');
     span.setAttribute('data-sw-tier', palette.tier || 'T2');
     span.style.setProperty('--sw-c1', palette.c1 || '#38BDF8');
     span.style.setProperty('--sw-c2', palette.c2 || palette.c1 || '#38BDF8');
+
+    if (useFold) {
+        span.setAttribute('data-open', '0');
+        span.setAttribute('role', 'button');
+        span.setAttribute('tabindex', '0');
+        span.setAttribute('aria-expanded', 'false');
+        span.setAttribute('title', `点击展开 / 收起 ${palette.name} 的表里心声`);
+
+        const surface = doc.createElement('span');
+        surface.className = 'sw-th-surface';
+        surface.setAttribute('aria-hidden', 'true');
+        surface.setAttribute('data-surface-label', `🎭 ${palette.name}`);
+        surface.appendChild(doc.createTextNode(`🎭 ${palette.name}`));
+
+        const rawWrap = doc.createElement('span');
+        rawWrap.className = 'sw-th-raw';
+        if (rawText !== null && rawText !== undefined) {
+            rawWrap.appendChild(doc.createTextNode(String(rawText)));
+        }
+
+        span.appendChild(surface);
+        span.appendChild(rawWrap);
+        bindThoughtFoldInteraction(span);
+    } else if (rawText !== null && rawText !== undefined) {
+        span.appendChild(doc.createTextNode(String(rawText)));
+    }
     return span;
 }
 
@@ -142,7 +228,7 @@ function buildColoredSpanElement(doc, palette, kind, isPrepass = false) {
  * Losslessly wrap sorted non-overlapping `[start, end)` spans across DOM TextNodes
  * using reverse-order splitting so earlier offsets remain 100% invariant.
  */
-export function applySpansToTextNodes(root, segments, spans, { ctxUserName = null, isPrepass = false } = {}) {
+export function applySpansToTextNodes(root, segments, spans, { ctxUserName = null, isPrepass = false, enableThoughtFold = Boolean(userState.enableThoughtFold) } = {}) {
     if (!root || !Array.isArray(segments) || segments.length === 0 || !Array.isArray(spans) || spans.length === 0) {
         return { wrappedCount: 0, appearedRoles: [] };
     }
@@ -203,8 +289,10 @@ export function applySpansToTextNodes(root, segments, spans, { ctxUserName = nul
             }
             const chunk = raw.slice(sl.localStart, sl.localEnd);
             if (chunk) {
-                const span = buildColoredSpanElement(doc, sl.palette, sl.kind, isPrepass);
-                span.appendChild(doc.createTextNode(chunk));
+                const span = buildColoredSpanElement(doc, sl.palette, sl.kind, isPrepass, {
+                    thoughtFold: enableThoughtFold && sl.kind === 'thought',
+                    rawText: chunk,
+                });
                 nodesToInsert.push(span);
                 wrappedCount++;
             }
@@ -460,8 +548,10 @@ export function upgradeLegacyArchivedDom(mesTextEl, { ctxUserName = null } = {})
                     for (const run of runs) {
                         if (!run.text) continue;
                         if (run.col) {
-                            const sp = buildColoredSpanElement(doc, run.col.palette, run.col.kind, false);
-                            sp.appendChild(doc.createTextNode(run.text));
+                            const sp = buildColoredSpanElement(doc, run.col.palette, run.col.kind, false, {
+                                thoughtFold: Boolean(userState.enableThoughtFold) && run.col.kind === 'thought',
+                                rawText: run.text,
+                            });
                             outNodes.push(sp);
                         } else {
                             outNodes.push(doc.createTextNode(run.text));

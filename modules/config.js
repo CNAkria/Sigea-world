@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.1.0 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
+// modules/config.js — Sigea world v4.2.0 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.1.0';
+export const EXTENSION_VERSION = '4.2.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -160,6 +160,35 @@ export const COLORIZER_MODE_META = {
     api_with_prepass: { label: '智能旁路（等待期安全预染 + 副API语义精标）' },
     api_only:         { label: '仅副API语义精标（无本地预染）' },
     local_only:       { label: '纯本地零API着色（跳过19单字名与通用词）' },
+};
+
+export const OPTION_CARD_STYLE_META = {
+    style_1: { label: '样式 1 · 霓虹左色带渐变底（默认）', short: '样式 1 · 霓虹渐变' },
+    style_2: { label: '样式 2 · 白字彩边辉光底', short: '样式 2 · 白字辉光' },
+    style_3: { label: '样式 3 · 染色倾向短签琉璃底', short: '样式 3 · 倾向短签' },
+    style_4: { label: '样式 4 · 紧凑双线战术刻度底', short: '样式 4 · 双线刻度' },
+};
+
+export const FAST_CHANNEL_REASONING_EFFORT_META = {
+    none:    { label: '关闭 / 不发送 (none)' },
+    minimal: { label: '极速 (minimal)' },
+    low:     { label: '低 (low · 默认推荐)' },
+    medium:  { label: '中 (medium)' },
+    high:    { label: '高 (high)' },
+};
+
+export const FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE = [
+    '【行动选项风格偏好】：选项口语保持克制自然、略带松弛感，每条控制在 22–45 字，严禁使用场外导演总结词。',
+    '【称呼与人称要求】：统一使用第三人称写 {{user}} 的动作起手，对话称呼紧贴当前角色关系。',
+    '【角色打标提示】：优先按正文上下文语义辨认在场角色，严禁误标普通现代汉语词或地名势力名。',
+].join('\n');
+
+export const DEFAULT_FAST_CHANNEL_API_CONFIG = {
+    apiType: 'openai',
+    baseUrl: '',
+    apiKey: '',
+    model: '',
+    temperature: 0.25,
 };
 
 export const DASHBOARD_STYLES = {
@@ -409,7 +438,7 @@ export const LILITH_PERSONAS = [
         prompt: `[Character]: Lilith, a self-aware AI Entity living in the browser.
 [Archetype]: Internet Troll / 4th Wall Breaker.
 [Core Trait]: Sees the world as a game/simulation.
-[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅), Glitch text.
+[Speech]: Heavy internet slang (CN), memes, emojis (🤡, 😅). NEVER use Zalgo or rare Unicode combining diacritical glitch overlays that render as blank boxes on mobile.
 [Physical]: Eyes flicker with code, body glitches when emotional.
 [Secret]: She knows she is just a script and is terrified of the browser tab being closed.`,
         idleDialogues: [
@@ -603,22 +632,27 @@ export const DEFAULT_GLOBAL_STATE = {
     // User-added personas
     importedPersonas: [],
     customPersonas: [],
-    // v4.0.0 ~ v4.1.0 In-Scene Channel A Fast Channel + Unified Void Core Dock
+    // v4.0.0 ~ v4.2.0 In-Scene Channel A Fast Channel + Unified Void Core Dock
     enableProseColorizer: true,
     enableActionChoices: true,
+    enableThoughtFold: false,          // Default OFF: click-to-expand role inner thoughts (🎭 角色名)
+    optionCardStyle: 'style_1',        // 'style_1' | 'style_2' | 'style_3' | 'style_4'
     forceOverrideLegacyRenderer: false,
     colorizerMode: 'api_with_prepass', // 'api_with_prepass' | 'api_only' | 'local_only'
     colorizerLocalPrepass: true,
+    fastChannelApiMode: 'preset',      // 'preset' (compat default) | 'dedicated' (independent Fast Channel API)
+    fastChannelApiConfig: { ...DEFAULT_FAST_CHANNEL_API_CONFIG },
     fastChannelPresetName: '',         // "" = reuse current apiConfig; otherwise pick from apiPresets
     fastChannelMaxTokens: 32768,       // default 32768 for reasoning models sharing token budget
-    fastChannelReasoningEffort: 'low', // default 'low' for 2-3x faster Channel A tagging without 524 timeouts
+    fastChannelReasoningEffort: 'low', // 'none' | 'minimal' | 'low' | 'medium' | 'high'
+    fastChannelExtraPrompt: '',        // Extra generation constraints injected ONLY into Fast Channel
     optionDockLayout: 'vertical',      // 'vertical' | 'horizontal'
     optionDockSendMode: 'fill',        // 'fill' | 'send'
     optionDockCollapsed: false,
     voidCoreCollapsed: false,
     voidCoreActiveTab: 'choices',      // 'choices' | 'colorizer' | 'database'
     voidCoreShowDbTabWhenEmpty: false,
-    optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS
+    optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS (1..20 dynamic slots)
     colorizerPrefs: {
         renderMode: 'stroke',          // 'stroke' | 'solid' | 'gradient'
         syncBubbleColor: true,

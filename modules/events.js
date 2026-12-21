@@ -9,6 +9,37 @@ import { clearWorldbookCache } from './worldbook_bridge.js';
 import { FastChannel } from './fast_channel.js';
 import { ProseColorizer } from './prose_colorizer.js';
 import { OptionDock } from './option_dock.js';
+import { detectLegacyPresetRendererActive } from './legacy_guard.js';
+
+export const THOUGHT_FOLD_PROMPT_KEY = 'sigea_world_thought_fold';
+export const THOUGHT_FOLD_PROMPT_TEXT = '【角色表里潜台词心声点睛规约】：当除 {{user}} 外的在场角色出现口是心非、嘴硬找补、认知失调或表面镇定下闪过失控杂念的关键反差瞬间时，可克制地单独另起一行，仅用单星号包裹写出该角色未出口的半截真实闪念（格式示例：*……明明只是为了任务而已，为什么手完全推不开他。*）；每轮最多点染 1 至 3 处，严禁每句台词后机械复读，严禁写成上帝视角心理剖析说明书。';
+
+/**
+ * Sync lightweight literary italic thought-fold guidance into SillyTavern extension prompts.
+ * Strictly active ONLY when `userState.enableThoughtFold === true && !detectLegacyPresetRendererActive()`.
+ * Cleared immediately to '' whenever disabled or legacy renderer is active (never modifies user preset).
+ */
+export function syncThoughtFoldPrompt() {
+    const ctx = getSTContext();
+    if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return false;
+    const active = userState.enableThoughtFold === true && !detectLegacyPresetRendererActive();
+    const pos = ctx.extension_prompt_types?.IN_CHAT ?? 1;
+    const role = ctx.extension_prompt_roles?.SYSTEM ?? 0;
+    try {
+        ctx.setExtensionPrompt(
+            THOUGHT_FOLD_PROMPT_KEY,
+            active ? THOUGHT_FOLD_PROMPT_TEXT : '',
+            pos,
+            2,
+            false,
+            role
+        );
+        return active;
+    } catch (err) {
+        console.warn('[Sigea world] syncThoughtFoldPrompt failed:', err);
+        return false;
+    }
+}
 
 export const EventManager = {
     unsubscribers: [],
@@ -19,6 +50,11 @@ export const EventManager = {
     dashDebounceTimer: null,
     renderDebounceMap: new Map(),
     ui: null,
+    isGenerating: false,
+
+    isMainModelStreaming() {
+        return Boolean(this.isGenerating || getSTContext()?.streamingProcessor);
+    },
 
     init(uiRef) {
         this.destroy();
@@ -59,6 +95,7 @@ export const EventManager = {
             }
             const timer = setTimeout(() => {
                 this.renderDebounceMap.delete(key);
+                if (this.isMainModelStreaming()) return;
                 if (Number.isFinite(numId)) {
                     ProseColorizer.renderFloor(numId);
                     CommentRenderer.renderFloorById(numId);
@@ -72,12 +109,29 @@ export const EventManager = {
             this.renderDebounceMap.set(key, timer);
         };
 
+        // 0. Track main-model streaming lifecycle so mobile Luker stays silky-smooth during 200s+ long streams
+        bindSTEvent(eventTypes.GENERATION_STARTED || 'generation_started', () => {
+            this.isGenerating = true;
+            syncThoughtFoldPrompt();
+        });
+        bindSTEvent(eventTypes.GENERATION_STOPPED || 'generation_stopped', () => {
+            this.isGenerating = false;
+            scheduleFloorRender(null, 120);
+        });
+
         [
             eventTypes.CHARACTER_MESSAGE_RENDERED,
             eventTypes.USER_MESSAGE_RENDERED,
-            eventTypes.MESSAGE_UPDATED,
             'message_rendered',
-        ].forEach(evt => bindSTEvent(evt, (messageId) => scheduleFloorRender(messageId, 110)));
+        ].forEach(evt => bindSTEvent(evt, (messageId) => {
+            if (this.isMainModelStreaming()) return;
+            scheduleFloorRender(messageId, 110);
+        }));
+
+        bindSTEvent(eventTypes.MESSAGE_UPDATED || 'message_updated', (messageId) => {
+            if (this.isMainModelStreaming()) return;
+            scheduleFloorRender(messageId, 120);
+        });
 
         // 1b. MESSAGE_SWIPED: 0ms immediate swipe cache render for colorizer, dock & sidecar comments
         bindSTEvent(eventTypes.MESSAGE_SWIPED || 'message_swiped', (messageId) => {
@@ -94,9 +148,11 @@ export const EventManager = {
 
         // 2. Chat changed -> clear stale caches, reload chat-scoped theater state, self-heal Luker topbar/wand & re-mount floors
         bindSTEvent(eventTypes.CHAT_CHANGED, () => {
+            this.isGenerating = false;
             clearWorldbookCache();
             assistantManager.clearAutoEvaluatedSwipes();
             FastChannel.clearCompletedFloors();
+            syncThoughtFoldPrompt();
             setTimeout(() => {
                 this.ui?.mountTopbarEntry?.();
                 this.ui?.mountWandMenuEntry?.();
@@ -121,8 +177,9 @@ export const EventManager = {
             }, 400);
         });
 
-        // 4. Generation ended -> optional entity/passive tags + single-shot auto-comment roll with swipe dedupe
+        // 4. Generation ended -> clear streaming lock, optional entity/passive tags + single-shot FastChannel & auto-comment roll
         bindSTEvent(eventTypes.GENERATION_ENDED, async () => {
+            this.isGenerating = false;
             const currentCtx = getSTContext();
             const chat = currentCtx?.chat || [];
             if (chat.length === 0) return;
@@ -159,8 +216,9 @@ export const EventManager = {
             }
         });
 
-        // 5. Before combine prompts -> strip legacy [莉莉丝] inline tags & handle optional entity injection
+        // 5. Before combine prompts -> sync thought-fold guidance, strip legacy [莉莉丝] inline tags & handle optional entity injection
         bindSTEvent(eventTypes.GENERATE_BEFORE_COMBINE_PROMPTS, (data) => {
+            syncThoughtFoldPrompt();
             if (!data) return;
 
             if (userState.entityEnabled === true && EntityManager.lastMaterializationContent) {
@@ -250,6 +308,8 @@ export const EventManager = {
                 };
 
                 this.chatObserver = new MutationObserver((mutations) => {
+                    // Skip heavy ProseColorizer & ACU DB inspection while main model is actively streaming text
+                    if (this.isMainModelStreaming()) return;
                     const touchedFloors = new Set();
                     let needDash = false;
 
@@ -293,7 +353,8 @@ export const EventManager = {
             }
         }
 
-        // Immediate 0ms mount for already-rendered floors + delayed self-healing after late theme scripts
+        // Immediate 0ms mount for already-rendered floors + sync thought-fold prompt + delayed self-healing
+        syncThoughtFoldPrompt();
         this.ui?.mountTopbarEntry?.();
         this.ui?.mountWandMenuEntry?.();
         ProseColorizer.renderAllFloors();
@@ -345,5 +406,12 @@ export const EventManager = {
             clearTimeout(timer);
         }
         this.renderDebounceMap.clear();
+        this.isGenerating = false;
+        const ctx = getSTContext();
+        if (ctx && typeof ctx.setExtensionPrompt === 'function') {
+            try {
+                ctx.setExtensionPrompt(THOUGHT_FOLD_PROMPT_KEY, '', ctx.extension_prompt_types?.IN_CHAT ?? 1, 2, false, 0);
+            } catch { /* ignore */ }
+        }
     },
 };

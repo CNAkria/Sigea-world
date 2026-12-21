@@ -1,9 +1,10 @@
-// modules/ui_manager.js — Sigea world v4.1.0 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v4.2.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
     EXTENSION_VERSION,
     DEFAULT_EXCLUSION_TAGS,
+    DEFAULT_FAST_CHANNEL_API_CONFIG,
     SEAT_MODE_META,
     BUBBLE_STYLE_META,
     BUBBLE_LAYOUT_PRESETS,
@@ -11,6 +12,9 @@ import {
     REASONING_EFFORT_META,
     TOOLBOX_STYLE_META,
     COLORIZER_MODE_META,
+    OPTION_CARD_STYLE_META,
+    FAST_CHANNEL_REASONING_EFFORT_META,
+    FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE,
     DASHBOARD_STYLES,
     THEATER_PERSPECTIVE_PRESETS,
     KUNLUN_COMPANION_RULE_TEMPLATE,
@@ -77,9 +81,10 @@ import { CommentRenderer, formatRichText, formatInlineRichText, buildCommentCard
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import { UpdateManager } from './update_manager.js';
-import { FastChannel } from './fast_channel.js';
+import { FastChannel, resolveFastChannelApiConfig } from './fast_channel.js';
 import { ProseColorizer } from './prose_colorizer.js';
 import { OptionDock } from './option_dock.js';
+import { syncThoughtFoldPrompt } from './events.js';
 
 const containerId = 'lilith-wrapper-cn';
 const avatarId = 'lilith-avatar-cn';
@@ -245,11 +250,56 @@ export const UIManager = {
             const c = $id('cfg-enable-choices'); if (c) c.checked = userState.enableActionChoices;
             OptionDock.mountOrUpdate();
         });
+        node.querySelector('#sw-st-enable-thought-fold')?.addEventListener('change', (e) => {
+            userState.enableThoughtFold = e.target.checked;
+            saveState();
+            const c = $id('cfg-enable-thought-fold'); if (c) c.checked = userState.enableThoughtFold;
+            syncThoughtFoldPrompt();
+            ProseColorizer.renderAllFloors();
+            OptionDock.mountOrUpdate();
+        });
         node.querySelector('#sw-st-colorizer-mode')?.addEventListener('change', (e) => {
             userState.colorizerMode = e.target.value;
             saveState();
             const c = $id('cfg-colorizer-mode'); if (c) c.value = userState.colorizerMode;
             ProseColorizer.renderAllFloors();
+        });
+        node.querySelector('#sw-st-option-card-style')?.addEventListener('change', (e) => {
+            userState.optionCardStyle = e.target.value;
+            saveState();
+            const c = $id('cfg-option-card-style'); if (c) c.value = userState.optionCardStyle;
+            OptionDock.mountOrUpdate();
+        });
+        const syncFcFromDrawer = () => {
+            if (!userState.fastChannelApiConfig || typeof userState.fastChannelApiConfig !== 'object') {
+                userState.fastChannelApiConfig = { ...DEFAULT_FAST_CHANNEL_API_CONFIG };
+            }
+            const modeEl = node.querySelector('#sw-st-fc-mode');
+            if (modeEl) userState.fastChannelApiMode = modeEl.value === 'dedicated' ? 'dedicated' : 'preset';
+            const dedWrap = node.querySelector('#sw-st-fc-dedicated-wrap');
+            if (dedWrap) dedWrap.style.display = userState.fastChannelApiMode === 'dedicated' ? 'block' : 'none';
+            const tEl = node.querySelector('#sw-st-fc-type');
+            if (tEl) userState.fastChannelApiConfig.apiType = tEl.value === 'native' ? 'native' : 'openai';
+            const uEl = node.querySelector('#sw-st-fc-url');
+            if (uEl) userState.fastChannelApiConfig.baseUrl = uEl.value.trim();
+            const kEl = node.querySelector('#sw-st-fc-key');
+            if (kEl) userState.fastChannelApiConfig.apiKey = kEl.value.trim();
+            const mEl = node.querySelector('#sw-st-fc-model');
+            if (mEl) userState.fastChannelApiConfig.model = mEl.value.trim();
+            const eEl = node.querySelector('#sw-st-fc-effort');
+            if (eEl) userState.fastChannelReasoningEffort = eEl.value || 'low';
+            const mtEl = node.querySelector('#sw-st-fc-max-tokens');
+            if (mtEl) {
+                userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(mtEl.value, 10) || 32768));
+                mtEl.value = String(userState.fastChannelMaxTokens);
+            }
+            const exEl = node.querySelector('#sw-st-fc-extra');
+            if (exEl) userState.fastChannelExtraPrompt = exEl.value;
+            saveState();
+            this.syncModalFastChannelValues?.();
+        };
+        ['#sw-st-fc-mode', '#sw-st-fc-type', '#sw-st-fc-url', '#sw-st-fc-key', '#sw-st-fc-model', '#sw-st-fc-effort', '#sw-st-fc-max-tokens', '#sw-st-fc-extra'].forEach(sel => {
+            node.querySelector(sel)?.addEventListener('change', syncFcFromDrawer);
         });
         node.querySelector('#sw-st-fast-rerun-color')?.addEventListener('click', async () => {
             const idx = findLatestCommentableFloorId();
@@ -331,6 +381,10 @@ export const UIManager = {
             saveState();
             const cfgDash = $id('cfg-dash-style');
             if (cfgDash) cfgDash.value = userState.dashboardStyle;
+            document.querySelectorAll('#cfg-skin-swatch-grid [data-skin-pick]').forEach(b => {
+                b.classList.toggle('is-active', b.dataset.skinPick === userState.dashboardStyle);
+            });
+            OptionDock.mountOrUpdate();
             this.injectEmbeddedDashboard();
         });
 
@@ -392,8 +446,32 @@ export const UIManager = {
         if (enCol) enCol.checked = userState.enableProseColorizer !== false;
         const enCh = root.querySelector('#sw-st-enable-choices');
         if (enCh) enCh.checked = userState.enableActionChoices !== false;
+        const enTh = root.querySelector('#sw-st-enable-thought-fold');
+        if (enTh) enTh.checked = Boolean(userState.enableThoughtFold);
         const colMode = root.querySelector('#sw-st-colorizer-mode');
         if (colMode) colMode.value = userState.colorizerMode || 'api_with_prepass';
+        const optStyle = root.querySelector('#sw-st-option-card-style');
+        if (optStyle) optStyle.value = userState.optionCardStyle || 'style_1';
+        const fcCfg = userState.fastChannelApiConfig || DEFAULT_FAST_CHANNEL_API_CONFIG;
+        const fcMode = userState.fastChannelApiMode === 'dedicated' ? 'dedicated' : 'preset';
+        const fcModeEl = root.querySelector('#sw-st-fc-mode');
+        if (fcModeEl) fcModeEl.value = fcMode;
+        const fcDedWrap = root.querySelector('#sw-st-fc-dedicated-wrap');
+        if (fcDedWrap) fcDedWrap.style.display = fcMode === 'dedicated' ? 'block' : 'none';
+        const fcType = root.querySelector('#sw-st-fc-type');
+        if (fcType) fcType.value = fcCfg.apiType === 'native' ? 'native' : 'openai';
+        const fcUrl = root.querySelector('#sw-st-fc-url');
+        if (fcUrl) fcUrl.value = fcCfg.baseUrl || '';
+        const fcKey = root.querySelector('#sw-st-fc-key');
+        if (fcKey) fcKey.value = fcCfg.apiKey || '';
+        const fcModel = root.querySelector('#sw-st-fc-model');
+        if (fcModel) fcModel.value = fcCfg.model || '';
+        const fcEffort = root.querySelector('#sw-st-fc-effort');
+        if (fcEffort) fcEffort.value = userState.fastChannelReasoningEffort || 'low';
+        const fcMax = root.querySelector('#sw-st-fc-max-tokens');
+        if (fcMax) fcMax.value = String(userState.fastChannelMaxTokens ?? 32768);
+        const fcExtra = root.querySelector('#sw-st-fc-extra');
+        if (fcExtra) fcExtra.value = userState.fastChannelExtraPrompt || '';
         const seat = root.querySelector('#sw-st-seat-mode');
         if (seat) seat.value = userState.commentSeatMode || 'solo';
         const bub = root.querySelector('#sw-st-bubble-style');
@@ -433,6 +511,29 @@ export const UIManager = {
         if (dyn) dyn.checked = userState.enableDynamicPool === true;
         const ent = root.querySelector('#sw-st-entity-enabled');
         if (ent) ent.checked = userState.entityEnabled === true;
+    },
+
+    syncModalFastChannelValues() {
+        const fcMode = userState.fastChannelApiMode === 'dedicated' ? 'dedicated' : 'preset';
+        const fcCfg = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) };
+        const fcEffort = userState.fastChannelReasoningEffort || 'low';
+        $id('cfg-fc-mode-seg')?.querySelectorAll('[data-fc-mode]').forEach(b => {
+            b.classList.toggle('is-active', b.dataset.fcMode === fcMode);
+        });
+        const dedBox = $id('cfg-fc-dedicated-box');
+        const preBox = $id('cfg-fc-preset-box');
+        if (dedBox) dedBox.style.display = fcMode === 'dedicated' ? 'block' : 'none';
+        if (preBox) preBox.style.display = fcMode === 'preset' ? 'block' : 'none';
+        if ($id('cfg-fc-api-type')) $id('cfg-fc-api-type').value = fcCfg.apiType === 'native' ? 'native' : 'openai';
+        if ($id('cfg-fc-base-url')) $id('cfg-fc-base-url').value = fcCfg.baseUrl || '';
+        if ($id('cfg-fc-api-key')) $id('cfg-fc-api-key').value = fcCfg.apiKey || '';
+        if ($id('cfg-fc-model')) $id('cfg-fc-model').value = fcCfg.model || '';
+        if ($id('cfg-fc-temp')) $id('cfg-fc-temp').value = String(fcCfg.temperature ?? 0.25);
+        $id('cfg-fc-effort-seg')?.querySelectorAll('[data-fc-effort]').forEach(b => {
+            b.classList.toggle('is-active', b.dataset.fcEffort === fcEffort);
+        });
+        if ($id('cfg-fast-max-tokens')) $id('cfg-fast-max-tokens').value = String(userState.fastChannelMaxTokens ?? 32768);
+        if ($id('cfg-fast-extra-prompt')) $id('cfg-fast-extra-prompt').value = userState.fastChannelExtraPrompt || '';
     },
 
     // ------------------------------------------------------------------ structure
@@ -727,19 +828,27 @@ export const UIManager = {
         const bAvSideShort = BUBBLE_AVATAR_SIDE_META[bAvSide]?.short || '默认方位';
         const rEffort = userState.reasoningEffort || 'auto';
         const dStyle = userState.dashboardStyle || 'modern';
+        const fcMode = userState.fastChannelApiMode === 'dedicated' ? 'dedicated' : 'preset';
+        const fcCfg = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) };
+        const fcEffort = userState.fastChannelReasoningEffort || 'low';
+        const optCardStyle = userState.optionCardStyle || 'style_1';
         return `
             <div class="cfg-group">
-                <label style="color:#38bdf8; font-weight:bold;">⚡ 场内快通道（角色打标着色 & 极简行动选项底栏）</label>
+                <label style="color:#38bdf8; font-weight:bold;">⚡ 场内快通道（着色 & 选项）独立 API 配置</label>
                 <div style="font-size:10px; color:#94a3b8; margin-bottom:6px;">
-                    通道 A（无莉莉丝场外人格）：每楼合并 1 次副 API 请求，严格旁路存入 msg.extra，底层 chat[].mes 一字不改。
+                    通道 A（无莉莉丝场外人格）：每楼合并 1 次请求完成台词着色与行动选项，严格旁路存入 .jsonl extra，底层正文一字不改。
                 </div>
                 <label style="display:flex; align-items:center; font-size:12px; color:#e2e8f0; margin-bottom:4px;">
                     <input type="checkbox" id="cfg-enable-colorizer" ${userState.enableProseColorizer !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
                     启用场内正文角色打标着色（B1 28人 + 西吉亚 423人）
                 </label>
-                <label style="display:flex; align-items:center; font-size:12px; color:#e2e8f0; margin-bottom:6px;">
+                <label style="display:flex; align-items:center; font-size:12px; color:#e2e8f0; margin-bottom:4px;">
                     <input type="checkbox" id="cfg-enable-choices" ${userState.enableActionChoices !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
-                    启用场内极简行动选项底栏（#sgb1-acu-options）
+                    启用场内极简行动选项底栏（虚空核心底栏）
+                </label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#f9a8d4; margin-bottom:6px;">
+                    <input type="checkbox" id="cfg-enable-thought-fold" ${userState.enableThoughtFold === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    🎭 启用角色表里心声点击展开渲染（默认关闭）
                 </label>
                 <div style="margin-bottom:6px;">
                     <label style="font-size:11px; color:#cbd5e1;">着色运行模式:</label>
@@ -748,16 +857,84 @@ export const UIManager = {
                     </select>
                 </div>
                 <div style="margin-bottom:6px;">
-                    <label style="font-size:11px; color:#cbd5e1;">快通道独立模型预设:</label>
+                    <label style="font-size:11px; color:#cbd5e1;">行动选项条视觉样式（1~4）:</label>
+                    <select id="cfg-option-card-style">
+                        ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v]) => `<option value="${k}" ${optCardStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                    </select>
+                </div>
+
+                <div style="border-top:1px dashed rgba(56,189,248,0.28); margin:8px 0 6px; padding-top:6px;">
+                    <label style="font-size:11px; color:#7dd3fc; font-weight:700;">快通道 API 模式:</label>
+                    <div class="sw-fc-mode-seg" id="cfg-fc-mode-seg">
+                        <button type="button" class="sw-fc-mode-btn ${fcMode === 'dedicated' ? 'is-active' : ''}" data-fc-mode="dedicated">⚡ 独立专属 API</button>
+                        <button type="button" class="sw-fc-mode-btn ${fcMode === 'preset' ? 'is-active' : ''}" data-fc-mode="preset">🔗 复用伴生 API 预设</button>
+                    </div>
+                </div>
+
+                <div id="cfg-fc-preset-box" style="display:${fcMode === 'preset' ? 'block' : 'none'}; margin-bottom:6px;">
+                    <label style="font-size:11px; color:#cbd5e1;">复用的伴生 API 预设:</label>
                     <select id="cfg-fast-preset">
                         <option value="" ${!userState.fastChannelPresetName ? 'selected' : ''}>直接复用当前伴生 API 配置（默认）</option>
                         ${(userState.apiPresets || []).map(p => `<option value="${esc(p.name)}" ${userState.fastChannelPresetName === p.name ? 'selected' : ''}>独立预设：${esc(p.name)}</option>`).join('')}
                     </select>
                 </div>
+
+                <div id="cfg-fc-dedicated-box" style="display:${fcMode === 'dedicated' ? 'block' : 'none'}; margin-bottom:6px; padding:7px; border-radius:7px; background:rgba(15,23,42,0.55); border:1px solid rgba(56,189,248,0.28);">
+                    <div style="margin-bottom:5px;">
+                        <label style="font-size:11px; color:#cbd5e1;">快通道接口协议:</label>
+                        <select id="cfg-fc-api-type">
+                            <option value="openai" ${fcCfg.apiType !== 'native' ? 'selected' : ''}>OpenAI 兼容反代 (/v1/chat/completions)</option>
+                            <option value="native" ${fcCfg.apiType === 'native' ? 'selected' : ''}>Google Gemini 原生接口</option>
+                        </select>
+                    </div>
+                    <div style="margin-bottom:5px;">
+                        <label style="font-size:11px; color:#cbd5e1;">独立 Base URL:</label>
+                        <input type="text" id="cfg-fc-base-url" value="${esc(fcCfg.baseUrl)}" placeholder="https://gcli.ggchan.dev/v1">
+                    </div>
+                    <div style="margin-bottom:5px;">
+                        <label style="font-size:11px; color:#cbd5e1;">独立 API Key:</label>
+                        <div class="sw-row">
+                            <input type="password" id="cfg-fc-api-key" value="${esc(fcCfg.apiKey)}" placeholder="sk-..." style="flex:1;">
+                            <button type="button" id="cfg-fc-key-toggle" class="tool-btn" style="width:40px; font-size:11px;" title="显示/隐藏 Key">👁</button>
+                        </div>
+                    </div>
+                    <div style="margin-bottom:5px;">
+                        <label style="font-size:11px; color:#cbd5e1;">独立模型名称:</label>
+                        <div class="sw-row">
+                            <input type="text" id="cfg-fc-model" value="${esc(fcCfg.model)}" placeholder="pg-gemini-helium" style="flex:1;">
+                            <button type="button" id="cfg-fc-get-models" class="tool-btn" style="width:auto; padding:0 8px; font-size:10.5px; border-color:#38bdf8; color:#bae6fd;">🔄 拉取模型</button>
+                        </div>
+                        <select id="cfg-fc-model-select" style="display:none; margin-top:4px;"></select>
+                    </div>
+                    <div class="sw-row" style="margin-bottom:5px;">
+                        <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">温度 (Temperature):</span>
+                        <input type="number" id="cfg-fc-temp" min="0" max="2" step="0.05" value="${fcCfg.temperature ?? 0.25}" style="max-width:86px;">
+                        <button type="button" id="cfg-fc-test" class="tool-btn" style="flex:1; border-color:#34d399; color:#6ee7b7;">🧪 测试快通道连接</button>
+                    </div>
+                </div>
+
+                <div style="margin-bottom:6px;">
+                    <label style="font-size:11px; color:#cbd5e1;">快通道思维强度 (Reasoning Effort · 双模式独立生效):</label>
+                    <div class="sw-fc-effort-seg" id="cfg-fc-effort-seg">
+                        <button type="button" class="sw-fc-effort-btn ${fcEffort === 'none' ? 'is-active' : ''}" data-fc-effort="none">关闭</button>
+                        <button type="button" class="sw-fc-effort-btn ${fcEffort === 'minimal' ? 'is-active' : ''}" data-fc-effort="minimal">极速</button>
+                        <button type="button" class="sw-fc-effort-btn ${fcEffort === 'low' ? 'is-active' : ''}" data-fc-effort="low">低</button>
+                        <button type="button" class="sw-fc-effort-btn ${fcEffort === 'medium' ? 'is-active' : ''}" data-fc-effort="medium">中</button>
+                        <button type="button" class="sw-fc-effort-btn ${fcEffort === 'high' ? 'is-active' : ''}" data-fc-effort="high">高</button>
+                    </div>
+                </div>
                 <div class="sw-row" style="margin-bottom:6px;">
                     <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">快通道 MaxTokens:</span>
                     <input type="number" id="cfg-fast-max-tokens" min="4096" max="65536" step="1024" value="${userState.fastChannelMaxTokens ?? 32768}" style="max-width:110px;">
                 </div>
+                <div style="margin-bottom:6px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                        <label style="font-size:11px; color:#cbd5e1; margin:0;">附加生成要求（仅注入快通道，不污染主预设与吐槽）:</label>
+                        <button type="button" id="cfg-fast-extra-tpl" class="tool-btn" style="width:auto; padding:2px 6px; font-size:10px;">填入示例</button>
+                    </div>
+                    <textarea id="cfg-fast-extra-prompt" rows="3" placeholder="可自由填写选项人称、称呼习惯、偏好的互动尺度或禁止出现的句式，仅注入快通道。">${esc(userState.fastChannelExtraPrompt || '')}</textarea>
+                </div>
+                <div id="cfg-fc-status-msg" style="font-size:10.5px; color:#7dd3fc; min-height:14px; margin-bottom:4px;"></div>
                 <div class="sw-row">
                     <button id="cfg-fast-rerun-color" class="tool-btn" style="flex:1; border-color:#38bdf8; color:#bae6fd;">🎨 重跑最新楼着色</button>
                     <button id="cfg-fast-reroll-choices" class="tool-btn" style="flex:1; border-color:#a855f7; color:#e9d5ff;">🔄 重抽最新楼选项</button>
@@ -1044,8 +1221,16 @@ export const UIManager = {
                         <input type="checkbox" id="cfg-feed-acu-ai" ${userState.feedAcuSummaryToAi !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
                         后台向伴生 AI 注入 ACU 数据库摘要（防穿帮）
                     </label>
-                    <label style="font-size:11px; color:#aaa;">ACU 看板视觉皮肤（7 套全量）:</label>
-                    <select id="cfg-dash-style">
+                    <label style="font-size:11px; color:#aaa;">虚空核心 / ACU 面板主题皮肤（7 套全量，原横条圆点已移至此处）:</label>
+                    <div class="sw-skin-swatch-grid" id="cfg-skin-swatch-grid">
+                        ${Object.entries(DASHBOARD_STYLES).map(([k, v]) => `
+                            <button type="button" class="sw-skin-swatch-btn ${dStyle === k ? 'is-active' : ''}" data-skin-pick="${k}">
+                                <span class="sw-skin-swatch-dot" style="background:${v.dot};"></span>
+                                <span>${esc(v.label)}</span>
+                            </button>
+                        `).join('')}
+                    </div>
+                    <select id="cfg-dash-style" style="margin-top:5px;">
                         ${Object.entries(DASHBOARD_STYLES).map(([k, v]) => `<option value="${k}" ${dStyle === k ? 'selected' : ''}>${esc(v.label)} (${k})</option>`).join('')}
                     </select>
                 </div>
@@ -2289,7 +2474,7 @@ export const UIManager = {
 
     bindStaticConfigEvents() {
         const on = (id, evt, fn) => $id(id)?.addEventListener(evt, fn);
-        // v4.0.0 Fast Channel (Prose Colorizer & Action Options Dock)
+        // v4.0.0 ~ v4.2.0 Fast Channel (Prose Colorizer, Thought Fold, Option Styles & Dedicated Fast Channel API)
         on('cfg-enable-colorizer', 'change', (e) => {
             userState.enableProseColorizer = e.target.checked;
             saveState();
@@ -2304,36 +2489,153 @@ export const UIManager = {
             this.syncSettingsDrawerValues();
             OptionDock.mountOrUpdate();
         });
+        on('cfg-enable-thought-fold', 'change', (e) => {
+            userState.enableThoughtFold = e.target.checked;
+            saveState();
+            this.syncSettingsDrawerValues();
+            syncThoughtFoldPrompt();
+            ProseColorizer.renderAllFloors();
+            OptionDock.mountOrUpdate();
+        });
         on('cfg-colorizer-mode', 'change', (e) => {
             userState.colorizerMode = e.target.value;
             saveState();
             this.syncSettingsDrawerValues();
             ProseColorizer.renderAllFloors();
         });
+        on('cfg-option-card-style', 'change', (e) => {
+            userState.optionCardStyle = e.target.value;
+            saveState();
+            this.syncSettingsDrawerValues();
+            OptionDock.mountOrUpdate();
+        });
+
+        const setFcMsg = (msg) => {
+            const el = $id('cfg-fc-status-msg');
+            if (el) el.textContent = msg;
+        };
+        const readDedicatedFcApi = () => {
+            const cur = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) };
+            const t = Number($id('cfg-fc-temp')?.value);
+            return {
+                apiType: $id('cfg-fc-api-type')?.value === 'native' ? 'native' : 'openai',
+                baseUrl: String($id('cfg-fc-base-url')?.value || '').trim(),
+                apiKey: String($id('cfg-fc-api-key')?.value || '').trim(),
+                model: String($id('cfg-fc-model')?.value || '').trim(),
+                temperature: Number.isFinite(t) ? Math.max(0, Math.min(2, t)) : cur.temperature,
+            };
+        };
+        const persistDedicatedFcApi = () => {
+            userState.fastChannelApiConfig = readDedicatedFcApi();
+            saveState();
+            this.syncSettingsDrawerValues();
+        };
+
+        $id('cfg-fc-mode-seg')?.querySelectorAll('[data-fc-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.dataset.fcMode === 'dedicated' ? 'dedicated' : 'preset';
+                userState.fastChannelApiMode = mode;
+                saveState();
+                $id('cfg-fc-mode-seg')?.querySelectorAll('[data-fc-mode]').forEach(b => {
+                    b.classList.toggle('is-active', b.dataset.fcMode === mode);
+                });
+                const dedBox = $id('cfg-fc-dedicated-box');
+                const preBox = $id('cfg-fc-preset-box');
+                if (dedBox) dedBox.style.display = mode === 'dedicated' ? 'block' : 'none';
+                if (preBox) preBox.style.display = mode === 'preset' ? 'block' : 'none';
+                this.syncSettingsDrawerValues();
+            });
+        });
+
         on('cfg-fast-preset', 'change', (e) => {
             userState.fastChannelPresetName = e.target.value || '';
             saveState();
         });
+        ['cfg-fc-api-type', 'cfg-fc-base-url', 'cfg-fc-api-key', 'cfg-fc-model', 'cfg-fc-temp'].forEach(id => {
+            on(id, 'change', persistDedicatedFcApi);
+        });
+        on('cfg-fc-key-toggle', 'click', () => {
+            const inp = $id('cfg-fc-api-key');
+            if (!inp) return;
+            inp.type = inp.type === 'password' ? 'text' : 'password';
+        });
+        on('cfg-fc-get-models', 'click', async () => {
+            persistDedicatedFcApi();
+            setFcMsg('⏳ 正在拉取快通道模型列表…');
+            try {
+                const models = await assistantManager.fetchModels(readDedicatedFcApi());
+                const sel = $id('cfg-fc-model-select');
+                if (sel) {
+                    sel.innerHTML = `<option value="">⬇️ 选择快通道模型 (${models.length})</option>` + models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+                    sel.style.display = 'block';
+                    sel.onchange = () => {
+                        if (sel.value && $id('cfg-fc-model')) {
+                            $id('cfg-fc-model').value = sel.value;
+                            persistDedicatedFcApi();
+                        }
+                    };
+                }
+                setFcMsg(models.length ? `✅ 已拉取 ${models.length} 个模型` : '⚠️ 接口未返回模型列表');
+            } catch (err) {
+                setFcMsg(`❌ 拉取失败：${err.message}`);
+            }
+        });
+        on('cfg-fc-test', 'click', async () => {
+            persistDedicatedFcApi();
+            setFcMsg('⏳ 正在测试快通道连接…');
+            const cfg = userState.fastChannelApiMode === 'dedicated'
+                ? { ...resolveFastChannelApiConfig(), ...readDedicatedFcApi() }
+                : resolveFastChannelApiConfig();
+            const res = await FastChannel.testConnection(cfg);
+            setFcMsg(res.ok ? `✅ 快通道连接成功：${res.reply}` : `❌ ${res.error}`);
+        });
+
+        $id('cfg-fc-effort-seg')?.querySelectorAll('[data-fc-effort]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const eff = btn.dataset.fcEffort || 'low';
+                userState.fastChannelReasoningEffort = eff;
+                saveState();
+                $id('cfg-fc-effort-seg')?.querySelectorAll('[data-fc-effort]').forEach(b => {
+                    b.classList.toggle('is-active', b.dataset.fcEffort === eff);
+                });
+                this.syncSettingsDrawerValues();
+            });
+        });
+
         on('cfg-fast-max-tokens', 'change', (e) => {
-            userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(e.target.value, 10) || 16384));
+            userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(e.target.value, 10) || 32768));
             e.target.value = String(userState.fastChannelMaxTokens);
             saveState();
+            this.syncSettingsDrawerValues();
+        });
+        on('cfg-fast-extra-prompt', 'change', (e) => {
+            userState.fastChannelExtraPrompt = String(e.target.value || '');
+            saveState();
+            this.syncSettingsDrawerValues();
+        });
+        on('cfg-fast-extra-tpl', 'click', () => {
+            const ta = $id('cfg-fast-extra-prompt');
+            if (ta) ta.value = FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE;
+            userState.fastChannelExtraPrompt = FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE;
+            saveState();
+            this.syncSettingsDrawerValues();
+            setFcMsg('已填入快通道附加要求示例模板。');
         });
         on('cfg-fast-rerun-color', 'click', async () => {
             const idx = findLatestCommentableFloorId();
             if (idx < 0) { this.showToast('当前没有可着色的 AI 楼层', 'warning'); return; }
-            this.setCfgMsg('🎨 正在调用快通道重跑最新楼角色着色…');
+            setFcMsg('🎨 正在调用快通道重跑最新楼角色着色…');
             const res = await FastChannel.runForFloor(idx, { mode: 'colorize', force: true });
             ProseColorizer.renderFloor(idx);
-            this.setCfgMsg(res ? '✅ 最新楼语义着色已完成。' : '⚠️ 快通道未配置或跳过，已使用本地预染。');
+            setFcMsg(res ? '✅ 最新楼语义着色已完成。' : '⚠️ 快通道未配置或跳过，已使用本地预染。');
         });
         on('cfg-fast-reroll-choices', 'click', async () => {
             const idx = findLatestCommentableFloorId();
             if (idx < 0) { this.showToast('当前没有可生成选项的 AI 楼层', 'warning'); return; }
-            this.setCfgMsg('🔄 正在调用快通道重抽最新楼行动选项…');
+            setFcMsg('🔄 正在调用快通道重抽最新楼行动选项…');
             const res = await FastChannel.runForFloor(idx, { mode: 'choices', force: true });
             OptionDock.mountOrUpdate();
-            this.setCfgMsg(res ? '✅ 最新楼行动选项已刷新。' : '⚠️ 快通道未配置或跳过。');
+            setFcMsg(res ? '✅ 最新楼行动选项已刷新。' : '⚠️ 快通道未配置或跳过。');
         });
 
         on('cfg-inject-st', 'change', (e) => { userState.injectSTContext = e.target.checked; saveState(); });
@@ -2587,11 +2889,22 @@ export const UIManager = {
             const c = $id('cfg-inner-feed-ai'); if (c) c.checked = userState.feedAcuSummaryToAi;
             this.syncSettingsDrawerValues();
         });
-        on('cfg-dash-style', 'change', (e) => {
-            userState.dashboardStyle = e.target.value;
+        const applyDashSkin = (nextSkin) => {
+            if (!DASHBOARD_STYLES[nextSkin]) return;
+            userState.dashboardStyle = nextSkin;
             saveState();
+            const sel = $id('cfg-dash-style');
+            if (sel) sel.value = nextSkin;
+            $id('cfg-skin-swatch-grid')?.querySelectorAll('[data-skin-pick]').forEach(b => {
+                b.classList.toggle('is-active', b.dataset.skinPick === nextSkin);
+            });
             this.syncSettingsDrawerValues();
+            OptionDock.mountOrUpdate();
             this.injectEmbeddedDashboard();
+        };
+        on('cfg-dash-style', 'change', (e) => applyDashSkin(e.target.value));
+        $id('cfg-skin-swatch-grid')?.querySelectorAll('[data-skin-pick]').forEach(btn => {
+            btn.addEventListener('click', () => applyDashSkin(btn.dataset.skinPick));
         });
         on('cfg-avatar-size', 'input', (e) => {
             userState.avatarSize = parseInt(e.target.value, 10) || 80;

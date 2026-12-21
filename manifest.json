@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.1.0",
-  "description": "Sigea world v4.1.0 — 虚空核心(VOID_CORE)统一模块化底栏（选项/着色/数据库+7套皮肤+旧渲染器100%智能退让）、零空闲偷跑API与大脑皮层吐槽顺风车、伴生预设自由注入自动IDE/Override包壳、多行自适应输入框与可控气泡弹窗",
+  "version": "4.2.0",
+  "description": "Sigea world v4.2.0 — 虚空核心黑曜石A3对称顶栏（42px大头像+正中静动状态机倒影大脑VOID/CORE+单行右翼）、B4无框倒影Emoji四套选项样式与动态自定义槽位、表里心声点击展开、独立快通道API面板、JSONL落盘与移动端流畅度深度优化",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

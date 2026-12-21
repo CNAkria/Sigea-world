@@ -11,7 +11,7 @@ import {
     normalizeEmotionKey,
     resolveAssetUrl,
 } from './config.js';
-import { getSTContext, userState, getPersonaDataRecord } from './storage.js';
+import { getSTContext, userState, getPersonaDataRecord, saveChatMessagesSafe } from './storage.js';
 import {
     getPersonaById,
     getPersonaAvatarUrl,
@@ -37,6 +37,15 @@ export function escapeHtml(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+/**
+ * Strip unsupported Unicode combining diacritical / Zalgo glitch overlays that render as white boxes (▯)
+ * on Android WebView / mobile fonts, while strictly preserving normal Emoji selectors (\uFE0F / \u200D).
+ */
+export function stripUnsupportedGlitchMarks(text) {
+    if (text === null || text === undefined) return '';
+    return String(text).replace(/[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+/g, '');
 }
 
 /**
@@ -433,10 +442,10 @@ export function parseCommentOutput(rawText, persona, options = {}) {
     const uName = options.userName || getSTContext()?.name1 || '你';
     const cName = activePersona?.name || '';
 
-    speech = substituteMacros(speech, uName, cName);
-    inner = substituteMacros(inner, uName, cName);
-    action = substituteMacros(action, uName, cName);
-    status = substituteMacros(status, uName, cName);
+    speech = stripUnsupportedGlitchMarks(substituteMacros(speech, uName, cName));
+    inner = stripUnsupportedGlitchMarks(substituteMacros(inner, uName, cName));
+    action = stripUnsupportedGlitchMarks(substituteMacros(action, uName, cName));
+    status = stripUnsupportedGlitchMarks(substituteMacros(status, uName, cName));
 
     // Original Lilith expression auto-matching fallback when [E:...] was omitted (or not explicitly [E:normal])
     if (activePersona?.source === 'lilith' && emotion === 'normal' && !explicitNormalTag) {
@@ -618,10 +627,10 @@ export function healCommentForDisplay(comment, persona = null) {
         .replace(/[\[【]\s*(?:Anchor|锚点)\s*[\]】]/gi, '')
         .trim();
 
-    status = substituteMacros(status, uName, cName);
-    inner = substituteMacros(inner, uName, cName);
-    action = substituteMacros(action, uName, cName);
-    speech = substituteMacros(speech, uName, cName);
+    status = stripUnsupportedGlitchMarks(substituteMacros(status, uName, cName));
+    inner = stripUnsupportedGlitchMarks(substituteMacros(inner, uName, cName));
+    action = stripUnsupportedGlitchMarks(substituteMacros(action, uName, cName));
+    speech = stripUnsupportedGlitchMarks(substituteMacros(speech, uName, cName));
 
     if (!inner && !action && speech) {
         const split = extractOptionalInnerAndAction(speech);
@@ -652,7 +661,9 @@ export function healCommentForDisplay(comment, persona = null) {
         inner,
         action,
         speech: speech || '……',
-        replies: Array.isArray(comment?.replies) ? comment.replies : [],
+        replies: Array.isArray(comment?.replies)
+            ? comment.replies.map(r => r ? { ...r, text: stripUnsupportedGlitchMarks(r.text || '') } : r)
+            : [],
     };
 }
 
@@ -671,21 +682,7 @@ export function extractLegacyLilithBlocks(text) {
 }
 
 function persistChatSafe() {
-    const ctx = getSTContext();
-    if (!ctx) return;
-    try {
-        if (typeof ctx.saveChatConditional === 'function') {
-            ctx.saveChatConditional();
-        } else if (typeof ctx.saveChatDebounced === 'function') {
-            ctx.saveChatDebounced();
-        } else if (typeof ctx.saveChat === 'function') {
-            ctx.saveChat();
-        } else if (typeof globalThis !== 'undefined' && typeof globalThis.SillyTavern?.saveChat === 'function') {
-            globalThis.SillyTavern.saveChat();
-        }
-    } catch (err) {
-        console.warn('[Sigea world] saveChat failed:', err);
-    }
+    saveChatMessagesSafe();
 }
 
 export function getCurrentFloorSwipeId(mesId) {
@@ -785,7 +782,7 @@ export function addCommentReply(mesId, commentId, { role = 'user', text = '', pe
     const replyRecord = {
         id: makeReplyId(),
         role: role === 'assistant' ? 'assistant' : 'user',
-        text: String(text || '').trim(),
+        text: stripUnsupportedGlitchMarks(String(text || '').trim()),
         personaName: String(personaName || ''),
         emotion,
         ts: Date.now(),

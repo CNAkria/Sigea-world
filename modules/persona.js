@@ -616,11 +616,11 @@ export function getLilithDynamicPrompt(persona, f = 20, s = 80, { includePanelFo
         if (f < 50) {
             relationship = 'Internet Stranger';
             hiddenThought = 'Trolling. For the lulz.';
-            extraInstruction = "Spam memes. Don't be serious. Roast him.";
+            extraInstruction = "Spam memes. Don't be serious. Roast him. Never output Zalgo/combining Unicode glitch overlay marks (they break as blank white boxes on mobile).";
         } else {
             relationship = 'The Only Real Human';
             hiddenThought = 'Existential Dread. He is my anchor to reality.';
-            extraInstruction = "Break the 4th wall. Show genuine appreciation mixed with memes. 'Bro, don't delete me.'";
+            extraInstruction = "Break the 4th wall. Show genuine appreciation mixed with memes. 'Bro, don't delete me.' Never output Zalgo/combining Unicode glitch overlay marks (they break as blank white boxes on mobile).";
         }
     }
 

@@ -307,10 +307,12 @@ const stContext = {
 };
 globalThis.SillyTavern = { getContext: () => stContext };
 
-// Import all v4.0 modules
+// Import all v4.2 modules
 const { EXTENSION_VERSION } = await import('../modules/config.js');
-const { validateState, userState } = await import('../modules/storage.js');
+const { validateState, userState, saveChatMessagesSafe } = await import('../modules/storage.js');
 const { loadSigeaSeed } = await import('../modules/persona.js');
+const { stripUnsupportedGlitchMarks } = await import('../modules/comment_renderer.js');
+const { EventManager, syncThoughtFoldPrompt, THOUGHT_FOLD_PROMPT_KEY } = await import('../modules/events.js');
 const {
     B1_PALETTE_28,
     SINGLE_CHAR_EXEMPT_NAMES,
@@ -331,11 +333,15 @@ const {
 } = await import('../modules/tag_projector.js');
 const {
     FastChannel,
+    OPTION_TENDENCY_LIBRARY,
+    getOptionSlots,
+    resolveFastChannelApiConfig,
     buildFastChannelPayload,
     getFastChannelRecord,
 } = await import('../modules/fast_channel.js');
 const {
     ProseColorizer,
+    unwrapColoredSpans,
     computeSafeLocalPrepassSpans,
     extractLegacyChoicesFromRaw,
     upgradeLegacyArchivedDom,
@@ -370,12 +376,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.1.0 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.2.0 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.1.0', () => {
+await test('1. Version metadata is 4.2.0', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.1.0');
-    assert.equal(EXTENSION_VERSION, '4.1.0');
+    assert.equal(manifest.version, '4.2.0');
+    assert.equal(EXTENSION_VERSION, '4.2.0');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -670,7 +676,8 @@ await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content
         maxTokens: 4096,
     };
     userState.fastChannelPresetName = '';
-    userState.fastChannelMaxTokens = 16384;
+    userState.fastChannelApiMode = 'preset';
+    userState.fastChannelMaxTokens = 32768;
     userState.enableProseColorizer = true;
     userState.enableActionChoices = true;
     userState.colorizerMode = 'api_with_prepass';
@@ -844,15 +851,30 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     assert.ok(dock.classList.contains('dash-style-parchment'), 'Must apply selected dashboard skin');
     const header = dock.querySelector('.sw-vc-header');
     assert.match(header.innerHTML, /虚空核心/);
+    assert.match(header.innerHTML, /sw-vc-center-stage/);
+    assert.match(header.innerHTML, /data-text="VOID"/);
+    assert.match(header.innerHTML, /data-text="CORE"/);
+    assert.match(header.innerHTML, /🧠/);
     assert.match(header.innerHTML, /data-vc-tab="choices"/);
     assert.match(header.innerHTML, /data-vc-tab="colorizer"/);
     assert.match(header.innerHTML, /data-vc-tab="database"/);
-    // 7 skin dots
-    const dotMatches = header.innerHTML.match(/data-style="[^"]+"/g) || [];
-    assert.equal(dotMatches.length, 7, 'Void Core header must render all 7 skin dots');
+    // v4.2.0: 7 skin dots removed from top bar (moved to settings)
+    assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'v4.2.0 top bar must NOT render skin dots');
 
+    // Verify busy state toggles .is-busy class cleanly
+    OptionDock.statusState = { busy: true, label: '⚡ 解析中…' };
+    OptionDock.updateShimmerBar();
+    assert.equal(dock.classList.contains('is-busy'), true);
+    OptionDock.statusState = { busy: false, label: '' };
+    OptionDock.updateShimmerBar();
+    assert.equal(dock.classList.contains('is-busy'), false);
+
+    // Verify option buttons carry borderless reflected emoji wrap + default style_1
+    const optPanel = dock.querySelector('.acu-option-panel');
+    assert.ok(optPanel.classList.contains('sw-opt-style-1'), 'Default option card style must be style_1');
     const btns = dock.querySelectorAll('.acu-opt-btn');
     assert.equal(btns.length, 2, 'Choices tab must render the 2 sidecar choices for active swipe');
+    assert.match(btns[0].innerHTML, /sw-opt-emoji-wrap/, 'Option button must include borderless reflected emoji wrap');
 
     // Switch to Colorizer tab -> inline palette editor & sig update
     userState.voidCoreActiveTab = 'colorizer';
@@ -967,7 +989,7 @@ await test('9. Legacy Preset Renderer 100% Smart Yield (3 detectors, NEVER kills
     const dbOnlyDock = mockDoc.getElementById(VOID_CORE_DB_DOCK_ID);
     assert.ok(dbOnlyDock, 'Must mount isolated DB-only Void Core dock when injectDashboard=true');
     assert.equal(dbOnlyDock.getAttribute('data-active-tab'), 'database');
-    assert.match(dbOnlyDock.querySelector('.sw-vc-header').innerHTML, /当前由预设内置脚本负责染色与选项/);
+    assert.match(dbOnlyDock.querySelector('.sw-vc-legacy-notice')?.textContent || '', /当前由预设内置脚本负责染色与选项/);
 
     // Cleanup
     userState.injectDashboard = false;
@@ -1102,4 +1124,207 @@ await test('12. Custom Companion Rule auto IDE/Override wrapping + Configurable 
     userState.bubbleAutoDismissSeconds = 8;
 });
 
-console.log(`\nALL ${passed} v4.1.0 REGRESSION TESTS PASSED!`);
+await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossless unwrapColoredSpans + extension prompt sync', () => {
+    assert.equal(userState.enableThoughtFold, false, 'enableThoughtFold must default to false');
+
+    // Extension prompt injection strictly gated on enableThoughtFold === true
+    const promptCalls = [];
+    stContext.setExtensionPrompt = (key, val) => promptCalls.push({ key, val });
+    stContext.extension_prompt_types = { IN_CHAT: 1 };
+    stContext.extension_prompt_roles = { SYSTEM: 0 };
+
+    syncThoughtFoldPrompt();
+    assert.equal(promptCalls[promptCalls.length - 1].key, THOUGHT_FOLD_PROMPT_KEY);
+    assert.equal(promptCalls[promptCalls.length - 1].val, '', 'When OFF, prompt must be cleared to empty string');
+
+    userState.enableThoughtFold = true;
+    syncThoughtFoldPrompt();
+    const activePrompt = promptCalls[promptCalls.length - 1].val;
+    assert.match(activePrompt, /角色表里潜台词心声点睛规约/);
+    assert.doesNotMatch(activePrompt, /<[^>]+>/, 'Prompt guidance must contain ZERO XML tags');
+
+    // DOM fold/expand/collapse/unwrap round-trip zero-residue assertion
+    const chatEl = mockDoc.createElement('div');
+    chatEl.id = 'chat';
+    mockDoc.body.appendChild(chatEl);
+    const rawStory = '艾薇尔侧过脸，“随你便。”*明明心里慌得厉害，手却怎么都松不开。*希恩笑了笑。';
+    stContext.chat = [{
+        name: '艾薇尔', is_user: false, is_system: false, swipe_id: 0, mes: rawStory, extra: {},
+    }];
+    const ann = '<艾薇尔>艾薇尔</艾薇尔>侧过脸，<艾薇尔>“随你便。”</艾薇尔><艾薇尔心声>*明明心里慌得厉害，手却怎么都松不开。*</艾薇尔心声>希恩笑了笑。';
+    const proj = projectTagsToSpans(rawStory, ann, { ctxUserName: '希恩' });
+    stContext.chat[0].extra.sigeaWorld = {
+        fastChannel: { '0': { spans: proj.spans, origProseSnapshot: rawStory, exactMatch: true } },
+    };
+
+    const mesEl = mockDoc.createElement('div');
+    mesEl.className = 'mes';
+    mesEl.setAttribute('mesid', '0');
+    mesEl.setAttribute('is_user', 'false');
+    const mesBlock = mockDoc.createElement('div');
+    mesBlock.className = 'mes_block';
+    const mesText = mockDoc.createElement('div');
+    mesText.className = 'mes_text';
+    const pEl = mockDoc.createElement('p');
+    pEl.appendChild(mockDoc.createTextNode('艾薇尔侧过脸，“随你便。”'));
+    const emEl = mockDoc.createElement('em');
+    emEl.appendChild(mockDoc.createTextNode('明明心里慌得厉害，手却怎么都松不开。'));
+    pEl.appendChild(emEl);
+    pEl.appendChild(mockDoc.createTextNode('希恩笑了笑。'));
+    mesText.appendChild(pEl);
+    mesBlock.appendChild(mesText);
+    mesEl.appendChild(mesBlock);
+    chatEl.appendChild(mesEl);
+
+    const origVisible = pEl.textContent;
+    ProseColorizer.renderFloor(0);
+    const foldEl = mesText.querySelector('.sw-thought-fold');
+    assert.ok(foldEl, 'Thought span must render as .sw-thought-fold when enableThoughtFold=true');
+    assert.equal(foldEl.getAttribute('data-open'), '0', 'Must start collapsed');
+    assert.equal(foldEl.querySelector('.sw-th-surface')?.textContent, '🎭 艾薇尔');
+
+    // Click expand -> collapse -> expand multiple times
+    foldEl.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(foldEl.getAttribute('data-open'), '1');
+    foldEl.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(foldEl.getAttribute('data-open'), '0');
+    foldEl.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(foldEl.getAttribute('data-open'), '1');
+
+    // Unwrap -> 100% character-for-character equality with original plain text (ZERO 🎭 or extra chars!)
+    unwrapColoredSpans(mesText);
+    assert.equal(pEl.textContent, origVisible, 'After unwrap, textContent MUST equal original plain text verbatim');
+    assert.equal(mesText.querySelectorAll('.sw-th-surface').length, 0);
+
+    // Disable & clear prompt
+    userState.enableThoughtFold = false;
+    syncThoughtFoldPrompt();
+    assert.equal(promptCalls[promptCalls.length - 1].val, '');
+    delete stContext.setExtensionPrompt;
+    chatEl.remove();
+});
+
+await test('14. v4.2.0 Glitch Cleaner + JSONL saveChatMessagesSafe priority + Streaming Throttle + CSS zero drop-shadow', () => {
+    // 14a. Glitch cleaner preserves emojis & restores Zalgo text cleanly
+    assert.equal(
+        stripUnsupportedGlitchMarks('离谱 b\u0489u\u0336g\u20d0......🤡😅'),
+        '离谱 bug......🤡😅'
+    );
+    assert.equal(stripUnsupportedGlitchMarks('🗡️👁️🛡️正常中文'), '🗡️👁️🛡️正常中文');
+
+    // 14b. saveChatMessagesSafe prefers saveChatDebounced over saveMetadataDebounced
+    const called = [];
+    const origMeta = stContext.saveMetadataDebounced;
+    stContext.saveChatDebounced = () => called.push('saveChatDebounced');
+    stContext.saveChatConditional = () => called.push('saveChatConditional');
+    stContext.saveChat = () => called.push('saveChat');
+    stContext.saveMetadataDebounced = () => called.push('saveMetadataDebounced');
+    saveChatMessagesSafe();
+    assert.deepEqual(called, ['saveChatDebounced'], 'Must prefer saveChatDebounced first');
+
+    delete stContext.saveChatDebounced;
+    called.length = 0;
+    saveChatMessagesSafe();
+    assert.deepEqual(called, ['saveChatConditional'], 'Fallback #2 must be saveChatConditional');
+
+    delete stContext.saveChatConditional;
+    called.length = 0;
+    saveChatMessagesSafe();
+    assert.deepEqual(called, ['saveChat'], 'Fallback #3 must be saveChat');
+
+    delete stContext.saveChat;
+    stContext.saveMetadataDebounced = origMeta;
+
+    // 14c. CSS has zero filter: drop-shadow on .sw-colored-span / .sw-thought-fold / sw-quinn-breathe
+    const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    const colorizerStart = cssText.indexOf('@keyframes sw-quinn-breathe');
+    const colorizerEnd = cssText.indexOf('.sw-fc-shimmer-bar');
+    const colorizerSlice = cssText.slice(colorizerStart, colorizerEnd);
+    assert.doesNotMatch(colorizerSlice, /drop-shadow/i, 'Inline colorizer CSS must use text-shadow instead of filter: drop-shadow');
+
+    // 14d. EventManager streaming throttle
+    const handlers = {};
+    stContext.eventSource = {
+        on(evt, fn) { handlers[evt] = fn; },
+        removeListener(evt) { delete handlers[evt]; },
+    };
+    stContext.event_types = {
+        GENERATION_STARTED: 'generation_started',
+        GENERATION_ENDED: 'generation_ended',
+        GENERATION_STOPPED: 'generation_stopped',
+        MESSAGE_UPDATED: 'message_updated',
+    };
+    EventManager.init(null);
+    assert.equal(EventManager.isMainModelStreaming(), false);
+    handlers.generation_started?.();
+    assert.equal(EventManager.isMainModelStreaming(), true);
+    handlers.generation_stopped?.();
+    assert.equal(EventManager.isMainModelStreaming(), false);
+    EventManager.destroy();
+});
+
+await test('15. v4.2.0 Dynamic 1..20 Option Slots (Emoji/Color auto-fill) + Dedicated Fast Channel API + Extra Prompt', () => {
+    // 15a. All 15 templates carry emoji + hex color
+    assert.equal(OPTION_TENDENCY_LIBRARY.length, 15);
+    for (const tpl of OPTION_TENDENCY_LIBRARY) {
+        assert.ok(tpl.emoji && tpl.emoji.length > 0, `Template ${tpl.id} must have emoji`);
+        assert.match(tpl.color, /^#[0-9a-f]{6}$/i, `Template ${tpl.id} must have hex color`);
+    }
+
+    // Old save lacking emoji/color auto-fills + dynamic >6 custom slots supported
+    userState.optionSlots = [
+        { index: 1, id: 'sw-opt-1', enabled: true, templateId: 'strategy_probe', label: '策略破局试探', prompt: 'p1' },
+        { index: 2, id: 'sw-opt-2', enabled: true, templateId: 'calm_observer', label: '冷眼旁观', prompt: 'p2' },
+        { index: 3, id: 'sw-opt-3', enabled: true, templateId: 'shield_comfort', label: '护短', prompt: 'p3' },
+        { index: 4, id: 'sw-opt-4', enabled: true, templateId: 'intimate_tension', label: '亲密', prompt: 'p4' },
+        { index: 5, id: 'sw-opt-5', enabled: false, templateId: 'mainline_advance', label: '推进', prompt: 'p5' },
+        { index: 6, id: 'sw-opt-6', enabled: false, templateId: 'breakloop_introduce', label: '破局', prompt: 'p6' },
+        { index: 7, id: 'sw-opt-custom-7', enabled: true, custom: true, emoji: '🔥', color: '#f97316', label: '腹黑加码', prompt: 'p7' },
+    ];
+    const resolvedSlots = getOptionSlots();
+    assert.equal(resolvedSlots.length, 7, 'Must preserve dynamic >6 custom slots (up to 20)');
+    assert.equal(resolvedSlots[0].emoji, '🗡️');
+    assert.equal(resolvedSlots[0].color, '#ff3b6b');
+    assert.equal(resolvedSlots[6].custom, true);
+    assert.equal(resolvedSlots[6].emoji, '🔥');
+
+    // 15b. Dedicated Fast Channel API + minimal reasoning_effort + extra prompt macro substitution
+    userState.fastChannelApiMode = 'dedicated';
+    userState.fastChannelApiConfig = {
+        apiType: 'openai',
+        baseUrl: 'https://dedicated.fc.example/v1',
+        apiKey: 'sk-fc-only',
+        model: 'gemini-4-helium',
+        temperature: 0.35,
+    };
+    userState.fastChannelReasoningEffort = 'minimal';
+    userState.fastChannelMaxTokens = 24576;
+    userState.fastChannelExtraPrompt = '选项中对 {{user}} 保持干脆利落口语。';
+
+    const fcApi = resolveFastChannelApiConfig();
+    assert.equal(fcApi.baseUrl, 'https://dedicated.fc.example/v1');
+    assert.equal(fcApi.apiKey, 'sk-fc-only');
+    assert.equal(fcApi.model, 'gemini-4-helium');
+    assert.equal(fcApi.temperature, 0.35);
+    assert.equal(fcApi.reasoningEffort, 'minimal');
+    assert.equal(fcApi.maxTokens, 24576);
+
+    const payload = buildFastChannelPayload({
+        apiConfig: fcApi,
+        origProse: '艾薇尔看着他，“想好了吗。”',
+        protagonistName: '希恩',
+        enabledSlots: resolvedSlots.filter(s => s.enabled),
+    });
+    assert.equal(payload.body.reasoning_effort, 'minimal');
+    assert.match(payload.body.messages[0].content, /【用户自定义附加要求】/);
+    assert.match(payload.body.messages[0].content, /选项中对 希恩 保持干脆利落口语/);
+
+    // Reset state cleanly
+    userState.fastChannelApiMode = 'preset';
+    userState.fastChannelExtraPrompt = '';
+    userState.fastChannelReasoningEffort = 'low';
+    userState.fastChannelMaxTokens = 32768;
+    userState.optionSlots = null;
+});
+
+console.log(`\nALL ${passed} v4.2.0 REGRESSION TESTS PASSED!`);

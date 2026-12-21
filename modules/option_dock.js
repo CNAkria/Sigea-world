@@ -1,9 +1,12 @@
-// modules/option_dock.js — Sigea world v4.1.0 Unified Bottom Dock: 虚空核心 (VOID_CORE) Modular Tabs (Choices / Colorizer / Database) + 7 Skins + Legacy Renderer 100% Smart Yield
+// modules/option_dock.js — Sigea world v4.2.0 Unified Bottom Dock:
+// 虚空核心 (VOID_CORE) A3 Obsidian Single-Line Symmetric Bar ([42px Avatar] 虚空核心 | VOID 🧠 CORE | Compact Tabs)
+// + Idle/Busy Brain State Machine + B4 Borderless Reflected Emoji + 4 Option Card Styles + Dynamic 1..20 Custom Slots + Thought Fold Toggle
 
 import {
     FALLBACK_AVATAR,
     DASHBOARD_STYLES,
     COLORIZER_MODE_META,
+    OPTION_CARD_STYLE_META,
     resolveAssetUrl,
 } from './config.js';
 import { getSTContext, userState, saveState } from './storage.js';
@@ -12,6 +15,8 @@ import { assistantManager } from './assistant_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import {
     FastChannel,
+    OPTION_EMOJI_PALETTE,
+    OPTION_COLOR_SWATCHES,
     OPTION_TENDENCY_LIBRARY,
     OPTION_PRESET_PACKS,
     getOptionSlots,
@@ -36,6 +41,7 @@ import {
     getAllPaletteEntries,
     getAllPaletteFactions,
 } from './palette_registry.js';
+import { syncThoughtFoldPrompt } from './events.js';
 
 export { detectLegacyPresetRendererActive, inspectLegacyPresetRenderer };
 
@@ -64,12 +70,12 @@ function removeOwnVoidCoreNodes() {
 
 /**
  * Modular tab slot registry for 虚空核心 (VOID_CORE).
- * Future features (e.g., erotic worldbook controller) can be plugged in via registerVoidCoreTab().
+ * Future features can be plugged in via registerVoidCoreTab().
  */
 export const VOID_CORE_TABS = [
-    { id: 'choices',   icon: '🎯', label: '选项',   title: '行动选项' },
-    { id: 'colorizer', icon: '🎨', label: '着色',   title: '叙事着色' },
-    { id: 'database',  icon: '📊', label: '数据库', title: 'ACU 数据库' },
+    { id: 'choices',   icon: '🎯', label: '选项', short: '选项', title: '行动选项' },
+    { id: 'colorizer', icon: '🎨', label: '着色', short: '着色', title: '叙事着色' },
+    { id: 'database',  icon: '📊', label: '数据库', short: '数据', title: 'ACU 数据库' },
 ];
 
 export function registerVoidCoreTab(tabDef) {
@@ -78,11 +84,13 @@ export function registerVoidCoreTab(tabDef) {
     if (idx >= 0) {
         VOID_CORE_TABS[idx] = { ...VOID_CORE_TABS[idx], ...tabDef };
     } else {
+        const lbl = String(tabDef.label || tabDef.id);
         VOID_CORE_TABS.push({
             id: String(tabDef.id),
             icon: String(tabDef.icon || '🧩'),
-            label: String(tabDef.label || tabDef.id),
-            title: String(tabDef.title || tabDef.label || tabDef.id),
+            label: lbl,
+            short: String(tabDef.short || lbl.slice(0, 2)),
+            title: String(tabDef.title || lbl),
             render: typeof tabDef.render === 'function' ? tabDef.render : null,
         });
     }
@@ -146,13 +154,18 @@ function getEffectiveChoicesForFloor(mesId, rawMes) {
     const swipeId = Number.isFinite(mesId) ? getCurrentFloorSwipeId(mesId) : 0;
     const fc = Number.isFinite(mesId) ? getFastChannelRecord(mesId, swipeId) : null;
     if (fc && Array.isArray(fc.choices) && fc.choices.length > 0) {
-        return { choices: fc.choices, source: 'fast_channel', swipeId };
+        return {
+            choices: fc.choices,
+            choiceMeta: Array.isArray(fc.choiceMeta) ? fc.choiceMeta : [],
+            source: 'fast_channel',
+            swipeId,
+        };
     }
     const legacy = extractLegacyChoicesFromRaw(rawMes);
     if (legacy.length > 0) {
-        return { choices: legacy, source: 'legacy', swipeId };
+        return { choices: legacy, choiceMeta: [], source: 'legacy', swipeId };
     }
-    return { choices: [], source: 'empty', swipeId };
+    return { choices: [], choiceMeta: [], source: 'empty', swipeId };
 }
 
 function resolveCurrentCharAvatarUrl() {
@@ -174,8 +187,43 @@ function getValidAcuTableIds(externalData) {
     );
 }
 
+function resolveChoiceVisualMeta(index, choiceMeta, enabledSlots) {
+    const saved = Array.isArray(choiceMeta) ? choiceMeta[index] : null;
+    const slot = enabledSlots[index] || enabledSlots[index % Math.max(1, enabledSlots.length)] || null;
+    const fallbackTpl = OPTION_TENDENCY_LIBRARY[index % OPTION_TENDENCY_LIBRARY.length];
+    const emoji = String(saved?.emoji || slot?.emoji || fallbackTpl?.emoji || OPTION_EMOJI_PALETTE[index % OPTION_EMOJI_PALETTE.length]).trim();
+    const color = String(saved?.color || slot?.color || fallbackTpl?.color || OPTION_COLOR_SWATCHES[index % OPTION_COLOR_SWATCHES.length]).trim();
+    const label = String(saved?.label || slot?.label || fallbackTpl?.label || '行动').trim();
+    const short = String(saved?.short || slot?.short || fallbackTpl?.short || label.slice(0, 2) || '行动').trim().slice(0, 4);
+    return { emoji, color, label, short };
+}
+
+function syncThoughtFoldCheckboxes(checked) {
+    if (typeof document === 'undefined') return;
+    ['cfg-enable-thought-fold', 'sw-st-enable-thought-fold'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.checked = Boolean(checked);
+    });
+}
+
+function syncOptionCardStyleSelects(styleVal) {
+    if (typeof document === 'undefined') return;
+    ['cfg-option-card-style', 'sw-st-option-card-style'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = styleVal;
+    });
+}
+
 export const OptionDock = {
     cfgOpen: false,
+    quickCustomOpen: false,
+    addSlotFormOpen: false,
+    openEmojiPickerSlotIdx: -1,
+    quickEmoji: '🔥',
+    quickColor: '#f59e0b',
+    quickSaveSlot: false,
+    newSlotEmoji: '🎭',
+    newSlotColor: '#38bdf8',
     styleOpen: false,
     dbActiveTableId: 'dashboard',
     statusState: { busy: false, label: '', mesId: null },
@@ -207,16 +255,25 @@ export const OptionDock = {
         removeOwnVoidCoreNodes();
     },
 
+    /**
+     * Live update busy state for both the Void Core center brain state machine (`is-busy`)
+     * and the non-blocking shimmer bar (0 DOM rebuilds when toggling idle <-> busy).
+     */
     updateShimmerBar() {
         if (typeof document === 'undefined') return;
+        const busy = Boolean(this.statusState?.busy);
         const dock = document.querySelector('[data-sw-void-core="1"]');
         if (!dock) {
-            if (this.statusState?.busy) this.mountOrUpdate();
+            if (busy) this.mountOrUpdate();
             return;
         }
+        dock.classList.toggle('is-busy', busy);
+        const header = dock.querySelector('.sw-vc-header');
+        if (header) header.classList.toggle('is-busy', busy);
+
         const bar = dock.querySelector('.sw-fc-shimmer-bar');
         if (!bar) return;
-        if (this.statusState?.busy) {
+        if (busy) {
             bar.textContent = this.statusState.label || '⚡ 正在解析台词着色与行动选项…';
             bar.classList.add('is-active');
         } else {
@@ -280,29 +337,33 @@ export const OptionDock = {
         }
 
         const mountHost = latest.el.querySelector('.mes_block') || latest.el;
-        const { choices, swipeId } = getEffectiveChoicesForFloor(latest.mesId, latest.rawMes);
+        const { choices, choiceMeta, swipeId } = getEffectiveChoicesForFloor(latest.mesId, latest.rawMes);
         const showChoices = !legacyActive && userState.enableActionChoices !== false;
         const visibleChoices = showChoices ? choices : [];
 
         const slots = getOptionSlots();
-        const enabledSlotCount = slots.filter(s => s.enabled).length;
+        const enabledSlots = slots.filter(s => s.enabled);
+        const enabledSlotCount = enabledSlots.length;
         const layout = userState.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
         const sendMode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
+        const optionCardStyle = OPTION_CARD_STYLE_META[userState.optionCardStyle] ? userState.optionCardStyle : 'style_1';
         const styleMode = DASHBOARD_STYLES[userState.dashboardStyle] ? userState.dashboardStyle : 'modern';
-        const isCollapsed = (activeTab === 'choices' && this.cfgOpen)
+        const isCollapsed = (activeTab === 'choices' && (this.cfgOpen || this.quickCustomOpen))
             ? false
             : Boolean(userState.voidCoreCollapsed);
+        const isBusy = Boolean(this.statusState?.busy);
 
         const colorizerMode = userState.colorizerMode || 'api_with_prepass';
+        const enableThoughtFold = Boolean(userState.enableThoughtFold);
         const prefs = getColorizerPrefs();
         const appearedRoles = ProseColorizer.getLatestFloorAppearedRoles();
 
         let tabSig = '';
         if (activeTab === 'choices') {
-            tabSig = `ch:${layout}:${sendMode}:${this.cfgOpen ? 1 : 0}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.label}`).join(',')}`;
+            tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.quickCustomOpen ? 1 : 0}:${this.addSlotFormOpen ? 1 : 0}:${this.openEmojiPickerSlotIdx}:${this.quickEmoji}:${this.quickColor}:${this.newSlotEmoji}:${this.newSlotColor}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
         } else if (activeTab === 'colorizer') {
             const activePal = resolveRolePalette(this.selectedStyleRole || appearedRoles[0] || '奎茵');
-            tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
+            tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${enableThoughtFold ? 1 : 0}:${optionCardStyle}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
         } else if (activeTab === 'database') {
             const dbSummaryKey = hasAcuData
                 ? `${acuTableIds.length}:${acuTableIds.map(id => `${id}:${externalData[id]?.content?.length || 0}`).join(',')}`
@@ -313,7 +374,7 @@ export const OptionDock = {
         }
 
         const targetId = legacyActive ? VOID_CORE_DB_DOCK_ID : DOCK_ID;
-        const sig = `v41:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${tabSig}`;
+        const sig = `v42:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
 
         const existing = document.querySelector('[data-sw-void-core="1"]');
         if (existing && existing.id === targetId && existing.parentElement === mountHost && existing.getAttribute('data-sw-dock-sig') === sig) {
@@ -325,7 +386,7 @@ export const OptionDock = {
 
         const container = document.createElement('div');
         container.id = targetId;
-        container.className = `acu-embedded-options-container sw-void-core-dock sw-v4-dock lilith-embedded-dash dash-style-${styleMode} notranslate${isCollapsed ? ' is-collapsed' : ''}`;
+        container.className = `acu-embedded-options-container sw-void-core-dock sw-v4-dock lilith-embedded-dash dash-style-${styleMode} notranslate${isCollapsed ? ' is-collapsed' : ''}${isBusy ? ' is-busy' : ''}`;
         container.setAttribute('translate', 'no');
         container.setAttribute('data-sw-void-core', '1');
         container.setAttribute('data-sw-dock-sig', sig);
@@ -333,8 +394,8 @@ export const OptionDock = {
         container.setAttribute('data-active-tab', activeTab);
         container.setAttribute('style', 'margin-top: 8px; width: 100%; clear: both;');
 
-        // Toast element shared across tabs
-        const toastEl = document.createElement('span');
+        // Dedicated inline toast line (never crowds the single-line footer toolbar)
+        const toastEl = document.createElement('div');
         toastEl.className = 'acu-opt-toast';
         const showToast = (msg, isWarn = false) => {
             toastEl.textContent = msg;
@@ -347,75 +408,84 @@ export const OptionDock = {
             }, 1800);
         };
 
-        // Top Unified Header Bar: Avatar + 虚空核心 (VOID_CORE) + Tab Pills + 7 Skin Dots + Collapse Arrow
+        // Top Unified A3 Header Bar: [42px Avatar] 虚空核心   |   VOID 🧠 CORE   |   [Compact Tabs] ▾
+        // Zero skin dots on bar (moved to Settings). Strict symmetric 3-column grid locking 🧠 at exact center.
         const headerBar = document.createElement('div');
-        headerBar.className = 'sw-vc-header acu-opt-ctrl-bar';
+        headerBar.className = `sw-vc-header acu-opt-ctrl-bar${isBusy ? ' is-busy' : ''}`;
         const avatarUrl = resolveCurrentCharAvatarUrl();
         const fallbackUrl = resolveAssetUrl(FALLBACK_AVATAR);
 
-        const skinDotsHtml = Object.entries(DASHBOARD_STYLES)
-            .map(([key, meta]) => `<button type="button" class="style-dot ${styleMode === key ? 'active' : ''}" data-style="${key}" title="皮肤：${esc(meta.label)}" style="background:${meta.dot};"></button>`)
-            .join('');
-
         const tabPillsHtml = visibleTabs.map(tab => {
-            const badge = tab.id === 'choices' && visibleChoices.length > 0 ? ` (${visibleChoices.length})` : '';
-            return `<button type="button" class="sw-vc-tab-pill ${activeTab === tab.id ? 'is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${esc(tab.icon)} ${esc(tab.label)}${badge}</button>`;
+            const isActive = activeTab === tab.id;
+            const shortLbl = tab.short || tab.label.slice(0, 2);
+            const hasCount = tab.id === 'choices' && visibleChoices.length > 0;
+            if (isActive) {
+                const countStr = hasCount ? `<span class="sw-vc-pill-cnt-inline">·${visibleChoices.length}</span>` : '';
+                return `<button type="button" class="sw-vc-tab-pill is-active" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}"><span class="sw-vc-pill-lbl">${esc(shortLbl)}</span>${countStr}</button>`;
+            }
+            const miniBadge = hasCount ? `<span class="sw-vc-pill-cnt-badge">${visibleChoices.length}</span>` : '';
+            return `<button type="button" class="sw-vc-tab-pill is-compact" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}"><span class="sw-vc-pill-ico">${esc(tab.icon)}</span>${miniBadge}</button>`;
         }).join('');
 
         headerBar.innerHTML = `
-            <div class="sw-vc-header-left">
+            <div class="sw-vc-left">
                 <div class="dash-avatar-circle sw-vc-avatar" style="background-image: url('${esc(avatarUrl)}'), url('${esc(fallbackUrl)}');"></div>
-                <div class="sw-vc-title-wrap">
-                    <div class="sw-vc-title-row">
-                        <span class="dash-header-text sw-vc-title">虚空核心 <small>(VOID_CORE)</small></span>
-                        ${legacyActive ? '<span class="sw-vc-legacy-badge">当前由预设内置脚本负责染色与选项</span>' : ''}
-                    </div>
-                    <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
-                </div>
+                <span class="dash-header-text sw-vc-title">虚空核心</span>
             </div>
-            <div class="sw-vc-header-right">
-                <div class="dash-style-switcher sw-vc-skin-dots">${skinDotsHtml}</div>
+            <div class="sw-vc-center-stage">
+                <span class="sw-vc-cot-rgb" data-text="VOID">VOID</span>
+                <span class="sw-vc-brain-core" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}"><span class="sw-vc-brain-glyph">🧠</span></span>
+                <span class="sw-vc-cot-rgb" data-text="CORE">CORE</span>
+            </div>
+            <div class="sw-vc-right">
+                <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
                 <span class="sw-vc-chevron" title="${isCollapsed ? '展开虚空核心' : '折叠虚空核心'}">${isCollapsed ? '▾' : '▴'}</span>
             </div>
         `;
 
-        // Clicking blank header / title toggles collapse
-        headerBar.addEventListener('click', (e) => {
-            if (e.target.closest('.sw-vc-tab-pill') || e.target.closest('.style-dot')) return;
-            e.stopPropagation();
+        const toggleCollapse = () => {
             const nextCollapsed = !Boolean(userState.voidCoreCollapsed);
-            if (nextCollapsed) this.cfgOpen = false;
+            if (nextCollapsed) {
+                this.cfgOpen = false;
+                this.quickCustomOpen = false;
+            }
             userState.voidCoreCollapsed = nextCollapsed;
             userState.optionDockCollapsed = nextCollapsed;
             saveState();
             this.mountOrUpdate();
+        };
+
+        // Clicking left wing, center brain, or blank header toggles collapse/expand
+        headerBar.addEventListener('click', (e) => {
+            if (e.target.closest('.sw-vc-tab-pill')) return;
+            e.stopPropagation();
+            toggleCollapse();
         });
 
-        // Tab pills switch active tab & auto-expand
+        headerBar.querySelector('.sw-vc-brain-core')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleCollapse();
+            }
+        });
+
+        // Smart compact tab pill interaction:
+        // - If collapsed: expand and switch to clicked tab
+        // - If expanded & clicking another tab: switch tab
+        // - If expanded & clicking already-active tab: collapse cleanly
         headerBar.querySelectorAll('.sw-vc-tab-pill[data-vc-tab]').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 const nextTab = btn.dataset.vcTab;
+                if (!isCollapsed && activeTab === nextTab) {
+                    toggleCollapse();
+                    return;
+                }
                 userState.voidCoreActiveTab = nextTab;
                 userState.voidCoreCollapsed = false;
                 userState.optionDockCollapsed = false;
                 saveState();
-                this.mountOrUpdate();
-            });
-        });
-
-        // 7 skin color dots switch dashboardStyle live
-        headerBar.querySelectorAll('.style-dot[data-style]').forEach(dot => {
-            dot.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const nextStyle = dot.dataset.style;
-                if (!DASHBOARD_STYLES[nextStyle]) return;
-                userState.dashboardStyle = nextStyle;
-                saveState();
-                const cfgDash = document.getElementById('cfg-dash-style');
-                if (cfgDash) cfgDash.value = nextStyle;
-                const stDash = document.getElementById('sw-st-dash-style');
-                if (stDash) stDash.value = nextStyle;
                 this.mountOrUpdate();
             });
         });
@@ -425,12 +495,46 @@ export const OptionDock = {
         wrapper.className = 'acu-opt-content-wrapper sw-vc-body';
 
         if (!isCollapsed) {
+            if (legacyActive) {
+                const legacyNote = document.createElement('div');
+                legacyNote.className = 'sw-vc-legacy-notice';
+                legacyNote.textContent = '当前由预设内置脚本负责染色与选项';
+                wrapper.appendChild(legacyNote);
+            }
+
             if (activeTab === 'choices') {
-                wrapper.appendChild(this.buildChoicesTab({ latest, visibleChoices, showChoices, layout, sendMode, slots, enabledSlotCount, toastEl, showToast }));
+                wrapper.appendChild(this.buildChoicesTab({
+                    latest,
+                    visibleChoices,
+                    choiceMeta,
+                    showChoices,
+                    layout,
+                    sendMode,
+                    optionCardStyle,
+                    slots,
+                    enabledSlots,
+                    enabledSlotCount,
+                    toastEl,
+                    showToast,
+                }));
             } else if (activeTab === 'colorizer') {
-                wrapper.appendChild(this.buildColorizerTab({ latest, colorizerMode, toastEl, showToast }));
+                wrapper.appendChild(this.buildColorizerTab({
+                    latest,
+                    colorizerMode,
+                    optionCardStyle,
+                    enableThoughtFold,
+                    toastEl,
+                    showToast,
+                }));
             } else if (activeTab === 'database') {
-                wrapper.appendChild(this.buildDatabaseTab({ externalData, acuTableIds, hasAcuData, legacyActive, toastEl, showToast }));
+                wrapper.appendChild(this.buildDatabaseTab({
+                    externalData,
+                    acuTableIds,
+                    hasAcuData,
+                    legacyActive,
+                    toastEl,
+                    showToast,
+                }));
             } else {
                 const customTab = VOID_CORE_TABS.find(t => t.id === activeTab);
                 if (customTab && typeof customTab.render === 'function') {
@@ -444,7 +548,20 @@ export const OptionDock = {
         mountHost.appendChild(container);
     },
 
-    buildChoicesTab({ latest, visibleChoices, showChoices, layout, sendMode, slots, enabledSlotCount, toastEl, showToast }) {
+    buildChoicesTab({
+        latest,
+        visibleChoices,
+        choiceMeta,
+        showChoices,
+        layout,
+        sendMode,
+        optionCardStyle,
+        slots,
+        enabledSlots,
+        enabledSlotCount,
+        toastEl,
+        showToast,
+    }) {
         const frag = document.createElement('div');
         frag.className = 'sw-vc-tab-pane sw-vc-pane-choices';
 
@@ -454,22 +571,30 @@ export const OptionDock = {
         shimmerBar.textContent = this.statusState?.busy ? (this.statusState.label || '⚡ 正在解析台词着色与行动选项…') : '';
         frag.appendChild(shimmerBar);
 
-        // Option buttons grid
+        const styleNum = String(optionCardStyle || 'style_1').replace('style_', '');
         const panel = document.createElement('div');
-        panel.className = `acu-option-panel ${layout === 'horizontal' ? 'is-horizontal' : 'is-vertical'}`;
+        panel.className = `acu-option-panel sw-opt-style-${styleNum} ${layout === 'horizontal' ? 'is-horizontal' : 'is-vertical'}`;
         panel.setAttribute('data-count', String(visibleChoices.length || 1));
+        panel.setAttribute('data-card-style', optionCardStyle);
 
         if (!showChoices) {
             const hint = document.createElement('div');
             hint.className = 'acu-opt-empty-hint';
-            hint.textContent = '行动选项模块当前已关闭，可在下方勾选「启用选项」随时恢复。';
+            hint.textContent = '行动选项模块当前已关闭，可在下方勾选「启用」随时恢复。';
             panel.appendChild(hint);
         } else if (visibleChoices.length > 0) {
-            visibleChoices.forEach((choiceText) => {
+            visibleChoices.forEach((choiceText, idx) => {
+                const meta = resolveChoiceVisualMeta(idx, choiceMeta, enabledSlots);
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'acu-opt-btn';
-                btn.textContent = choiceText;
+                btn.style.setProperty('--opt-c', meta.color);
+                btn.setAttribute('data-opt-idx', String(idx));
+                btn.innerHTML = `
+                    <span class="sw-opt-emoji-wrap" data-emoji="${esc(meta.emoji)}" aria-hidden="true"><span class="sw-opt-emoji">${esc(meta.emoji)}</span></span>
+                    <span class="sw-opt-short-tag">${esc(meta.short)}</span>
+                    <span class="sw-opt-text">${esc(choiceText)}</span>
+                `;
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const mode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
@@ -483,21 +608,18 @@ export const OptionDock = {
             hint.className = 'acu-opt-empty-hint';
             hint.textContent = this.statusState?.busy
                 ? '正在解析本楼行动选项…'
-                : '本楼尚未生成行动选项，可点击下方「🔄 重抽选项」立即生成（或点 ⚙ 倾向设置自定义）。';
+                : '本楼尚未生成行动选项，可点击下方「🔄重抽」立即生成，或点「➕自定义」直接输入。';
             panel.appendChild(hint);
         }
         frag.appendChild(panel);
 
-        // Compact footer bar
+        // Strict single-line compact footer bar (guaranteed 0-wrap at 360px & 394px even with ⚙倾向(4/6))
         const footerBar = document.createElement('div');
         footerBar.className = 'acu-opt-footer-bar';
 
-        const footerLeft = document.createElement('div');
-        footerLeft.className = 'acu-opt-footer-left';
-
         const enableToggle = document.createElement('label');
-        enableToggle.className = 'sw-vc-inline-toggle';
-        enableToggle.innerHTML = `<input type="checkbox" class="sw-vc-choices-enable" ${showChoices ? 'checked' : ''} /><span>启用选项</span>`;
+        enableToggle.className = 'sw-vc-inline-toggle sw-foot-toggle';
+        enableToggle.innerHTML = `<input type="checkbox" class="sw-vc-choices-enable" ${showChoices ? 'checked' : ''} /><span>启用</span>`;
         enableToggle.querySelector('input')?.addEventListener('change', (e) => {
             e.stopPropagation();
             userState.enableActionChoices = e.target.checked;
@@ -510,7 +632,7 @@ export const OptionDock = {
         const layoutBtn = document.createElement('button');
         layoutBtn.type = 'button';
         layoutBtn.className = 'acu-opt-foot-btn';
-        layoutBtn.textContent = layout === 'horizontal' ? '▦ 双列' : '☰ 单列';
+        layoutBtn.textContent = layout === 'horizontal' ? '▦双列' : '☰单列';
         layoutBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             userState.optionDockLayout = userState.optionDockLayout === 'horizontal' ? 'vertical' : 'horizontal';
@@ -521,7 +643,7 @@ export const OptionDock = {
         const modeBtn = document.createElement('button');
         modeBtn.type = 'button';
         modeBtn.className = `acu-opt-foot-btn${sendMode === 'send' ? ' is-active' : ''}`;
-        modeBtn.textContent = sendMode === 'send' ? '⚡ 直发' : '填入框';
+        modeBtn.textContent = sendMode === 'send' ? '⚡直发' : '📝填入';
         modeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             userState.optionDockSendMode = userState.optionDockSendMode === 'send' ? 'fill' : 'send';
@@ -532,7 +654,7 @@ export const OptionDock = {
         const rerollChoicesBtn = document.createElement('button');
         rerollChoicesBtn.type = 'button';
         rerollChoicesBtn.className = 'acu-opt-foot-btn';
-        rerollChoicesBtn.textContent = '🔄 重抽选项';
+        rerollChoicesBtn.textContent = '🔄重抽';
         rerollChoicesBtn.title = '仅为当前楼层重新生成行动选项';
         rerollChoicesBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -543,33 +665,147 @@ export const OptionDock = {
             this.mountOrUpdate();
         });
 
-        footerLeft.append(enableToggle, layoutBtn, modeBtn, rerollChoicesBtn, toastEl);
-
-        const footerRight = document.createElement('div');
-        footerRight.className = 'acu-opt-footer-right';
+        const quickCustomBtn = document.createElement('button');
+        quickCustomBtn.type = 'button';
+        quickCustomBtn.className = `acu-opt-foot-btn${this.quickCustomOpen ? ' is-custom-open' : ''}`;
+        quickCustomBtn.textContent = '➕自定义';
+        quickCustomBtn.title = '输入本楼即时自定义行动（可选存为常驻槽）';
+        quickCustomBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.quickCustomOpen = !this.quickCustomOpen;
+            if (this.quickCustomOpen) this.cfgOpen = false;
+            this.mountOrUpdate();
+        });
 
         const cfgBtn = document.createElement('button');
         cfgBtn.type = 'button';
         cfgBtn.className = `acu-opt-foot-btn${this.cfgOpen ? ' is-open' : ''}`;
-        cfgBtn.textContent = `⚙ 倾向设置 (${enabledSlotCount}/${slots.length})`;
+        cfgBtn.textContent = `⚙倾向(${enabledSlotCount}/${slots.length})`;
         cfgBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.cfgOpen = !this.cfgOpen;
+            if (this.cfgOpen) this.quickCustomOpen = false;
             this.mountOrUpdate();
         });
 
-        footerRight.append(cfgBtn);
-        footerBar.append(footerLeft, footerRight);
+        footerBar.append(enableToggle, layoutBtn, modeBtn, rerollChoicesBtn, quickCustomBtn, cfgBtn);
         frag.appendChild(footerBar);
+        frag.appendChild(toastEl);
+
+        if (this.quickCustomOpen) {
+            frag.appendChild(this.buildQuickCustomBar(sendMode, showToast));
+        }
 
         if (this.cfgOpen) {
-            frag.appendChild(this.buildTendencyDrawer(showToast));
+            frag.appendChild(this.buildTendencyDrawer(optionCardStyle, showToast));
         }
 
         return frag;
     },
 
-    buildColorizerTab({ latest, colorizerMode, toastEl, showToast }) {
+    buildQuickCustomBar(sendMode, showToast) {
+        const bar = document.createElement('div');
+        bar.className = 'sw-quick-custom-bar';
+        bar.innerHTML = `
+            <div class="sw-qc-head">
+                <span>➕ 本楼即时自定义行动</span>
+                <button type="button" class="acu-opt-foot-btn" data-qc-close="1">收起</button>
+            </div>
+            <div class="sw-qc-pickers">
+                <div class="sw-qc-emoji-row">
+                    ${OPTION_EMOJI_PALETTE.slice(0, 10).map(em => `<button type="button" class="sw-mini-emoji-btn ${this.quickEmoji === em ? 'is-active' : ''}" data-qc-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+                </div>
+                <div class="sw-qc-color-row">
+                    ${OPTION_COLOR_SWATCHES.slice(0, 8).map(c => `<button type="button" class="sw-mini-color-dot ${this.quickColor.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-qc-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
+                    <input type="color" class="sw-qc-color-inp" value="${esc(this.quickColor)}" title="自选渲染色" />
+                </div>
+            </div>
+            <div class="sw-qc-input-row">
+                <input type="text" class="sw-qc-text" placeholder="输入自定义行动文本（例如：希恩轻叩桌面，“换个条件谈。”）" />
+                <button type="button" class="acu-opt-foot-btn is-active" data-qc-send="1">${sendMode === 'send' ? '⚡直发' : '📝填入'}</button>
+            </div>
+            <label class="sw-vc-inline-toggle sw-qc-save-lbl">
+                <input type="checkbox" class="sw-qc-save-slot" ${this.quickSaveSlot ? 'checked' : ''} />
+                <span>同时保存为常驻选项槽（下次生成自动带入该 Emoji 与渲染色）</span>
+            </label>
+        `;
+
+        bar.querySelector('[data-qc-close="1"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.quickCustomOpen = false;
+            this.mountOrUpdate();
+        });
+        bar.querySelectorAll('[data-qc-emoji]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.quickEmoji = btn.dataset.qcEmoji;
+                bar.querySelectorAll('[data-qc-emoji]').forEach(b => b.classList.toggle('is-active', b === btn));
+            });
+        });
+        bar.querySelectorAll('[data-qc-color]').forEach(dot => {
+            dot.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.quickColor = dot.dataset.qcColor;
+                const inp = bar.querySelector('.sw-qc-color-inp');
+                if (inp) inp.value = this.quickColor;
+                bar.querySelectorAll('[data-qc-color]').forEach(d => d.classList.toggle('is-active', d === dot));
+            });
+        });
+        bar.querySelector('.sw-qc-color-inp')?.addEventListener('input', (e) => {
+            this.quickColor = e.target.value;
+        });
+        bar.querySelector('.sw-qc-save-slot')?.addEventListener('change', (e) => {
+            this.quickSaveSlot = e.target.checked;
+        });
+
+        const submitQuick = () => {
+            const textInp = bar.querySelector('.sw-qc-text');
+            const text = String(textInp?.value || '').trim();
+            if (!text) {
+                showToast('请先输入自定义行动文本', true);
+                return;
+            }
+            if (this.quickSaveSlot) {
+                const slots = getOptionSlots();
+                if (slots.length < 20) {
+                    const nextIdx = slots.length + 1;
+                    slots.push({
+                        index: nextIdx,
+                        id: `sw-opt-custom-${Date.now().toString(36)}`,
+                        enabled: true,
+                        custom: true,
+                        templateId: '',
+                        label: text.slice(0, 8),
+                        short: text.slice(0, 2),
+                        emoji: this.quickEmoji || '✨',
+                        color: this.quickColor || '#f59e0b',
+                        prompt: `以第三人称写 {{user}} 按以下倾向行动：${text}`,
+                    });
+                    userState.optionSlots = slots;
+                    saveState();
+                }
+            }
+            const mode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
+            assistantManager.sendToSillyTavern(text, mode === 'send');
+            if (textInp) textInp.value = '';
+            showToast(this.quickSaveSlot ? '已发送并保存为常驻选项槽' : (mode === 'send' ? '已发送自定义行动' : '已填入输入框'));
+            if (this.quickSaveSlot) this.mountOrUpdate();
+        };
+
+        bar.querySelector('[data-qc-send="1"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            submitQuick();
+        });
+        bar.querySelector('.sw-qc-text')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                submitQuick();
+            }
+        });
+        return bar;
+    },
+
+    buildColorizerTab({ latest, colorizerMode, optionCardStyle, enableThoughtFold, toastEl, showToast }) {
         const frag = document.createElement('div');
         frag.className = 'sw-vc-tab-pane sw-vc-pane-colorizer';
 
@@ -588,10 +824,20 @@ export const OptionDock = {
                 </label>
                 <button type="button" class="acu-opt-foot-btn sw-vc-rerun-color">🎨 重跑本楼着色</button>
             </div>
+            <label class="sw-vc-inline-toggle">
+                <input type="checkbox" class="sw-vc-thought-fold" ${enableThoughtFold ? 'checked' : ''} />
+                <span>🎭 启用角色表里心声点击展开渲染（默认关闭）</span>
+            </label>
             <div class="sw-vc-color-mode-row">
                 <span class="sw-style-label">运行模式</span>
                 <select class="sw-vc-color-mode-sel">
                     ${Object.entries(COLORIZER_MODE_META).map(([k, v]) => `<option value="${k}" ${colorizerMode === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                </select>
+            </div>
+            <div class="sw-vc-color-mode-row">
+                <span class="sw-style-label">选项条样式</span>
+                <select class="sw-vc-opt-style-sel">
+                    ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v]) => `<option value="${k}" ${optionCardStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
                 </select>
             </div>
         `;
@@ -607,6 +853,17 @@ export const OptionDock = {
             this.mountOrUpdate();
         });
 
+        ctrlBox.querySelector('.sw-vc-thought-fold')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            userState.enableThoughtFold = e.target.checked;
+            saveState();
+            syncThoughtFoldCheckboxes(userState.enableThoughtFold);
+            syncThoughtFoldPrompt();
+            ProseColorizer.renderAllFloors();
+            showToast(userState.enableThoughtFold ? '已开启角色表里心声点击展开' : '已关闭表里心声折叠（已还原纯行内渲染）');
+            this.mountOrUpdate();
+        });
+
         ctrlBox.querySelector('.sw-vc-color-mode-sel')?.addEventListener('change', (e) => {
             e.stopPropagation();
             userState.colorizerMode = e.target.value;
@@ -615,6 +872,15 @@ export const OptionDock = {
             const c2 = document.getElementById('sw-st-colorizer-mode'); if (c2) c2.value = userState.colorizerMode;
             ProseColorizer.renderAllFloors();
             showToast('已切换着色运行模式');
+            this.mountOrUpdate();
+        });
+
+        ctrlBox.querySelector('.sw-vc-opt-style-sel')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            userState.optionCardStyle = e.target.value;
+            saveState();
+            syncOptionCardStyleSelects(userState.optionCardStyle);
+            showToast(`已切换：${OPTION_CARD_STYLE_META[userState.optionCardStyle]?.short || ''}`);
             this.mountOrUpdate();
         });
 
@@ -708,16 +974,11 @@ export const OptionDock = {
         const footer = document.createElement('div');
         footer.className = 'acu-opt-footer-bar';
         footer.innerHTML = `
-            <div class="acu-opt-footer-left">
-                <label class="sw-vc-inline-toggle">
-                    <input type="checkbox" class="sw-vc-db-keep-tab" ${userState.voidCoreShowDbTabWhenEmpty ? 'checked' : ''} />
-                    <span>常驻数据库页签</span>
-                </label>
-                ${legacyActive ? '<span style="font-size:10.5px; color:#fbbf24;">已智能退让旧版预设脚本</span>' : ''}
-            </div>
-            <div class="acu-opt-footer-right">
-                <button type="button" class="acu-opt-foot-btn sw-vc-db-refresh">↻ 刷新数据</button>
-            </div>
+            <label class="sw-vc-inline-toggle">
+                <input type="checkbox" class="sw-vc-db-keep-tab" ${userState.voidCoreShowDbTabWhenEmpty ? 'checked' : ''} />
+                <span>常驻数据库页签</span>
+            </label>
+            <button type="button" class="acu-opt-foot-btn sw-vc-db-refresh">↻ 刷新数据</button>
         `;
         footer.querySelector('.sw-vc-db-keep-tab')?.addEventListener('change', (e) => {
             e.stopPropagation();
@@ -729,13 +990,12 @@ export const OptionDock = {
             this.mountOrUpdate();
             showToast('已刷新数据库看板');
         });
-        footer.querySelector('.acu-opt-footer-left')?.appendChild(toastEl);
 
-        frag.append(subTabs, body, footer);
+        frag.append(subTabs, body, footer, toastEl);
         return frag;
     },
 
-    buildTendencyDrawer(showToast) {
+    buildTendencyDrawer(optionCardStyle, showToast) {
         const drawer = document.createElement('div');
         drawer.className = 'acu-opt-cfg-drawer is-open';
 
@@ -745,12 +1005,20 @@ export const OptionDock = {
         drawer.innerHTML = `
             <div class="acu-cfg-head">
                 <div class="acu-cfg-head-left">
-                    <span class="acu-cfg-title">⚙ 行动选项倾向槽位</span>
+                    <span class="acu-cfg-title">⚙ 行动选项倾向与配色</span>
                     <span class="acu-cfg-badge">${enabledCount} / ${slots.length} 启用</span>
                 </div>
-                <div style="display:flex; gap:5px;">
+                <div style="display:flex; gap:4px;">
                     <button type="button" class="acu-opt-foot-btn" data-act="reset-slots">恢复默认</button>
                     <button type="button" class="acu-opt-foot-btn" data-act="close-cfg">收起</button>
+                </div>
+            </div>
+            <div class="sw-opt-style-bar">
+                <span class="sw-style-label">选项条样式</span>
+                <div class="sw-style-pills">
+                    ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v], i) => `
+                        <button type="button" class="acu-opt-foot-btn ${optionCardStyle === k ? 'is-active' : ''}" data-opt-style="${k}" title="${esc(v.label)}">样式 ${i + 1}</button>
+                    `).join('')}
                 </div>
             </div>
             <div class="sw-dock-pack-row">
@@ -758,21 +1026,52 @@ export const OptionDock = {
             </div>
             <div class="sw-dock-slots-list">
                 ${slots.map((slot, idx) => `
-                    <div class="sw-dock-slot-card ${slot.enabled ? '' : 'is-off'}" data-slot-idx="${idx}">
+                    <div class="sw-dock-slot-card ${slot.enabled ? '' : 'is-off'}" data-slot-idx="${idx}" data-slot-id="${esc(slot.id)}" data-slot-custom="${slot.custom ? '1' : '0'}" style="border-left: 3px solid ${esc(slot.color)};">
                         <div class="sw-dock-slot-top">
                             <label class="sw-dock-slot-toggle">
                                 <input type="checkbox" class="sw-slot-enable" ${slot.enabled ? 'checked' : ''} />
                                 <span>#${idx + 1}</span>
                             </label>
-                            <input type="text" class="sw-slot-label" value="${esc(slot.label)}" placeholder="槽位标签" />
+                            <input type="text" class="sw-slot-emoji" value="${esc(slot.emoji)}" maxlength="4" title="点击或手输 Emoji" />
+                            <input type="color" class="sw-slot-color" value="${esc(slot.color)}" title="专属渲染色" />
+                            <input type="text" class="sw-slot-label" value="${esc(slot.label)}" placeholder="倾向名称" />
                             <select class="sw-slot-tpl">
-                                <option value="">套用内置模板…</option>
-                                ${OPTION_TENDENCY_LIBRARY.map(t => `<option value="${esc(t.id)}" ${slot.templateId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                                <option value="">模板…</option>
+                                ${OPTION_TENDENCY_LIBRARY.map(t => `<option value="${esc(t.id)}" ${slot.templateId === t.id ? 'selected' : ''}>${esc(t.emoji)} ${esc(t.label)}</option>`).join('')}
                             </select>
+                            ${slot.custom ? `<button type="button" class="sw-slot-del-btn" data-del-slot="${idx}" title="删除该自定义槽位">🗑</button>` : ''}
                         </div>
-                        <textarea class="sw-slot-prompt" rows="2" placeholder="输入倾向描述（支持 {{user}}）">${esc(slot.prompt)}</textarea>
+                        <div class="sw-slot-swatch-strip">
+                            ${OPTION_EMOJI_PALETTE.slice(0, 8).map(em => `<button type="button" class="sw-mini-emoji-btn ${slot.emoji === em ? 'is-active' : ''}" data-slot-pick-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+                            <span class="sw-slot-swatch-sep"></span>
+                            ${OPTION_COLOR_SWATCHES.slice(0, 6).map(c => `<button type="button" class="sw-mini-color-dot ${slot.color.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-slot-pick-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
+                        </div>
+                        <textarea class="sw-slot-prompt" rows="2" placeholder="输入倾向生成要求（支持 {{user}}）">${esc(slot.prompt)}</textarea>
                     </div>
                 `).join('')}
+            </div>
+            <div class="sw-add-slot-section">
+                <button type="button" class="sw-add-slot-trigger" data-act="toggle-add-slot">➕ 增加自定义选项（当前 ${slots.length}/20 槽）</button>
+                ${this.addSlotFormOpen ? `
+                    <div class="sw-add-slot-form">
+                        <div class="sw-qc-emoji-row">
+                            ${OPTION_EMOJI_PALETTE.slice(0, 12).map(em => `<button type="button" class="sw-mini-emoji-btn ${this.newSlotEmoji === em ? 'is-active' : ''}" data-new-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+                        </div>
+                        <div class="sw-qc-color-row">
+                            ${OPTION_COLOR_SWATCHES.map(c => `<button type="button" class="sw-mini-color-dot ${this.newSlotColor.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-new-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
+                            <input type="color" class="sw-new-slot-color-inp" value="${esc(this.newSlotColor)}" />
+                        </div>
+                        <div class="sw-add-slot-row">
+                            <input type="text" class="sw-new-slot-emoji-inp" value="${esc(this.newSlotEmoji)}" maxlength="4" placeholder="Emoji" style="width:46px; text-align:center;" />
+                            <input type="text" class="sw-new-slot-label-inp" placeholder="新选项倾向名称（如：腹黑设局）" style="flex:1;" />
+                        </div>
+                        <textarea class="sw-new-slot-prompt-inp" rows="2" placeholder="自定义生成提示词（支持 {{user}}，例如：以第三人称写 {{user}} 故意顺着对方陷阱反将一军，并附半句轻描淡写的反问。）"></textarea>
+                        <div style="display:flex; justify-content:flex-end; gap:6px;">
+                            <button type="button" class="acu-opt-foot-btn" data-act="cancel-add-slot">取消</button>
+                            <button type="button" class="acu-opt-foot-btn is-active" data-act="confirm-add-slot">保存并加入槽位</button>
+                        </div>
+                    </div>
+                ` : ''}
             </div>
         `;
 
@@ -787,6 +1086,18 @@ export const OptionDock = {
             saveState();
             showToast('已恢复默认 4+2 槽位');
             this.mountOrUpdate();
+        });
+        drawer.querySelectorAll('[data-opt-style]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const nextStyle = btn.dataset.optStyle;
+                if (!OPTION_CARD_STYLE_META[nextStyle]) return;
+                userState.optionCardStyle = nextStyle;
+                saveState();
+                syncOptionCardStyleSelects(nextStyle);
+                showToast(`已切换：${OPTION_CARD_STYLE_META[nextStyle].short}`);
+                this.mountOrUpdate();
+            });
         });
         drawer.querySelectorAll('.sw-dock-pack-btn[data-pack]').forEach(btn => {
             btn.addEventListener('click', (e) => {
@@ -811,12 +1122,18 @@ export const OptionDock = {
                 const lbl = String(card.querySelector('.sw-slot-label')?.value || '').trim() || `方向 ${idx + 1}`;
                 const prm = String(card.querySelector('.sw-slot-prompt')?.value || '').trim();
                 const tpl = String(card.querySelector('.sw-slot-tpl')?.value || '');
+                const emoji = String(card.querySelector('.sw-slot-emoji')?.value || '').trim() || OPTION_EMOJI_PALETTE[idx % OPTION_EMOJI_PALETTE.length];
+                const color = String(card.querySelector('.sw-slot-color')?.value || '').trim() || OPTION_COLOR_SWATCHES[idx % OPTION_COLOR_SWATCHES.length];
                 next.push({
                     index: idx + 1,
-                    id: `sw-opt-${idx + 1}`,
+                    id: card.dataset.slotId || `sw-opt-${idx + 1}`,
                     enabled: en,
+                    custom: card.dataset.slotCustom === '1',
                     templateId: tpl,
                     label: lbl,
+                    short: lbl.slice(0, 2),
+                    emoji,
+                    color,
                     prompt: prm,
                 });
             });
@@ -831,16 +1148,129 @@ export const OptionDock = {
             });
             card.querySelector('.sw-slot-label')?.addEventListener('change', commitSlots);
             card.querySelector('.sw-slot-prompt')?.addEventListener('change', commitSlots);
+            card.querySelector('.sw-slot-emoji')?.addEventListener('change', () => {
+                commitSlots();
+                this.mountOrUpdate();
+            });
+            card.querySelector('.sw-slot-color')?.addEventListener('change', (e) => {
+                card.style.borderLeftColor = e.target.value;
+                commitSlots();
+                this.mountOrUpdate();
+            });
+            card.querySelectorAll('[data-slot-pick-emoji]').forEach(eb => {
+                eb.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const inp = card.querySelector('.sw-slot-emoji');
+                    if (inp) inp.value = eb.dataset.slotPickEmoji;
+                    commitSlots();
+                    this.mountOrUpdate();
+                });
+            });
+            card.querySelectorAll('[data-slot-pick-color]').forEach(cb => {
+                cb.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const inp = card.querySelector('.sw-slot-color');
+                    if (inp) inp.value = cb.dataset.slotPickColor;
+                    card.style.borderLeftColor = cb.dataset.slotPickColor;
+                    commitSlots();
+                    this.mountOrUpdate();
+                });
+            });
             card.querySelector('.sw-slot-tpl')?.addEventListener('change', (e) => {
                 const picked = OPTION_TENDENCY_LIBRARY.find(t => t.id === e.target.value);
                 if (!picked) return;
                 const lblEl = card.querySelector('.sw-slot-label');
                 const prmEl = card.querySelector('.sw-slot-prompt');
+                const emEl = card.querySelector('.sw-slot-emoji');
+                const colEl = card.querySelector('.sw-slot-color');
                 if (lblEl) lblEl.value = picked.label;
                 if (prmEl) prmEl.value = picked.prompt;
+                if (emEl) emEl.value = picked.emoji;
+                if (colEl) colEl.value = picked.color;
                 commitSlots();
-                showToast(`已套用模板：${picked.label}`);
+                showToast(`已套用模板：${picked.emoji} ${picked.label}`);
+                this.mountOrUpdate();
             });
+            card.querySelector('[data-del-slot]')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const delIdx = parseInt(card.dataset.slotIdx, 10);
+                const cur = getOptionSlots();
+                if (cur.length <= 1 || Number.isNaN(delIdx)) return;
+                cur.splice(delIdx, 1);
+                userState.optionSlots = cur.map((s, i) => ({ ...s, index: i + 1 }));
+                saveState();
+                showToast('已删除自定义选项槽');
+                this.mountOrUpdate();
+            });
+        });
+
+        drawer.querySelector('[data-act="toggle-add-slot"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (slots.length >= 20) {
+                showToast('最多支持 20 个行动选项槽位', true);
+                return;
+            }
+            this.addSlotFormOpen = !this.addSlotFormOpen;
+            this.mountOrUpdate();
+        });
+        drawer.querySelector('[data-act="cancel-add-slot"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.addSlotFormOpen = false;
+            this.mountOrUpdate();
+        });
+        drawer.querySelectorAll('[data-new-emoji]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.newSlotEmoji = btn.dataset.newEmoji;
+                const inp = drawer.querySelector('.sw-new-slot-emoji-inp');
+                if (inp) inp.value = this.newSlotEmoji;
+                drawer.querySelectorAll('[data-new-emoji]').forEach(b => b.classList.toggle('is-active', b === btn));
+            });
+        });
+        drawer.querySelectorAll('[data-new-color]').forEach(dot => {
+            dot.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.newSlotColor = dot.dataset.newColor;
+                const inp = drawer.querySelector('.sw-new-slot-color-inp');
+                if (inp) inp.value = this.newSlotColor;
+                drawer.querySelectorAll('[data-new-color]').forEach(d => d.classList.toggle('is-active', d === dot));
+            });
+        });
+        drawer.querySelector('.sw-new-slot-color-inp')?.addEventListener('input', (e) => {
+            this.newSlotColor = e.target.value;
+        });
+        drawer.querySelector('[data-act="confirm-add-slot"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const em = String(drawer.querySelector('.sw-new-slot-emoji-inp')?.value || this.newSlotEmoji || '✨').trim() || '✨';
+            const col = String(drawer.querySelector('.sw-new-slot-color-inp')?.value || this.newSlotColor || '#38bdf8').trim();
+            const lbl = String(drawer.querySelector('.sw-new-slot-label-inp')?.value || '').trim();
+            const prm = String(drawer.querySelector('.sw-new-slot-prompt-inp')?.value || '').trim();
+            if (!lbl) {
+                showToast('请先填写新选项倾向名称', true);
+                return;
+            }
+            const cur = getOptionSlots();
+            if (cur.length >= 20) {
+                showToast('已达 20 槽位上限', true);
+                return;
+            }
+            cur.push({
+                index: cur.length + 1,
+                id: `sw-opt-custom-${Date.now().toString(36)}`,
+                enabled: true,
+                custom: true,
+                templateId: '',
+                label: lbl,
+                short: lbl.slice(0, 2),
+                emoji: em,
+                color: /^#[0-9a-f]{6}$/i.test(col) ? col : '#38bdf8',
+                prompt: prm || `以第三人称写 {{user}} 展现「${lbl}」的行动并自然附带半句贴合人物性格的口语台词。`,
+            });
+            userState.optionSlots = cur;
+            saveState();
+            this.addSlotFormOpen = false;
+            showToast(`已新增槽位：${em} ${lbl}`);
+            this.mountOrUpdate();
         });
 
         return drawer;

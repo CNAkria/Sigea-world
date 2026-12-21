@@ -7,6 +7,7 @@ import {
     DEFAULT_GLOBAL_STATE,
     DEFAULT_PERSONA_STATE,
     DEFAULT_API_CONFIG,
+    DEFAULT_FAST_CHANNEL_API_CONFIG,
     DEFAULT_EXCLUSION_TAGS,
     LEGACY_DEFAULT_POOLS,
     BUBBLE_LAYOUT_IDS,
@@ -92,6 +93,38 @@ export function saveChatMetadataSafe() {
         }
     } catch (err) {
         console.warn('[Sigea world] saveChatMetadataSafe failed:', err);
+    }
+}
+
+/**
+ * Persist chat message `.extra` fields (FastChannel spans/choices & sidecar comments) directly to .jsonl.
+ * Strictly prefers saveChatDebounced -> saveChatConditional -> saveChat over saveMetadataDebounced.
+ */
+export function saveChatMessagesSafe() {
+    const ctx = getSTContext();
+    if (!ctx) return false;
+    try {
+        if (typeof ctx.saveChatDebounced === 'function') {
+            ctx.saveChatDebounced();
+            return true;
+        }
+        if (typeof ctx.saveChatConditional === 'function') {
+            ctx.saveChatConditional();
+            return true;
+        }
+        if (typeof ctx.saveChat === 'function') {
+            ctx.saveChat();
+            return true;
+        }
+        if (typeof globalThis !== 'undefined' && typeof globalThis.SillyTavern?.saveChat === 'function') {
+            globalThis.SillyTavern.saveChat();
+            return true;
+        }
+        saveChatMetadataSafe();
+        return true;
+    } catch (err) {
+        console.warn('[Sigea world] saveChatMessagesSafe failed:', err);
+        return false;
     }
 }
 
@@ -251,16 +284,44 @@ export function validateState() {
     g.entityAllowMainQuestTags = Boolean(g.entityAllowMainQuestTags);
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
 
-    // v4.0.0 ~ v4.1.0 Fast Channel, Void Core Dock, Cortex Piggyback, Companion Override & Bubble Controls
+    // v4.0.0 ~ v4.2.0 Fast Channel, Void Core Dock, Thought Fold, Option Styles, Cortex Piggyback & Bubble Controls
     g.enableProseColorizer = g.enableProseColorizer !== false;
     g.enableActionChoices = g.enableActionChoices !== false;
+    g.enableThoughtFold = Boolean(g.enableThoughtFold);
+    if (!['style_1', 'style_2', 'style_3', 'style_4'].includes(g.optionCardStyle)) {
+        g.optionCardStyle = 'style_1';
+    }
     g.forceOverrideLegacyRenderer = Boolean(g.forceOverrideLegacyRenderer);
     if (!['api_with_prepass', 'api_only', 'local_only'].includes(g.colorizerMode)) {
         g.colorizerMode = 'api_with_prepass';
     }
     g.colorizerLocalPrepass = g.colorizerLocalPrepass !== false;
+    if (!g.fastChannelApiConfig || typeof g.fastChannelApiConfig !== 'object') {
+        g.fastChannelApiConfig = { ...DEFAULT_FAST_CHANNEL_API_CONFIG };
+    } else {
+        const mergedFc = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...g.fastChannelApiConfig };
+        mergedFc.apiType = mergedFc.apiType === 'native' ? 'native' : 'openai';
+        mergedFc.baseUrl = String(mergedFc.baseUrl || '').trim();
+        mergedFc.apiKey = String(mergedFc.apiKey || '').trim();
+        mergedFc.model = String(mergedFc.model || '').trim();
+        const t = Number(mergedFc.temperature);
+        mergedFc.temperature = Number.isFinite(t) ? Math.max(0, Math.min(2, t)) : 0.25;
+        g.fastChannelApiConfig = mergedFc;
+    }
+    if (g.fastChannelApiMode !== 'dedicated' && g.fastChannelApiMode !== 'preset') {
+        g.fastChannelApiMode = g.fastChannelApiConfig.apiKey ? 'dedicated' : 'preset';
+    }
     g.fastChannelPresetName = typeof g.fastChannelPresetName === 'string' ? g.fastChannelPresetName : '';
+    if (!['none', 'minimal', 'low', 'medium', 'high'].includes(String(g.fastChannelReasoningEffort || '').toLowerCase())) {
+        g.fastChannelReasoningEffort = 'low';
+    } else {
+        g.fastChannelReasoningEffort = String(g.fastChannelReasoningEffort).toLowerCase();
+    }
     g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 32768));
+    g.fastChannelExtraPrompt = typeof g.fastChannelExtraPrompt === 'string' ? g.fastChannelExtraPrompt : '';
+    if (Array.isArray(g.optionSlots) && g.optionSlots.length > 20) {
+        g.optionSlots = g.optionSlots.slice(0, 20);
+    }
     g.optionDockLayout = g.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
     g.optionDockSendMode = g.optionDockSendMode === 'send' ? 'send' : 'fill';
     g.optionDockCollapsed = Boolean(g.optionDockCollapsed);
