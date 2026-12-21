@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.2.1 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
+// modules/config.js — Sigea world v4.2.2 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.2.1';
+export const EXTENSION_VERSION = '4.2.2';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';

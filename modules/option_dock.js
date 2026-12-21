@@ -1,6 +1,6 @@
-// modules/option_dock.js — Sigea world v4.2.1 Unified Bottom Dock:
-// 虚空核心 (VOID_CORE) 1:1 Original Lilith Frosted Bar ([42px Avatar] 虚空核心 | VOID 🧠 CORE | 选项/着色/数据库)
-// + Idle/Busy Brain State Machine + B4 Borderless Reflected Emoji + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
+// modules/option_dock.js — Sigea world v4.2.2 Unified Bottom Dock:
+// 虚空核心 (VOID_CORE) 1:1 Original Lilith Frosted Bar ([42px Avatar VOID CORE] | [24px Absolute-Center Reflected 🧠] | [选项/着色/数据库])
+// + Whole-Bar Bottom Reflection + Native -webkit-box-reflect Option Emojis + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
 
 import {
     FALLBACK_AVATAR,
@@ -393,7 +393,7 @@ export const OptionDock = {
         }
 
         const targetId = legacyActive ? VOID_CORE_DB_DOCK_ID : DOCK_ID;
-        const sig = `v421:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
+        const sig = `v422:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
 
         const existing = document.querySelector('[data-sw-void-core="1"]');
         if (existing && existing.id === targetId && existing.parentElement === mountHost && existing.getAttribute('data-sw-dock-sig') === sig) {
@@ -446,15 +446,17 @@ export const OptionDock = {
             return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${labelHtml}</button>`;
         }).join('');
 
+        // Top 1:1 Original Lilith Frosted Bar: [42px Avatar VOID CORE]  |  [24px Absolute-Center 🧠]  |  [选项(4) 着色 数据库]
         headerBar.innerHTML = `
             <div class="sw-vc-left">
                 <div class="dash-avatar-circle sw-vc-avatar" style="background-image: url('${esc(avatarUrl)}'), url('${esc(fallbackUrl)}');"></div>
-                <span class="dash-header-text sw-vc-title">虚空核心</span>
+                <span class="sw-vc-brand-rgb" aria-label="VOID CORE">
+                    <span class="sw-vc-cot-rgb" data-text="VOID">VOID</span>
+                    <span class="sw-vc-cot-rgb" data-text="CORE">CORE</span>
+                </span>
             </div>
             <div class="sw-vc-center-stage">
-                <span class="sw-vc-cot-rgb" data-text="VOID">VOID</span>
                 <span class="sw-vc-brain-core" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}"><span class="sw-vc-brain-glyph">🧠</span></span>
-                <span class="sw-vc-cot-rgb" data-text="CORE">CORE</span>
             </div>
             <div class="sw-vc-right">
                 <div class="sw-vc-tab-bar">${tabPillsHtml}</div>

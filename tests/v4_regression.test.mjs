@@ -377,12 +377,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.2.1 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.2.2 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.2.1', () => {
+await test('1. Version metadata is 4.2.2', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.2.1');
-    assert.equal(EXTENSION_VERSION, '4.2.1');
+    assert.equal(manifest.version, '4.2.2');
+    assert.equal(EXTENSION_VERSION, '4.2.2');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -851,7 +851,8 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     assert.ok(dock.classList.contains('sw-void-core-dock'), 'Must carry .sw-void-core-dock');
     assert.ok(dock.classList.contains('dash-style-parchment'), 'Must apply selected dashboard skin');
     const header = dock.querySelector('.sw-vc-header');
-    assert.match(header.innerHTML, /虚空核心/);
+    assert.doesNotMatch(header.innerHTML, /sw-vc-title|虚空核心</, 'v4.2.2 removes 虚空核心 text from bar in favor of VOID CORE');
+    assert.match(header.innerHTML, /sw-vc-brand-rgb/);
     assert.match(header.innerHTML, /sw-vc-center-stage/);
     assert.match(header.innerHTML, /data-text="VOID"/);
     assert.match(header.innerHTML, /data-text="CORE"/);
@@ -1435,11 +1436,16 @@ await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choic
         globalThis.fetch = origFetch;
     }
 
-    // 16d. Verify CSS removes v4.2.0 dark outline & restores borderless thought fold
+    // 16d. Verify CSS removes v4.2.0 dark outline, removes broken ::after reflections, & restores native -webkit-box-reflect + borderless thought fold
     const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
-    assert.doesNotMatch(cssText, /--vc-bar-bg:\s*#14141a/, 'v4.2.1 must remove #14141a black dock override');
-    assert.doesNotMatch(cssText, /outline-offset:\s*-5px/, 'v4.2.1 must remove double crimson inner outline');
-    assert.match(cssText, /@keyframes sw-th-mist/, 'v4.2.1 must include original sw-th-mist thought animation');
+    assert.doesNotMatch(cssText, /--vc-bar-bg:\s*#14141a/, 'Must remove #14141a black dock override');
+    assert.doesNotMatch(cssText, /outline-offset:\s*-5px/, 'Must remove double crimson inner outline');
+    assert.doesNotMatch(cssText, /\.sw-opt-emoji-wrap::after/, 'v4.2.2 must remove broken scaleY(-0.62) ::after emoji reflection');
+    assert.doesNotMatch(cssText, /\.sw-vc-brain-core::after/, 'v4.2.2 must remove broken scaleY(-0.6) ::after brain reflection');
+    assert.match(cssText, /\.sw-opt-emoji[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'v4.2.2 must use native -webkit-box-reflect on .sw-opt-emoji');
+    assert.match(cssText, /\.sw-vc-brain-glyph[\s\S]*?font-size:\s*24px[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'v4.2.2 must enlarge brain to 24px with native -webkit-box-reflect');
+    assert.match(cssText, /\.sw-void-core-dock\.is-collapsed[\s\S]*?-webkit-box-reflect:\s*below\s+4px/, 'v4.2.2 must restore whole-bar bottom reflection on collapsed dock');
+    assert.match(cssText, /@keyframes sw-th-mist/, 'Must include original sw-th-mist thought animation');
 });
 
-console.log(`\nALL ${passed} v4.2.1 REGRESSION TESTS PASSED!`);
+console.log(`\nALL ${passed} v4.2.2 REGRESSION TESTS PASSED!`);
