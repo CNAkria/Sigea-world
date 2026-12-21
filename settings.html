@@ -5,67 +5,250 @@
     </div>
     <div class="inline-drawer-content">
         <div class="sw-st-drawer-body">
+            <!-- 顶部快捷操作栏 -->
             <div class="sw-st-row">
-                <span>当前版本：<code id="sw-st-version">v4.2.3</code></span>
+                <span>当前版本：<code id="sw-st-version">v4.3.0</code></span>
                 <button type="button" id="sw-st-check-update" class="menu_button sw-st-compact-btn">检查更新</button>
             </div>
 
             <div class="sw-st-btn-group">
-                <button type="button" id="sw-st-open-panel" class="menu_button">打开 Sigea world 面板</button>
+                <button type="button" id="sw-st-open-panel" class="menu_button">打开 Sigea world 悬浮面板</button>
                 <button type="button" id="sw-st-manual-comment" class="menu_button">吐槽当前最新楼</button>
             </div>
 
-            <div class="sw-st-block">
-                <label class="checkbox_label" for="sw-st-enable-colorizer">
-                    <input type="checkbox" id="sw-st-enable-colorizer" checked />
-                    <span>⚡ 场内正文角色打标着色（B1 28人 + 西吉亚 423人旁路无损渲染）</span>
-                </label>
-                <label class="checkbox_label" for="sw-st-enable-choices">
-                    <input type="checkbox" id="sw-st-enable-choices" checked />
-                    <span>🎯 场内极简行动选项底栏（每楼合并 1 次快通道请求）</span>
-                </label>
-                <label class="checkbox_label" for="sw-st-enable-thought-fold">
-                    <input type="checkbox" id="sw-st-enable-thought-fold" />
-                    <span>🎭 启用角色表里心声点击展开渲染（默认关闭）</span>
-                </label>
-                <label for="sw-st-colorizer-mode" style="font-size: 0.85em; opacity: 0.85;">正文着色运行模式：</label>
-                <select id="sw-st-colorizer-mode" class="text_pole">
-                    <option value="api_with_prepass">智能旁路（等待期安全预染 + 副API语义精标）</option>
-                    <option value="api_only">仅副API语义精标（无本地预染）</option>
-                    <option value="local_only">纯本地零API着色（跳过19单字名与通用词）</option>
-                </select>
-                <label for="sw-st-option-card-style" style="font-size: 0.85em; opacity: 0.85; margin-top: 4px;">行动选项条视觉样式（1~4）：</label>
-                <select id="sw-st-option-card-style" class="text_pole">
-                    <option value="style_1">样式 1 · 霓虹左色带渐变底（默认）</option>
-                    <option value="style_2">样式 2 · 白字彩边辉光底</option>
-                    <option value="style_3">样式 3 · 染色倾向短签琉璃底</option>
-                    <option value="style_4">样式 4 · 紧凑双线战术刻度底</option>
-                </select>
-                <details class="sw-collapsible-design-card" style="margin-top: 6px;" id="sw-st-fc-api-details">
+            <!-- ==================== 分区 A：通道 B 伴生吐槽 & 大脑皮层 API 与核心选项 ==================== -->
+            <div class="sw-st-section sw-st-section-b">
+                <div class="sw-st-section-title">💬 伴生吐槽 &amp; 大脑皮层 API 与选项（通道 B）</div>
+
+                <details class="sw-collapsible-design-card" id="sw-st-companion-api-details" open>
                     <summary class="sw-collapsible-design-summary">
-                        <span>⚡ 场内快通道（着色 &amp; 选项）独立 API 配置</span>
+                        <span>🔑 伴生 API 连接与预设管理</span>
                         <span class="sw-collapsible-chevron">▾</span>
                     </summary>
                     <div class="sw-collapsible-design-body">
-                        <label for="sw-st-fc-mode" style="font-size: 0.85em;">快通道接口来源：</label>
+                        <div class="sw-st-inline-row">
+                            <select id="sw-st-api-preset-select" class="text_pole" style="flex:1; min-width:0;">
+                                <option value="">-- 选择已存 API 预设 --</option>
+                            </select>
+                            <button type="button" id="sw-st-api-preset-del" class="menu_button sw-st-mini-btn" title="删除当前选中的预设">🗑 删除预设</button>
+                        </div>
+                        <div class="sw-st-inline-row">
+                            <input type="text" id="sw-st-api-preset-name" class="text_pole" placeholder="输入新预设名..." style="flex:1; min-width:0;" />
+                            <button type="button" id="sw-st-api-preset-save" class="menu_button sw-st-mini-btn">💾 存为预设</button>
+                        </div>
+
+                        <label for="sw-st-api-type" class="sw-st-lbl">连接协议：</label>
+                        <select id="sw-st-api-type" class="text_pole">
+                            <option value="openai">OpenAI 兼容反代 (/v1/chat/completions)</option>
+                            <option value="native">Google Gemini 原生接口</option>
+                        </select>
+
+                        <label for="sw-st-api-url" class="sw-st-lbl">接口地址 (Base URL)：</label>
+                        <input type="text" id="sw-st-api-url" class="text_pole" placeholder="https://api.example.com/v1" />
+
+                        <label for="sw-st-api-key" class="sw-st-lbl">独立密钥 (API Key)：</label>
+                        <div class="sw-st-inline-row">
+                            <input type="password" id="sw-st-api-key" class="text_pole" placeholder="sk-..." style="flex:1; min-width:0;" />
+                            <button type="button" id="sw-st-api-key-toggle" class="menu_button sw-st-icon-btn" title="显示/隐藏 API Key">👁</button>
+                        </div>
+
+                        <label for="sw-st-api-model" class="sw-st-lbl">模型名称：</label>
+                        <div class="sw-st-inline-row">
+                            <input type="text" id="sw-st-api-model" class="text_pole" placeholder="gemini-2.5-flash" style="flex:1; min-width:0;" />
+                            <button type="button" id="sw-st-api-get-models" class="menu_button sw-st-mini-btn">🔄 拉取模型</button>
+                        </div>
+                        <select id="sw-st-api-model-select" class="text_pole" style="display:none; margin-top:2px;"></select>
+
+                        <label for="sw-st-reasoning-effort" class="sw-st-lbl">思维链推理强度 (Reasoning Effort)：</label>
+                        <select id="sw-st-reasoning-effort" class="text_pole">
+                            <option value="auto">自动推导 (auto)</option>
+                            <option value="low">低 (low)</option>
+                            <option value="medium">中 (medium · 默认)</option>
+                            <option value="high">高 (high)</option>
+                            <option value="none">不发送字段 (none)</option>
+                        </select>
+
+                        <div class="sw-st-two-col">
+                            <div class="sw-st-field">
+                                <label for="sw-st-api-temp" class="sw-st-lbl">温度 (Temp)</label>
+                                <input type="number" id="sw-st-api-temp" class="text_pole" min="0" max="2" step="0.1" value="1.0" />
+                            </div>
+                            <div class="sw-st-field">
+                                <label for="sw-st-api-max-tokens" class="sw-st-lbl">MaxTokens</label>
+                                <input type="number" id="sw-st-api-max-tokens" class="text_pole" min="256" max="65536" step="256" value="63999" />
+                            </div>
+                        </div>
+
+                        <div class="sw-st-inline-row" style="margin-top:2px;">
+                            <button type="button" id="sw-st-api-test" class="menu_button" style="flex:1;">🧪 测试伴生 API 连接</button>
+                        </div>
+                        <div id="sw-st-api-status" class="sw-st-status-line"></div>
+                    </div>
+                </details>
+
+                <div class="sw-st-block">
+                    <label for="sw-st-active-persona" class="sw-st-lbl">当前伴生角色快速选择：</label>
+                    <select id="sw-st-active-persona" class="text_pole"></select>
+                </div>
+
+                <div class="sw-st-two-col">
+                    <div class="sw-st-field">
+                        <label for="sw-st-seat-mode" class="sw-st-lbl">吐槽席位模式：</label>
+                        <select id="sw-st-seat-mode" class="text_pole">
+                            <option value="solo">单人独享</option>
+                            <option value="squad">多人围观席</option>
+                            <option value="follow_scene">跟随正文出场</option>
+                            <option value="random_pool">自选轮换池</option>
+                        </select>
+                    </div>
+                    <div class="sw-st-field">
+                        <label for="sw-st-perspective-mode" class="sw-st-lbl">视角模式：</label>
+                        <select id="sw-st-perspective-mode" class="text_pole">
+                            <option value="auto">自动判定</option>
+                            <option value="off_scene_link">场外隔空连麦</option>
+                            <option value="in_scene_os">在场实时心声</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="sw-st-block">
+                    <label for="sw-st-comment-mode" class="sw-st-lbl">气泡插入位置：</label>
+                    <select id="sw-st-comment-mode" class="text_pole">
+                        <option value="anchor">精准插槽（跟随锚点句下方）</option>
+                        <option value="bottom">楼层底部</option>
+                        <option value="top">楼层顶部</option>
+                    </select>
+                </div>
+
+                <div class="sw-st-block">
+                    <label for="sw-st-comment-freq" class="sw-st-lbl">自动楼层吐槽概率：<b id="sw-st-freq-val">100%</b></label>
+                    <input type="range" id="sw-st-comment-freq" min="0" max="100" step="1" value="100" />
+                </div>
+
+                <div class="sw-st-block">
+                    <div class="sw-st-row">
+                        <label class="checkbox_label" for="sw-st-inject-st" style="margin:0;">
+                            <input type="checkbox" id="sw-st-inject-st" checked />
+                            <span>注入酒馆净水近期剧情</span>
+                        </label>
+                        <div class="sw-st-inline-row" style="gap:4px;">
+                            <span style="font-size:0.8em; opacity:0.85;">楼层数</span>
+                            <input type="number" id="sw-st-ctx-limit" class="text_pole" min="2" max="20" step="1" value="8" style="width:56px;" />
+                        </div>
+                    </div>
+                    <label class="checkbox_label" for="sw-st-keep-subtext">
+                        <input type="checkbox" id="sw-st-keep-subtext" checked />
+                        <span>净水时保留正文行内 *潜台词/心声*</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-kunlun-jb">
+                        <input type="checkbox" id="sw-st-kunlun-jb" checked />
+                        <span>启用昆仑 1.2r 四层隔离握手</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-auto-retry">
+                        <input type="checkbox" id="sw-st-auto-retry" />
+                        <span>空回 / 风控拦截时自动重试 1 次</span>
+                    </label>
+                </div>
+
+                <details class="sw-collapsible-design-card" id="sw-st-custom-rule-details">
+                    <summary class="sw-collapsible-design-summary">
+                        <span>📝 伴生预设与输出规则自由注入</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <div class="sw-st-row">
+                            <label class="checkbox_label" for="sw-st-custom-rule-enable" style="margin:0;">
+                                <input type="checkbox" id="sw-st-custom-rule-enable" checked />
+                                <span>启用自定义输出规则</span>
+                            </label>
+                        </div>
+                        <div class="sw-st-btn-group">
+                            <button type="button" id="sw-st-custom-rule-tpl" class="menu_button">📋 填入昆仑模板</button>
+                            <button type="button" id="sw-st-custom-rule-clear" class="menu_button">🧹 清空</button>
+                        </div>
+                        <textarea id="sw-st-custom-rule-text" class="text_pole" rows="3" placeholder="填写字数、口癖、称呼或视角约束，自动以最高优先级注入伴生通道..."></textarea>
+                    </div>
+                </details>
+
+                <details class="sw-collapsible-design-card" id="sw-st-cortex-details">
+                    <summary class="sw-collapsible-design-summary">
+                        <span>🧠 大脑皮层构思池（零空闲偷跑 API）</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <label class="checkbox_label" for="sw-st-dynamic-pool">
+                            <input type="checkbox" id="sw-st-dynamic-pool" checked />
+                            <span>启用大脑皮层构思池</span>
+                        </label>
+                        <label class="checkbox_label" for="sw-st-cortex-piggyback">
+                            <input type="checkbox" id="sw-st-cortex-piggyback" checked />
+                            <span>随楼层吐槽顺风车合并生成（零额外请求）</span>
+                        </label>
+                        <label for="sw-st-cortex-preset" class="sw-st-lbl">皮层专属 API 预设：</label>
+                        <select id="sw-st-cortex-preset" class="text_pole">
+                            <option value="">跟随当前伴生 API（默认）</option>
+                        </select>
+                        <div class="sw-st-row">
+                            <span class="sw-st-lbl">每次生成条数（1~50）：</span>
+                            <input type="number" id="sw-st-pool-count" class="text_pole" min="1" max="50" step="1" value="4" style="width:68px;" />
+                        </div>
+                    </div>
+                </details>
+            </div>
+
+            <!-- ==================== 分区 B：通道 A 场内快通道（正文着色 & 行动选项）API 与虚空核心选项 ==================== -->
+            <div class="sw-st-section sw-st-section-a">
+                <div class="sw-st-section-title">⚡ 场内快通道（正文着色 &amp; 行动选项）API 与虚空核心（通道 A）</div>
+
+                <details class="sw-collapsible-design-card" id="sw-st-fc-api-details" open>
+                    <summary class="sw-collapsible-design-summary">
+                        <span>🔌 快通道 API 配置与连接测试</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <label for="sw-st-fc-mode" class="sw-st-lbl">快通道接口来源：</label>
                         <select id="sw-st-fc-mode" class="text_pole">
                             <option value="preset">🔗 复用伴生 API 预设</option>
                             <option value="dedicated">⚡ 独立专属 API（与吐槽彻底分开）</option>
                         </select>
+
+                        <div id="sw-st-fc-preset-wrap" style="margin-top:2px;">
+                            <label for="sw-st-fc-preset-select" class="sw-st-lbl">复用的伴生 API 预设：</label>
+                            <select id="sw-st-fc-preset-select" class="text_pole">
+                                <option value="">直接复用当前伴生 API 配置（默认）</option>
+                            </select>
+                        </div>
+
                         <div id="sw-st-fc-dedicated-wrap" style="display:none; margin-top:4px;">
-                            <label for="sw-st-fc-type" style="font-size:0.82em;">接口协议：</label>
+                            <label for="sw-st-fc-type" class="sw-st-lbl">接口协议：</label>
                             <select id="sw-st-fc-type" class="text_pole">
                                 <option value="openai">OpenAI 兼容反代 (/v1/chat/completions)</option>
                                 <option value="native">Google Gemini 原生接口</option>
                             </select>
-                            <label for="sw-st-fc-url" style="font-size:0.82em;">Base URL：</label>
+
+                            <label for="sw-st-fc-url" class="sw-st-lbl">独立 Base URL：</label>
                             <input type="text" id="sw-st-fc-url" class="text_pole" placeholder="https://api.example.com/v1" />
-                            <label for="sw-st-fc-key" style="font-size:0.82em;">API Key：</label>
-                            <input type="password" id="sw-st-fc-key" class="text_pole" placeholder="sk-..." />
-                            <label for="sw-st-fc-model" style="font-size:0.82em;">模型名称：</label>
-                            <input type="text" id="sw-st-fc-model" class="text_pole" placeholder="pg-gemini-helium" />
+
+                            <label for="sw-st-fc-key" class="sw-st-lbl">独立 API Key：</label>
+                            <div class="sw-st-inline-row">
+                                <input type="password" id="sw-st-fc-key" class="text_pole" placeholder="sk-..." style="flex:1; min-width:0;" />
+                                <button type="button" id="sw-st-fc-key-toggle" class="menu_button sw-st-icon-btn" title="显示/隐藏快通道 Key">👁</button>
+                            </div>
+
+                            <label for="sw-st-fc-model" class="sw-st-lbl">独立模型名称：</label>
+                            <div class="sw-st-inline-row">
+                                <input type="text" id="sw-st-fc-model" class="text_pole" placeholder="gemini-2.5-flash" style="flex:1; min-width:0;" />
+                                <button type="button" id="sw-st-fc-get-models" class="menu_button sw-st-mini-btn">🔄 拉取模型</button>
+                            </div>
+                            <select id="sw-st-fc-model-select" class="text_pole" style="display:none; margin-top:2px;"></select>
+
+                            <div class="sw-st-row" style="margin-top:2px;">
+                                <span class="sw-st-lbl">独立温度 (Temp)：</span>
+                                <input type="number" id="sw-st-fc-temp" class="text_pole" min="0" max="2" step="0.05" value="0.25" style="width:76px;" />
+                            </div>
                         </div>
-                        <label for="sw-st-fc-effort" style="font-size:0.82em; margin-top:4px;">思维强度 (Reasoning Effort)：</label>
+
+                        <label for="sw-st-fc-effort" class="sw-st-lbl" style="margin-top:4px;">快通道思维强度 (Reasoning Effort)：</label>
                         <select id="sw-st-fc-effort" class="text_pole">
                             <option value="none">关闭 / 不发送 (none)</option>
                             <option value="minimal">极速 (minimal)</option>
@@ -73,163 +256,250 @@
                             <option value="medium">中 (medium)</option>
                             <option value="high">高 (high)</option>
                         </select>
-                        <div class="sw-st-row" style="margin-top:4px;">
-                            <span style="font-size:0.82em;">最大输出 Tokens：</span>
-                            <input type="number" id="sw-st-fc-max-tokens" class="text_pole" min="4096" max="65536" step="1024" value="32768" style="width:92px;" />
+
+                        <div class="sw-st-row" style="margin-top:2px;">
+                            <span class="sw-st-lbl">最大输出 Tokens：</span>
+                            <input type="number" id="sw-st-fc-max-tokens" class="text_pole" min="4096" max="65536" step="1024" value="63999" style="width:92px;" />
                         </div>
-                        <label for="sw-st-fc-extra" style="font-size:0.82em; margin-top:4px;">附加生成要求（仅注入快通道）：</label>
+
+                        <div class="sw-st-row" style="margin-top:2px;">
+                            <label for="sw-st-fc-extra" class="sw-st-lbl" style="margin:0;">附加生成要求（仅注入快通道）：</label>
+                            <button type="button" id="sw-st-fc-extra-tpl" class="menu_button sw-st-mini-btn">📋 填入示例</button>
+                        </div>
                         <textarea id="sw-st-fc-extra" class="text_pole" rows="2" placeholder="可选：补充选项口语习惯、人称或角色识别偏好..."></textarea>
+
+                        <div class="sw-st-inline-row" style="margin-top:2px;">
+                            <button type="button" id="sw-st-fc-test" class="menu_button" style="flex:1;">🧪 测试快通道连接</button>
+                        </div>
+                        <div id="sw-st-fc-status" class="sw-st-status-line"></div>
                     </div>
                 </details>
-                <div class="sw-st-btn-group" style="margin-top: 6px;">
-                    <button type="button" id="sw-st-fast-rerun-color" class="menu_button">⚡ 重跑最新楼渲染</button>
-                    <button type="button" id="sw-st-fast-reroll-choices" class="menu_button">🔄 重抽最新楼选项</button>
+
+                <div class="sw-st-block">
+                    <label class="checkbox_label" for="sw-st-enable-colorizer">
+                        <input type="checkbox" id="sw-st-enable-colorizer" checked />
+                        <span>⚡ 启用场内正文角色打标着色（B1 28人 + 西吉亚 423人）</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-enable-choices">
+                        <input type="checkbox" id="sw-st-enable-choices" checked />
+                        <span>🎯 启用场内极简行动选项底栏（默认开启 4 项）</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-enable-thought-fold">
+                        <input type="checkbox" id="sw-st-enable-thought-fold" checked />
+                        <span>🎭 启用角色表里心声点击展开渲染</span>
+                    </label>
+
+                    <label for="sw-st-vc-busy-effect" class="sw-st-lbl">🧠 虚空核心思考动效与倒影方案：</label>
+                    <div class="sw-st-inline-row">
+                        <select id="sw-st-vc-busy-effect" class="text_pole" style="flex:1; min-width:0;">
+                            <option value="b2_bar_reflect">方案一 · 整条上浮水平镜面倒影 + 顶边流光 (B2-A · 默认)</option>
+                            <option value="b2_brain_reflect">方案二 · 仅大脑固定水平轴局部倒影 + 顶边流光 (B2-B)</option>
+                        </select>
+                        <button type="button" id="sw-st-vc-busy-preview" class="menu_button sw-st-mini-btn">▶ 预览</button>
+                    </div>
+
+                    <label for="sw-st-colorizer-mode" class="sw-st-lbl">正文着色运行模式：</label>
+                    <select id="sw-st-colorizer-mode" class="text_pole">
+                        <option value="api_with_prepass">智能旁路（等待期安全预染 + 副API语义精标）</option>
+                        <option value="api_only">仅副API语义精标（无本地预染）</option>
+                        <option value="local_only">纯本地零API着色（跳过19单字名与通用词）</option>
+                    </select>
+
+                    <div class="sw-st-two-col">
+                        <div class="sw-st-field">
+                            <label for="sw-st-render-mode" class="sw-st-lbl">角色染色笔触：</label>
+                            <select id="sw-st-render-mode" class="text_pole">
+                                <option value="stroke">白字彩边 (stroke)</option>
+                                <option value="solid">纯彩字 (solid)</option>
+                                <option value="gradient">双色渐变 (gradient)</option>
+                            </select>
+                        </div>
+                        <div class="sw-st-field">
+                            <label for="sw-st-option-card-style" class="sw-st-lbl">选项条视觉样式：</label>
+                            <select id="sw-st-option-card-style" class="text_pole">
+                                <option value="style_1">样式 1 · 霓虹左色带</option>
+                                <option value="style_2">样式 2 · 白字彩边辉光</option>
+                                <option value="style_3">样式 3 · 染色短签</option>
+                                <option value="style_4">样式 4 · 双线战术刻度</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <label class="checkbox_label" for="sw-st-sync-bubble-color">
+                        <input type="checkbox" id="sw-st-sync-bubble-color" checked />
+                        <span>对话吐槽气泡同步使用角色专属配色</span>
+                    </label>
+
+                    <div class="sw-st-two-col">
+                        <div class="sw-st-field">
+                            <label for="sw-st-opt-layout" class="sw-st-lbl">选项排列方式：</label>
+                            <select id="sw-st-opt-layout" class="text_pole">
+                                <option value="vertical">单列纵向</option>
+                                <option value="horizontal">双列并排</option>
+                            </select>
+                        </div>
+                        <div class="sw-st-field">
+                            <label for="sw-st-opt-send-mode" class="sw-st-lbl">点击选项行为：</label>
+                            <select id="sw-st-opt-send-mode" class="text_pole">
+                                <option value="fill">填入输入框</option>
+                                <option value="send">点击直接发送</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <label for="sw-st-opt-pack-select" class="sw-st-lbl">选项倾向预设包一键切换：</label>
+                    <select id="sw-st-opt-pack-select" class="text_pole">
+                        <option value="">-- 一键套用组合预设包 --</option>
+                        <option value="balanced_default">均衡剧情包 (默认4项)</option>
+                        <option value="high_tension_gambit">高张力博弈包 (4项)</option>
+                        <option value="daily_flirt">日常松弛与暧昧包 (4项)</option>
+                        <option value="explore_unblock">防卡关探索推进包 (5项)</option>
+                        <option value="minimal_three">极简三选一包 (3项)</option>
+                    </select>
+
+                    <label class="checkbox_label" for="sw-st-vc-collapsed">
+                        <input type="checkbox" id="sw-st-vc-collapsed" checked />
+                        <span>虚空核心底栏默认保持折叠</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-feed-acu-ai">
+                        <input type="checkbox" id="sw-st-feed-acu-ai" checked />
+                        <span>后台向伴生 AI 注入 ACU 数据库摘要（防穿帮）</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-inject-dash">
+                        <input type="checkbox" id="sw-st-inject-dash" checked />
+                        <span>兼容读取并挂载虚空核心 ACU 数据库看板</span>
+                    </label>
+
+                    <label for="sw-st-dash-style" class="sw-st-lbl">虚空核心主题皮肤（7 套全量）：</label>
+                    <select id="sw-st-dash-style" class="text_pole">
+                        <option value="modern">莉莉丝暗霓虹 (modern)</option>
+                        <option value="parchment">古卷羊皮 (parchment)</option>
+                        <option value="ink">水墨丹青 (ink)</option>
+                        <option value="terminal">复古绿屏终端 (terminal)</option>
+                        <option value="industrial">重工废土 (industrial)</option>
+                        <option value="scifi">赛博星舰终端 (scifi)</option>
+                        <option value="minimal">极简暗灰 (minimal)</option>
+                    </select>
+
+                    <div class="sw-st-btn-group" style="margin-top: 4px;">
+                        <button type="button" id="sw-st-fast-rerun-color" class="menu_button">⚡ 重跑最新楼渲染</button>
+                        <button type="button" id="sw-st-fast-reroll-choices" class="menu_button">🔄 重抽最新楼选项</button>
+                    </div>
                 </div>
             </div>
 
-            <div class="sw-st-block">
-                <label for="sw-st-seat-mode">吐槽席位模式：</label>
-                <select id="sw-st-seat-mode" class="text_pole">
-                    <option value="solo">单人独享（严格锁定当前角色）</option>
-                    <option value="squad">多人围观席（2~3 人同楼接话互怼）</option>
-                    <option value="follow_scene">跟随正文出场（未命中回退当前单人）</option>
-                    <option value="random_pool">自选轮换池（仅限勾选名单）</option>
-                </select>
-            </div>
+            <!-- ==================== 分区 C：气泡排版、弹窗控制、工具箱、净水沙盒与辅助开关 ==================== -->
+            <div class="sw-st-section sw-st-section-c">
+                <div class="sw-st-section-title">🎨 气泡排版、工具箱与辅助控制</div>
 
-            <details class="sw-collapsible-design-card sw-st-block" id="sw-st-bubble-design-details">
-                <summary class="sw-collapsible-design-summary">
-                    <span id="sw-st-bubble-design-summary">🎨 气泡样式与 20 套排版设计（点击展开）</span>
-                    <span class="sw-collapsible-chevron">▾</span>
-                </summary>
-                <div class="sw-collapsible-design-body">
-                    <div class="sw-st-block">
-                        <label for="sw-st-bubble-style">楼层气泡表现档位：</label>
-                        <select id="sw-st-bubble-style" class="text_pole">
-                            <option value="subtext">表里反差档（1行心声/微动作 + 台词）</option>
-                            <option value="pure">纯净口语档（仅保留口语吐槽）</option>
-                            <option value="lilith_full">原版四维状态档（状态 + 心声 + 动作 + 台词）</option>
-                        </select>
+                <details class="sw-collapsible-design-card" id="sw-st-bubble-design-details">
+                    <summary class="sw-collapsible-design-summary">
+                        <span id="sw-st-bubble-design-summary">🎨 气泡样式与 20 套排版设计（点击展开）</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <div class="sw-st-block">
+                            <label for="sw-st-bubble-style">楼层气泡表现档位：</label>
+                            <select id="sw-st-bubble-style" class="text_pole">
+                                <option value="subtext">表里反差档（1行心声/微动作 + 台词）</option>
+                                <option value="pure">纯净口语档（仅保留口语吐槽）</option>
+                                <option value="lilith_full">原版四维状态档（状态 + 心声 + 动作 + 台词）</option>
+                            </select>
+                        </div>
+
+                        <div class="sw-st-block">
+                            <label for="sw-st-bubble-layout">气泡内排版方案（#01 ~ #20）：</label>
+                            <select id="sw-st-bubble-layout" class="text_pole">
+                                <option value="layout_01">#01 顶栏微章全宽式</option>
+                                <option value="layout_02">#02 报刊首字环绕式 · 图文环绕</option>
+                                <option value="layout_03">#03 跨栏半叠徽章式 · 立体跨栏</option>
+                                <option value="layout_04">#04 极简社交动态流 · 社媒帖流</option>
+                                <option value="layout_05">#05 右上挂坠印章式 · 默认</option>
+                                <option value="layout_06">#06 右侧环绕批注式 · 右浮环绕</option>
+                                <option value="layout_07">#07 胶囊名牌内联式 · 极致紧凑</option>
+                                <option value="layout_08">#08 极窄左轨竖标式 · 竖标左轨</option>
+                                <option value="layout_09">#09 Galgame 斜切铭牌框 · ADV</option>
+                                <option value="layout_10">#10 轻小说插页眉批式 · 无框书眉</option>
+                                <option value="layout_11">#11 舞台剧本台词本 · 剧本分栏</option>
+                                <option value="layout_12">#12 漫画斜分双格框 · 分镜对白</option>
+                                <option value="layout_13">#13 IM 群聊外置头像式 · 外置气泡</option>
+                                <option value="layout_14">#14 副音轨扁平弹幕舱 · 高频弹幕</option>
+                                <option value="layout_15">#15 审稿折角便利贴 · 手账折角</option>
+                                <option value="layout_16">#16 表里双色温对照卡 · 冷暖反差</option>
+                                <option value="layout_17">#17 西吉亚炼金水镜框 · 水镜窥屏</option>
+                                <option value="layout_18">#18 赛博终端遥测日志 · 等宽终端</option>
+                                <option value="layout_19">#19 西幻羊皮卷金线框 · 金线书卷</option>
+                                <option value="layout_20">#20 羽化立绘水印毛玻璃 · 毛玻璃水印</option>
+                            </select>
+                        </div>
+
+                        <div class="sw-st-block">
+                            <label for="sw-st-bubble-av-side">气泡内头像左右方位：</label>
+                            <select id="sw-st-bubble-av-side" class="text_pole">
+                                <option value="auto">默认（按版式原生方位）</option>
+                                <option value="left">强制靠左</option>
+                                <option value="right">强制靠右</option>
+                            </select>
+                            <button type="button" id="sw-st-open-layout-workshop" class="menu_button" style="margin-top:4px; border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">🎨 在面板中可视化预览 20 套排版</button>
+                        </div>
+
+                        <div class="sw-st-block">
+                            <label for="sw-st-bubble-av-size">气泡内头像大小：<b id="sw-st-bubble-av-size-val">36px</b></label>
+                            <input type="range" id="sw-st-bubble-av-size" min="0" max="84" step="2" value="36" />
+                        </div>
                     </div>
+                </details>
 
-                    <div class="sw-st-block">
-                        <label for="sw-st-bubble-layout">气泡内排版方案（#01 ~ #20）：</label>
-                        <select id="sw-st-bubble-layout" class="text_pole">
-                            <option value="layout_01">#01 顶栏微章全宽式 · 推荐默认</option>
-                            <option value="layout_02">#02 报刊首字环绕式 · 图文环绕</option>
-                            <option value="layout_03">#03 跨栏半叠徽章式 · 立体跨栏</option>
-                            <option value="layout_04">#04 极简社交动态流 · 社媒帖流</option>
-                            <option value="layout_05">#05 右上挂坠印章式 · 右锚印章</option>
-                            <option value="layout_06">#06 右侧环绕批注式 · 右浮环绕</option>
-                            <option value="layout_07">#07 胶囊名牌内联式 · 极致紧凑</option>
-                            <option value="layout_08">#08 极窄左轨竖标式 · 竖标左轨</option>
-                            <option value="layout_09">#09 Galgame 斜切铭牌框 · ADV</option>
-                            <option value="layout_10">#10 轻小说插页眉批式 · 无框书眉</option>
-                            <option value="layout_11">#11 舞台剧本台词本 · 剧本分栏</option>
-                            <option value="layout_12">#12 漫画斜分双格框 · 分镜对白</option>
-                            <option value="layout_13">#13 IM 群聊外置头像式 · 外置气泡</option>
-                            <option value="layout_14">#14 副音轨扁平弹幕舱 · 高频弹幕</option>
-                            <option value="layout_15">#15 审稿折角便利贴 · 手账折角</option>
-                            <option value="layout_16">#16 表里双色温对照卡 · 冷暖反差</option>
-                            <option value="layout_17">#17 西吉亚炼金水镜框 · 水镜窥屏</option>
-                            <option value="layout_18">#18 赛博终端遥测日志 · 等宽终端</option>
-                            <option value="layout_19">#19 西幻羊皮卷金线框 · 金线书卷</option>
-                            <option value="layout_20">#20 羽化立绘水印毛玻璃 · 毛玻璃水印</option>
-                        </select>
-                    </div>
-
-                    <div class="sw-st-block">
-                        <label for="sw-st-bubble-av-side">气泡内头像左右方位：</label>
-                        <select id="sw-st-bubble-av-side" class="text_pole">
-                            <option value="auto">默认（按版式原生方位）</option>
-                            <option value="left">强制靠左</option>
-                            <option value="right">强制靠右</option>
-                        </select>
-                        <button type="button" id="sw-st-open-layout-workshop" class="menu_button" style="margin-top:4px; border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">🎨 在面板中可视化预览 20 套排版</button>
-                    </div>
-
-                    <div class="sw-st-block">
-                        <label for="sw-st-bubble-av-size">气泡内头像大小：<b id="sw-st-bubble-av-size-val">36px</b></label>
-                        <input type="range" id="sw-st-bubble-av-size" min="0" max="84" step="2" value="36" />
+                <div class="sw-st-block">
+                    <label style="font-weight: bold; font-size:0.86em;">🫧 悬浮事件弹窗消失控制：</label>
+                    <label class="checkbox_label" for="sw-st-bubble-dismiss-self">
+                        <input type="checkbox" id="sw-st-bubble-dismiss-self" checked />
+                        <span>点击弹窗本身取消</span>
+                    </label>
+                    <label class="checkbox_label" for="sw-st-bubble-dismiss-out">
+                        <input type="checkbox" id="sw-st-bubble-dismiss-out" />
+                        <span>点击屏幕任意地方取消</span>
+                    </label>
+                    <div class="sw-st-row" style="margin-top: 2px;">
+                        <span class="sw-st-lbl">自动消失秒数（0=一直保持）：</span>
+                        <input type="number" id="sw-st-bubble-auto-sec" class="text_pole" min="0" max="120" step="1" value="8" style="width: 68px;" />
                     </div>
                 </div>
-            </details>
 
-            <div class="sw-st-block">
-                <label style="font-weight: bold;">🫧 悬浮事件弹窗消失控制：</label>
-                <label class="checkbox_label" for="sw-st-bubble-dismiss-self">
-                    <input type="checkbox" id="sw-st-bubble-dismiss-self" checked />
-                    <span>点击弹窗本身取消</span>
-                </label>
-                <label class="checkbox_label" for="sw-st-bubble-dismiss-out">
-                    <input type="checkbox" id="sw-st-bubble-dismiss-out" />
-                    <span>点击屏幕任意地方取消</span>
-                </label>
-                <div class="sw-st-row" style="margin-top: 4px;">
-                    <span>自动消失秒数（0=一直保持）：</span>
-                    <input type="number" id="sw-st-bubble-auto-sec" class="text_pole" min="0" max="120" step="1" value="8" style="width: 72px;" />
+                <div class="sw-st-block">
+                    <label for="sw-st-toolbox-style" class="sw-st-lbl">战术工具箱风格模式：</label>
+                    <select id="sw-st-toolbox-style" class="text_pole">
+                        <option value="auto">自动适配（原版莉莉丝走恶魔风 / 其他走现代叙事风）</option>
+                        <option value="lilith_orig">全员原版莉莉丝恶魔恶搞风</option>
+                        <option value="narrative">全员现代自然叙事编剧风</option>
+                    </select>
                 </div>
-            </div>
 
-            <div class="sw-st-block">
-                <label for="sw-st-comment-freq">自动楼层吐槽概率：<b id="sw-st-freq-val">30%</b></label>
-                <input type="range" id="sw-st-comment-freq" min="0" max="100" step="1" value="30" />
-            </div>
+                <details class="sw-collapsible-design-card" id="sw-st-purify-details">
+                    <summary class="sw-collapsible-design-summary">
+                        <span>🧪 净水器正则实时测试沙盒</span>
+                        <span class="sw-collapsible-chevron">▾</span>
+                    </summary>
+                    <div class="sw-collapsible-design-body">
+                        <textarea id="sw-st-purify-sample" class="text_pole" rows="3" placeholder="粘贴一段包含 &lt;thinking&gt; / &lt;hidden&gt; / &lt;choices&gt; 的样本测试净化结果..."></textarea>
+                        <button type="button" id="sw-st-purify-run" class="menu_button">测试净水输出</button>
+                        <pre id="sw-st-purify-output" class="sw-st-tester-out">（输入样本后点击上方按钮实时预览）</pre>
+                    </div>
+                </details>
 
-            <div class="sw-st-block">
-                <label for="sw-st-toolbox-style">战术工具箱风格模式：</label>
-                <select id="sw-st-toolbox-style" class="text_pole">
-                    <option value="auto">自动适配（原版莉莉丝走恶魔风 / 其他走现代叙事风）</option>
-                    <option value="lilith_orig">全员原版莉莉丝恶魔恶搞风</option>
-                    <option value="narrative">全员现代自然叙事编剧风</option>
-                </select>
-            </div>
-
-            <div class="sw-st-block">
-                <label class="checkbox_label" for="sw-st-feed-acu-ai">
-                    <input type="checkbox" id="sw-st-feed-acu-ai" checked />
-                    <span>后台向伴生 AI 注入 ACU 数据库摘要（防穿帮，默认开启）</span>
+                <label class="checkbox_label" for="sw-st-show-orb">
+                    <input type="checkbox" id="sw-st-show-orb" />
+                    <span>显示迷你悬浮球（默认关闭，使用顶栏/侧边栏图标入口）</span>
                 </label>
-                <label class="checkbox_label" for="sw-st-inject-dash">
-                    <input type="checkbox" id="sw-st-inject-dash" />
-                    <span>在最新楼层底部挂载虚空核心（ACU）可视化看板</span>
+
+                <label class="checkbox_label" for="sw-st-entity-enabled">
+                    <input type="checkbox" id="sw-st-entity-enabled" />
+                    <span>启用实体化降临（手动向当前绑定世界书写入 9 模块伴生词条）</span>
                 </label>
-                <label for="sw-st-dash-style" style="font-size: 0.85em; opacity: 0.8;">ACU 看板视觉皮肤（7 套全量）：</label>
-                <select id="sw-st-dash-style" class="text_pole">
-                    <option value="modern">莉莉丝暗霓虹 (modern)</option>
-                    <option value="parchment">古卷羊皮 (parchment)</option>
-                    <option value="ink">水墨丹青 (ink)</option>
-                    <option value="terminal">复古绿屏终端 (terminal)</option>
-                    <option value="industrial">重工废土 (industrial)</option>
-                    <option value="scifi">赛博星舰终端 (scifi)</option>
-                    <option value="minimal">极简暗灰 (minimal)</option>
-                </select>
-            </div>
 
-            <div class="sw-st-block sw-st-sandbox">
-                <label for="sw-st-purify-sample" style="font-weight: bold;">净水器正则实时测试沙盒：</label>
-                <textarea id="sw-st-purify-sample" class="text_pole" rows="3" placeholder="粘贴一段包含 &lt;thinking&gt; / &lt;hidden&gt; / &lt;choices&gt; 的样本测试净化结果..."></textarea>
-                <button type="button" id="sw-st-purify-run" class="menu_button">测试净水输出</button>
-                <pre id="sw-st-purify-output" class="sw-st-tester-out">（输入样本后点击上方按钮实时预览）</pre>
-            </div>
-
-            <label class="checkbox_label" for="sw-st-dynamic-pool">
-                <input type="checkbox" id="sw-st-dynamic-pool" />
-                <span>启用大脑皮层构思池（零空闲偷跑 API，默认随吐槽顺风车生成）</span>
-            </label>
-
-            <label class="checkbox_label" for="sw-st-show-orb">
-                <input type="checkbox" id="sw-st-show-orb" />
-                <span>显示迷你悬浮球（默认关闭，使用顶栏/侧边栏图标入口）</span>
-            </label>
-
-            <label class="checkbox_label" for="sw-st-entity-enabled">
-                <input type="checkbox" id="sw-st-entity-enabled" />
-                <span>启用实体化降临（手动向当前绑定世界书写入 9 模块伴生词条）</span>
-            </label>
-
-            <div class="sw-st-btn-group">
-                <button type="button" id="sw-st-clear-all-comments" class="menu_button" style="color: #fb7185; border-color: rgba(251, 113, 133, 0.45);">🧹 清空本局全部楼层吐槽</button>
+                <div class="sw-st-btn-group">
+                    <button type="button" id="sw-st-clear-all-comments" class="menu_button" style="color: #fb7185; border-color: rgba(251, 113, 133, 0.45);">🧹 清空本局全部楼层吐槽</button>
+                </div>
             </div>
         </div>
     </div>

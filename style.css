@@ -1918,13 +1918,30 @@ div.lilith-chat-ui:hover {
 .sw-iw-inline-editor { margin: 0 0 10px 0; padding: 8px; border: 1px solid var(--l-main); border-radius: 6px; background: rgba(0,0,0,0.6); }
 .sw-iw-inline-editor textarea { width: 100%; box-sizing: border-box; min-height: 70px; background: #000; color: #fff; border: 1px solid #333; font-size: 12px; padding: 6px; }
 
-/* SillyTavern extension settings drawer */
-.sw-st-drawer-body { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; }
-.sw-st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sw-st-btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
-.sw-st-btn-group .menu_button { flex: 1; min-width: 120px; }
+/* SillyTavern / Luker extension settings drawer (mobile 394px zero-overflow dual-channel cards) */
+.sw-st-drawer-body { display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; box-sizing: border-box; width: 100%; overflow-x: hidden; }
+.sw-st-drawer-body * { box-sizing: border-box; }
+.sw-st-section { display: flex; flex-direction: column; gap: 7px; padding: 9px; border-radius: 9px; background: rgba(15, 18, 28, 0.56); border: 1px solid rgba(148, 163, 184, 0.22); }
+.sw-st-section-b { border-color: rgba(255, 0, 85, 0.34); }
+.sw-st-section-a { border-color: rgba(56, 189, 248, 0.36); }
+.sw-st-section-c { border-color: rgba(168, 85, 247, 0.3); }
+.sw-st-section-title { font-size: 12px; font-weight: 800; color: #f8fafc; padding-bottom: 5px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.sw-st-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sw-st-inline-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.sw-st-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.sw-st-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sw-st-lbl { font-size: 0.82em; opacity: 0.9; margin: 0; }
+.sw-st-btn-group { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.sw-st-btn-group .menu_button { flex: 1 1 110px; min-width: 0; }
 .sw-st-compact-btn { width: auto !important; padding: 4px 10px !important; }
-.sw-st-block { display: flex; flex-direction: column; gap: 4px; }
+.sw-st-mini-btn { width: auto !important; padding: 4px 8px !important; font-size: 11px !important; white-space: nowrap; flex-shrink: 0; }
+.sw-st-icon-btn { width: 36px !important; min-width: 36px !important; padding: 4px !important; text-align: center; flex-shrink: 0; }
+.sw-st-status-line { font-size: 11px; color: #7dd3fc; min-height: 15px; word-break: break-word; }
+.sw-st-block { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sw-st-drawer-body select,
+.sw-st-drawer-body input[type="text"],
+.sw-st-drawer-body input[type="password"],
+.sw-st-drawer-body textarea { max-width: 100%; }
 .sw-update-badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #f43f5e; color: #fff; cursor: pointer; }
 .sw-st-sandbox { padding: 8px; border: 1px dashed rgba(0, 243, 255, 0.3); border-radius: 6px; background: rgba(0, 0, 0, 0.18); }
 .sw-st-tester-out {
@@ -3656,11 +3673,26 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     100% { background-position: 200% 0; }
 }
 
-/* Authentic 🧠COT me-wobble + v10-b RGB chromatic blink */
+/* Authentic 1:1 Desktop 🧠COT 4-beat center-passing me-wobble + top neon sweep + red/cyan chroma jitter */
 @keyframes sw-me-wobble {
-    0%, 100% { transform: rotate(0deg) scale(1.08); }
-    25%      { transform: rotate(-15deg) scale(1.14); }
-    75%      { transform: rotate(15deg) scale(1.14); }
+    0%, 100% { transform: rotate(0deg); }
+    25%      { transform: rotate(-15deg); }
+    75%      { transform: rotate(15deg); }
+}
+
+@keyframes sw-top-sweep-ltr {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+}
+
+@keyframes sw-chroma-jitter-r {
+    0%, 100% { transform: translate(-2.6px, -0.8px); opacity: 0.86; }
+    50%      { transform: translate(-3.4px, -1.1px); opacity: 0.96; }
+}
+
+@keyframes sw-chroma-jitter-c {
+    0%, 100% { transform: translate(2.6px, 0.8px); opacity: 0.86; }
+    50%      { transform: translate(3.4px, 1.1px); opacity: 0.96; }
 }
 
 @keyframes sw-cot-rgb-blink {
@@ -4755,39 +4787,40 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     word-break: break-word;
 }
 
-/* ==================== Unified Void Core Bottom Dock v4.2.3 (Zero-Lag GPU Pipeline + Original Grayscale->Color Brain) ==================== */
+/* ==================== Unified Void Core Bottom Dock v4.3.0 (1:1 Original Dual-Row + B2-A/B2-B Authentic Horizontal Reflect) ==================== */
 .sw-void-core-dock.lilith-embedded-dash {
+    position: relative;
     --vc-accent: var(--l-main, #ff0055);
     --vc-accent-glow: rgba(255, 0, 85, 0.28);
     padding: 9px 11px !important;
     margin-bottom: 0 !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    -webkit-box-reflect: none !important;
-    overflow: visible;
+    -webkit-box-reflect: none;
+    overflow: hidden;
     box-sizing: border-box;
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.3s ease;
 }
 
-/* 100% Zero-Blur Deep Burgundy Lilith Surface (zero GPU readback jank when expanded/scrolling) */
+/* 100% Zero-Blur Deep Burgundy Lilith Surface (120fps scroll on Luker) */
 .sw-void-core-dock.lilith-embedded-dash.dash-style-modern {
     --vc-accent: var(--l-main, #ff0055);
     --vc-accent-glow: rgba(255, 0, 85, 0.28);
-    background: rgba(30, 5, 15, 0.82) !important;
+    background: linear-gradient(180deg, rgba(34, 7, 19, 0.88), rgba(22, 6, 14, 0.94)) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    -webkit-box-reflect: none !important;
     border: 1px solid var(--l-main, #ff0055) !important;
     border-left: 4px solid var(--l-main, #ff0055) !important;
-    border-radius: 8px !important;
-    box-shadow: 0 8px 24px rgba(255, 0, 85, 0.14) !important;
+    border-radius: 9px !important;
+    box-shadow: 0 6px 20px rgba(255, 0, 85, 0.14) !important;
     padding: 9px 11px !important;
 }
 
 .sw-void-core-dock.lilith-embedded-dash.dash-style-modern:not(.is-collapsed) {
-    background: linear-gradient(180deg, rgba(32, 6, 17, 0.92) 0%, rgba(18, 5, 12, 0.95) 100%) !important;
+    background: linear-gradient(180deg, rgba(32, 6, 17, 0.92) 0%, rgba(18, 5, 12, 0.96) 100%) !important;
 }
 
-/* Accent colors for the other 6 original Lilith skins (preserving their original .dash-style-* backgrounds & borders) */
+/* Accent colors for the other 6 original Lilith skins */
 .sw-void-core-dock.dash-style-parchment  { --vc-accent: #8b4513; --vc-accent-glow: rgba(139, 69, 19, 0.3); }
 .sw-void-core-dock.dash-style-ink        { --vc-accent: #1f2937; --vc-accent-glow: rgba(31, 41, 55, 0.25); }
 .sw-void-core-dock.dash-style-terminal   { --vc-accent: #00ff41; --vc-accent-glow: rgba(0, 255, 65, 0.32); }
@@ -4795,20 +4828,63 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
 .sw-void-core-dock.dash-style-scifi      { --vc-accent: #00f3ff; --vc-accent-glow: rgba(0, 243, 255, 0.32); }
 .sw-void-core-dock.dash-style-minimal    { --vc-accent: #94a3b8; --vc-accent-glow: rgba(148, 163, 184, 0.25); }
 
-/* Flush against bottom edge of message bubble (0 bottom gap, 0 outer-box reflection) */
+/* Flush against bottom edge of message bubble in all normal states */
 .sw-void-core-dock.is-collapsed,
 .sw-void-core-dock:not(.is-collapsed) {
     margin-bottom: 0 !important;
+}
+
+/* B2-A (Scheme 1 · Default): 1:1 Original Whole-Bar Levitation + Dead-Horizontal Outer Mirror Reflection (ONLY when collapsed & busy!) */
+.sw-void-core-dock.is-collapsed.is-busy[data-busy-effect="b2_bar_reflect"] {
+    transform: translateY(-4px);
+    box-shadow: 0 10px 24px rgba(255, 26, 51, 0.25) !important;
+    -webkit-box-reflect: below 5px linear-gradient(transparent 38%, rgba(255, 255, 255, 0.34)) !important;
+}
+
+/* Expanded state NEVER uses outer box-reflect to preserve 120fps scrolling */
+.sw-void-core-dock:not(.is-collapsed) {
+    transform: none !important;
     -webkit-box-reflect: none !important;
 }
 
-/* Transparent Borderless Header: [42px Avatar + 13px VOID CORE]  |  [24px 🧠]  |  [🎯 选项] [🎨 着色] ([📊 数据库]) */
+/* Left-to-Right Top Neon Thinking Sweep (2.5px magenta -> cyan, 0 idle animations) */
+.sw-vc-top-sweep {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2.5px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+    transition: opacity 0.22s ease;
+}
+.sw-void-core-dock.is-busy .sw-vc-top-sweep {
+    opacity: 1;
+}
+.sw-vc-top-sweep::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 44%;
+    background: linear-gradient(90deg, transparent 0%, rgba(255, 0, 85, 0.55) 28%, var(--vc-accent, #ff0055) 58%, #00f3ff 88%, transparent 100%);
+    box-shadow: 0 0 10px rgba(0, 243, 255, 0.85);
+    animation: none;
+}
+.sw-void-core-dock.is-busy .sw-vc-top-sweep::after {
+    animation: sw-top-sweep-ltr 1.45s linear infinite;
+}
+
+/* Transparent Borderless Dual-Row Header: [40x40 Morph Slot] + [虚空核心 (VOID_CORE) / Pills] */
 .sw-void-core-dock .sw-vc-header {
     position: relative;
     display: flex !important;
     align-items: center !important;
-    justify-content: space-between !important;
-    gap: 6px !important;
+    justify-content: flex-start !important;
+    gap: 10px !important;
     min-height: 44px;
     padding: 0 !important;
     border: none !important;
@@ -4817,190 +4893,203 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     background: transparent !important;
     box-shadow: none !important;
     -webkit-box-reflect: none !important;
-    overflow: visible !important;
     flex-wrap: nowrap !important;
     white-space: nowrap !important;
 }
 
-/* Left Wing: 42x42 Original Lilith Avatar + Bold 13px 3-Layer RGB VOID CORE */
-.sw-vc-left {
+/* Left 40x40 In-Place Morph Slot (Avatar <-> Borderless Chromatic 4-Beat Brain) */
+.sw-vc-morph-slot {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 8px;
-    flex-shrink: 0;
-    flex-wrap: nowrap;
+    justify-content: center;
+    overflow: visible;
+    cursor: pointer;
 }
 
 .sw-vc-avatar.dash-avatar-circle {
-    width: 42px !important;
-    height: 42px !important;
-    min-width: 42px !important;
-    max-width: 42px !important;
+    position: absolute;
+    inset: 0;
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    max-width: 40px !important;
     border-radius: 50%;
-    border: 2px solid currentColor;
+    border: 1.5px solid var(--vc-accent, rgba(255, 0, 85, 0.85));
     color: var(--vc-accent, var(--l-main, #ff0055));
-    box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
     background-size: cover;
     background-position: center;
-    flex-shrink: 0;
-}
-
-.sw-vc-brand-rgb {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    line-height: 1;
-    flex-shrink: 0;
-}
-
-/* Flex-Balanced Dead-Center Stage: 24px Borderless Brain (equal left/right margins & 0.0px Y center) */
-.sw-vc-center-stage {
-    position: relative;
-    left: auto;
-    top: auto;
-    transform: none;
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    margin: 0;
-    overflow: visible;
-    z-index: 3;
-}
-
-/* 1:1 Desktop Original 🧠COT Heavy 3-Layer RGB Chromatic Text (0 idle animations!) */
-.sw-vc-cot-rgb {
-    position: relative;
-    display: inline-block;
-    width: auto;
-    line-height: 1;
-    font-family: "Arial Black", Impact, -apple-system, sans-serif;
-    font-size: 13px;
-    font-weight: 900;
-    letter-spacing: 0.4px;
-    color: #ff1a33;
-    text-shadow: 1.5px 1.5px 0 #ff8800 !important;
-    transform: skewX(-10deg);
     opacity: 1;
-    z-index: 2;
-    user-select: none;
+    transform: scale(1);
+    transition: opacity 0.24s ease, transform 0.26s ease;
 }
 
-.sw-vc-cot-rgb::before,
-.sw-vc-cot-rgb::after {
-    content: attr(data-text);
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    z-index: -1;
+/* In busy state, BOTH avatar image AND its circular border vanish cleanly (ZERO lingering rings!) */
+.sw-void-core-dock.is-busy .sw-vc-avatar.dash-avatar-circle,
+.sw-vc-header.is-busy .sw-vc-avatar.dash-avatar-circle {
+    opacity: 0 !important;
+    transform: scale(0.72) !important;
     pointer-events: none;
 }
 
-.sw-vc-cot-rgb::before {
-    opacity: 0.92;
-    transform: translate(2.2px, 2.2px);
-    color: #ffcc00;
-    text-shadow: 1.2px 1.2px 0 #00cc44 !important;
+/* Non-rotating Horizontal Brain Stage */
+.sw-vc-brain-stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: scale(0.6);
+    pointer-events: none;
+    overflow: visible;
+    transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.sw-void-core-dock.is-busy .sw-vc-brain-stage,
+.sw-vc-header.is-busy .sw-vc-brain-stage {
+    opacity: 1;
+    transform: scale(1);
 }
 
-.sw-vc-cot-rgb::after {
-    opacity: 0.88;
-    transform: translate(4.2px, 4.2px);
-    color: #00aaff;
-    text-shadow: 1.2px 1.2px 0 #8800ff !important;
-    animation: none !important;
-}
-
-/* Activate RGB chromatic blink ONLY while busy or actively hovered/pressed (0 GPU wakeups when idle!) */
-.sw-void-core-dock.is-busy .sw-vc-cot-rgb::after,
-.sw-vc-header.is-busy .sw-vc-cot-rgb::after,
-.sw-vc-header:hover .sw-vc-cot-rgb::after,
-.sw-vc-header:active .sw-vc-cot-rgb::after {
-    animation: sw-cot-rgb-blink 1.2s infinite alternate !important;
-}
-
-/* 1:1 Desktop Original 🧠COT Brain State Machine:
-   Idle = matte silver grayscale + NO reflection + still
-   Hover/Active/Focus = vivid pink color + bottom mirror reflection + subtle float
-   Busy = vivid pink color + neon glow + synced bottom mirror reflection + sw-me-wobble */
-.sw-vc-brain-core {
-    position: relative;
+/* B2-A (Default): 36px 3D-lifted brain with soft drop-shadow; NO reflection on brain (whole horizontal bar reflects!) */
+.sw-void-core-dock[data-busy-effect="b2_bar_reflect"] .sw-vc-brain-box {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    margin: 0;
-    padding: 0;
-    overflow: visible !important;
-    cursor: pointer;
-    user-select: none;
-    flex-shrink: 0;
-    border: none !important;
-    background: transparent !important;
-    box-shadow: none !important;
+    transform: translateY(-1.5px);
+    filter: drop-shadow(0 6px 5px rgba(0, 0, 0, 0.45));
+    -webkit-box-reflect: none !important;
+}
+.sw-void-core-dock[data-busy-effect="b2_bar_reflect"] .sw-vc-brain-glyph {
+    font-size: 36px;
 }
 
+/* B2-B (Local Fixed-Axis Brain Reflect): reflection strictly on non-rotating horizontal .sw-vc-brain-box, neatly above bottom crimson border! */
+.sw-void-core-dock[data-busy-effect="b2_brain_reflect"] .sw-vc-brain-stage {
+    align-items: flex-start;
+    padding-top: 0;
+}
+.sw-void-core-dock[data-busy-effect="b2_brain_reflect"] .sw-vc-brain-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 32px;
+    margin-top: -4px;
+    transform: none !important;
+    -webkit-box-reflect: none;
+}
+.sw-void-core-dock.is-busy[data-busy-effect="b2_brain_reflect"] .sw-vc-brain-box {
+    -webkit-box-reflect: below 0px linear-gradient(transparent 42%, rgba(255, 255, 255, 0.45)) !important;
+}
+.sw-void-core-dock[data-busy-effect="b2_brain_reflect"] .sw-vc-brain-glyph {
+    font-size: 30px;
+}
+
+/* Rotating Brain Glyph: NEVER has -webkit-box-reflect directly on itself! */
 .sw-vc-brain-glyph {
     position: relative;
     display: inline-block;
-    font-size: 24px;
+    font-size: 36px;
     line-height: 1;
     transform-origin: 50% 50%;
-    filter: grayscale(100%) brightness(0.92);
+    z-index: 2;
     -webkit-box-reflect: none !important;
-    animation: none !important;
-    transform: none;
-    transition: filter 0.25s ease, transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    animation: none;
 }
-
-.sw-vc-header:hover .sw-vc-brain-glyph,
-.sw-vc-header:active .sw-vc-brain-glyph,
-.sw-vc-brain-core:focus-visible .sw-vc-brain-glyph {
-    filter: grayscale(0%) brightness(1.04) !important;
-    -webkit-box-reflect: below 1.5px linear-gradient(transparent 28%, rgba(255, 255, 255, 0.46)) !important;
-    transform: translateY(-1.5px) scale(1.08);
-}
-
 .sw-void-core-dock.is-busy .sw-vc-brain-glyph,
 .sw-vc-header.is-busy .sw-vc-brain-glyph {
-    filter: grayscale(0%) brightness(1.06) !important;
-    text-shadow: 0 0 10px rgba(255, 0, 85, 0.45), 0 0 18px rgba(168, 85, 247, 0.45) !important;
-    -webkit-box-reflect: below 1.5px linear-gradient(transparent 26%, rgba(255, 255, 255, 0.5)) !important;
     animation: sw-me-wobble 0.4s ease-in-out infinite !important;
 }
 
-/* Right Wing: Emoji + Chinese Pills (no numeric suffix; auto-hides 📊 数据库 when no ACU data) */
-.sw-vc-right {
+/* True Blink/Android Color-Emoji Red/Cyan Chromatic Ghosts (active ONLY when .is-busy) */
+.sw-vc-brain-chroma::before,
+.sw-vc-brain-chroma::after {
+    content: "🧠";
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-size: inherit;
+    line-height: 1;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0;
+}
+.sw-void-core-dock.is-busy .sw-vc-brain-chroma::before,
+.sw-vc-header.is-busy .sw-vc-brain-chroma::before {
+    filter: brightness(0) saturate(100%) invert(18%) sepia(98%) saturate(6200%) hue-rotate(334deg) brightness(106%) contrast(112%) drop-shadow(0 0 2px rgba(255, 0, 85, 0.85));
+    animation: sw-chroma-jitter-r 0.36s ease-in-out infinite alternate;
+}
+.sw-void-core-dock.is-busy .sw-vc-brain-chroma::after,
+.sw-vc-header.is-busy .sw-vc-brain-chroma::after {
+    filter: brightness(0) saturate(100%) invert(82%) sepia(92%) saturate(4200%) hue-rotate(154deg) brightness(108%) contrast(106%) drop-shadow(0 0 2px rgba(0, 243, 255, 0.85));
+    animation: sw-chroma-jitter-c 0.42s ease-in-out infinite alternate-reverse;
+}
+
+/* Right Dual-Row Column: Row 1 虚空核心 (VOID_CORE) / THINKING… + Row 2 Emoji Pills */
+.sw-vc-main-col {
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    flex-shrink: 0;
-    flex-wrap: nowrap;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.sw-vc-title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+.sw-vc-title {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+}
+
+.sw-vc-sub-tag {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: rgba(248, 250, 252, 0.56);
+    letter-spacing: 0.5px;
+    transition: color 0.2s ease, text-shadow 0.2s ease;
+}
+.sw-void-core-dock.dash-style-parchment .sw-vc-sub-tag,
+.sw-void-core-dock.dash-style-ink .sw-vc-sub-tag {
+    color: rgba(41, 37, 36, 0.62);
+}
+.sw-void-core-dock.is-busy .sw-vc-sub-tag,
+.sw-vc-header.is-busy .sw-vc-sub-tag {
+    color: #38bdf8 !important;
+    text-shadow: 0 0 8px rgba(56, 189, 248, 0.52);
 }
 
 .sw-vc-tab-bar {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     flex-wrap: nowrap;
 }
 
 .sw-vc-tab-pill {
     position: relative;
     appearance: none;
-    height: 28px;
+    height: 26px;
     padding: 0 9px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     background: rgba(0, 0, 0, 0.36);
     color: #e2e8f0;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     line-height: 1;
     cursor: pointer;
@@ -5015,50 +5104,8 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
 }
 
 .sw-vc-pill-ico {
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1;
-}
-
-/* Adaptive compact fit ONLY when 3 tabs (ACU database active) share a narrow phone screen */
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-left {
-    gap: 6px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-avatar.dash-avatar-circle {
-    width: 38px !important;
-    height: 38px !important;
-    min-width: 38px !important;
-    max-width: 38px !important;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-brand-rgb {
-    gap: 4px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-cot-rgb {
-    font-size: 10.5px;
-    letter-spacing: 0.2px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-cot-rgb::before {
-    transform: translate(1.6px, 1.6px);
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-cot-rgb::after {
-    transform: translate(3px, 3px);
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-brain-core {
-    width: 24px;
-    height: 24px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-brain-glyph {
-    font-size: 22px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-tab-bar {
-    gap: 3px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-tab-pill {
-    padding: 0 6px;
-    gap: 2.5px;
-    font-size: 11px;
-}
-.sw-void-core-dock[data-tab-count="3"] .sw-vc-pill-ico {
-    font-size: 11px;
 }
 
 .sw-vc-tab-pill.is-active {
@@ -5113,55 +5160,13 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
         padding: 8px 8px !important;
     }
     .sw-void-core-dock .sw-vc-header {
-        gap: 4px !important;
-        min-height: 40px;
-    }
-    .sw-vc-left {
-        gap: 6px;
-    }
-    .sw-vc-avatar.dash-avatar-circle {
-        width: 38px !important;
-        height: 38px !important;
-        min-width: 38px !important;
-        max-width: 38px !important;
-    }
-    .sw-vc-brand-rgb {
-        gap: 5px;
-    }
-    .sw-vc-cot-rgb {
-        font-size: 11.5px;
-        letter-spacing: 0.25px;
-    }
-    .sw-vc-brain-core {
-        width: 24px;
-        height: 24px;
-    }
-    .sw-vc-brain-glyph {
-        font-size: 21px;
+        gap: 8px !important;
     }
     .sw-vc-tab-pill {
-        height: 26px;
+        height: 25px;
         padding: 0 7px;
         gap: 3px;
         font-size: 11px;
-    }
-    .sw-void-core-dock[data-tab-count="3"] .sw-vc-avatar.dash-avatar-circle {
-        width: 36px !important;
-        height: 36px !important;
-        min-width: 36px !important;
-        max-width: 36px !important;
-    }
-    .sw-void-core-dock[data-tab-count="3"] .sw-vc-cot-rgb {
-        font-size: 9.5px;
-        letter-spacing: 0.1px;
-    }
-    .sw-void-core-dock[data-tab-count="3"] .sw-vc-tab-bar {
-        gap: 2px;
-    }
-    .sw-void-core-dock[data-tab-count="3"] .sw-vc-tab-pill {
-        padding: 0 4.5px;
-        gap: 2px;
-        font-size: 10.5px;
     }
     .sw-void-core-dock[data-tab-count="3"] .sw-vc-lbl-extra,
     .sw-foot-extra {

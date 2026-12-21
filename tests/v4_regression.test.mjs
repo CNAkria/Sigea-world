@@ -307,8 +307,15 @@ const stContext = {
 };
 globalThis.SillyTavern = { getContext: () => stContext };
 
-// Import all v4.2 modules
-const { EXTENSION_VERSION } = await import('../modules/config.js');
+// Import all v4.3 modules
+const {
+    EXTENSION_VERSION,
+    DEFAULT_API_CONFIG,
+    DEFAULT_FAST_CHANNEL_API_CONFIG,
+    DEFAULT_GLOBAL_STATE,
+    VOID_CORE_BUSY_EFFECT_META,
+    BUILTIN_PURIFIER_PRESETS,
+} = await import('../modules/config.js');
 const { validateState, userState, saveChatMessagesSafe } = await import('../modules/storage.js');
 const { loadSigeaSeed } = await import('../modules/persona.js');
 const { stripUnsupportedGlitchMarks } = await import('../modules/comment_renderer.js');
@@ -335,6 +342,7 @@ const {
 const {
     FastChannel,
     OPTION_TENDENCY_LIBRARY,
+    DEFAULT_OPTION_SLOTS,
     getOptionSlots,
     resolveFastChannelApiConfig,
     buildFastChannelPayload,
@@ -377,12 +385,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.2.3 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.3.0 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.2.3', () => {
+await test('1. Version metadata is 4.3.0', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.2.3');
-    assert.equal(EXTENSION_VERSION, '4.2.3');
+    assert.equal(manifest.version, '4.3.0');
+    assert.equal(EXTENSION_VERSION, '4.3.0');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -557,7 +565,9 @@ await test('5. Single-char 19 names & 7 common words strictly exempt in local pr
 });
 
 await test('6. Hard Lock #2 DOM TextNode Range Colorizer: idempotency (3x runs), protected nodes, <em> alignment & legacy compat', () => {
-    // Build a realistic .mes DOM inside #chat
+    // Build a realistic .mes DOM inside #chat (explicitly test plain colored thought span with fold off)
+    const prevFold = userState.enableThoughtFold;
+    userState.enableThoughtFold = false;
     const chatEl = mockDoc.createElement('div');
     chatEl.id = 'chat';
     mockDoc.body.appendChild(chatEl);
@@ -664,21 +674,22 @@ await test('6. Hard Lock #2 DOM TextNode Range Colorizer: idempotency (3x runs),
     assert.equal(shortDomAligned.spans.length, 2, '2-char italic thought must survive Markdown->DOM alignment');
     assert.equal('蕾塞撇过头，真烦，随即转身。'.slice(shortDomAligned.spans[1].start, shortDomAligned.spans[1].end), '真烦');
 
+    userState.enableThoughtFold = prevFold;
     chatEl.remove();
 });
 
 await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content handling, max_tokens>=16384, swipeId isolation & silent fallback', async () => {
     userState.apiConfig = {
         apiType: 'openai',
-        baseUrl: 'https://gcli.ggchan.dev/v1',
+        baseUrl: 'https://api.example.com/v1',
         apiKey: 'sk-test-v4',
-        model: 'pg-gemini-helium',
+        model: 'gemini-2.5-flash',
         temperature: 1.0,
-        maxTokens: 4096,
+        maxTokens: 63999,
     };
     userState.fastChannelPresetName = '';
     userState.fastChannelApiMode = 'preset';
-    userState.fastChannelMaxTokens = 32768;
+    userState.fastChannelMaxTokens = 63999;
     userState.enableProseColorizer = true;
     userState.enableActionChoices = true;
     userState.colorizerMode = 'api_with_prepass';
@@ -726,7 +737,7 @@ await test('7. Channel A FastChannel: 1 merged request, OpenAI reasoning_content
         // Run swipe 0 -> 1 single merged request!
         const rec0 = await FastChannel.runForFloor(0, { mode: 'both' });
         assert.equal(fetchCalls.length, 1, 'Must issue exactly 1 merged request for colorize + choices');
-        assert.equal(fetchCalls[0].url, 'https://gcli.ggchan.dev/v1/chat/completions');
+        assert.equal(fetchCalls[0].url, 'https://api.example.com/v1/chat/completions');
         assert.equal(fetchCalls[0].body.stream, true, 'OpenAI FastChannel must default to stream: true');
         assert.equal(fetchCalls[0].body.reasoning_effort, 'low', 'OpenAI FastChannel must default reasoning_effort to low');
         assert.ok(fetchCalls[0].body.max_tokens >= 32768, `max_tokens must be >= 32768, got ${fetchCalls[0].body.max_tokens}`);
@@ -850,16 +861,19 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     assert.ok(dock, 'Unified Void Core dock must mount on latest AI floor');
     assert.ok(dock.classList.contains('sw-void-core-dock'), 'Must carry .sw-void-core-dock');
     assert.ok(dock.classList.contains('dash-style-parchment'), 'Must apply selected dashboard skin');
+    assert.equal(dock.getAttribute('data-busy-effect'), 'b2_bar_reflect', 'Default busy effect must be b2_bar_reflect');
+    assert.ok(dock.querySelector('.sw-vc-top-sweep'), 'Dock must include left-to-right top neon sweep bar');
     const header = dock.querySelector('.sw-vc-header');
-    assert.doesNotMatch(header.innerHTML, /sw-vc-title|虚空核心</, 'v4.2.2 removes 虚空核心 text from bar in favor of VOID CORE');
-    assert.match(header.innerHTML, /sw-vc-brand-rgb/);
-    assert.match(header.innerHTML, /sw-vc-center-stage/);
-    assert.match(header.innerHTML, /data-text="VOID"/);
-    assert.match(header.innerHTML, /data-text="CORE"/);
+    assert.match(header.innerHTML, /sw-vc-morph-slot/, 'v4.3.0 must render 40x40 morph slot');
+    assert.match(header.innerHTML, /sw-vc-avatar/, 'v4.3.0 must render circular persona avatar in Idle state');
+    assert.match(header.innerHTML, /sw-vc-brain-box/, 'v4.3.0 must wrap rotating brain inside non-rotating horizontal .sw-vc-brain-box');
+    assert.match(header.innerHTML, /sw-vc-brain-glyph sw-vc-brain-chroma/, 'v4.3.0 must render chromatic aberration brain glyph');
+    assert.match(header.innerHTML, /虚空核心/, 'v4.3.0 restores authentic Lilith dual-row title 虚空核心');
+    assert.match(header.innerHTML, /\(VOID_CORE\)/, 'v4.3.0 Idle subtitle must display (VOID_CORE)');
     assert.match(header.innerHTML, /🧠/);
     assert.match(header.innerHTML, /data-vc-tab="choices"/);
     assert.match(header.innerHTML, /data-vc-tab="colorizer"/);
-    // v4.2.3: without ACU data, database tab is auto-hidden!
+    // v4.2.3+: without ACU data, database tab is auto-hidden!
     assert.doesNotMatch(header.innerHTML, /data-vc-tab="database"/, 'Without ACU database tables, database tab must be hidden by default');
     assert.deepEqual(
         OptionDock.getVisibleTabs({ legacyActive: false, hasAcuData: false }).map(t => t.id),
@@ -871,14 +885,14 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
         ['choices', 'colorizer', 'database'],
         'getVisibleTabs must automatically include database when hasAcuData=true'
     );
-    // v4.2.3: Emoji + Chinese pills without numeric suffix, no .is-compact, no chevron, no skin dots
+    // Emoji + Chinese pills without numeric suffix, no .is-compact, no chevron, no skin dots
     assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'Top bar must NOT render skin dots');
     assert.doesNotMatch(header.innerHTML, /is-compact/, 'Top bar must NOT shrink tabs into .is-compact icon dots');
     assert.doesNotMatch(header.innerHTML, /sw-vc-chevron/, 'Top bar must NOT render redundant chevron');
-    assert.doesNotMatch(header.innerHTML, /选项\(\d+\)/, 'v4.2.3 choices pill must NOT append numeric count suffix');
+    assert.doesNotMatch(header.innerHTML, /选项\(\d+\)/, 'Choices pill must NOT append numeric count suffix');
     assert.match(header.innerHTML, /🎯[\s\S]*?选项/, 'Choices pill must display 🎯 选项');
     assert.match(header.innerHTML, /🎨[\s\S]*?着色/, 'Colorizer pill must display 🎨 着色');
-    // v4.2.1+: 5-item footer bar without ➕自定义
+    // 5-item footer bar without ➕自定义
     const footerBar = dock.querySelector('.acu-opt-footer-bar');
     assert.ok(footerBar, 'Footer bar must exist');
     assert.equal(footerBar.children.length, 5, 'Footer bar must have strictly 5 items (no ➕自定义)');
@@ -892,9 +906,9 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     OptionDock.updateShimmerBar();
     assert.equal(dock.classList.contains('is-busy'), false);
 
-    // Verify option buttons carry borderless reflected emoji wrap + default style_1
+    // Verify option buttons carry borderless reflected emoji wrap + v4.3.0 default style_2
     const optPanel = dock.querySelector('.acu-option-panel');
-    assert.ok(optPanel.classList.contains('sw-opt-style-1'), 'Default option card style must be style_1');
+    assert.ok(optPanel.classList.contains('sw-opt-style-2'), 'v4.3.0 default option card style must be style_2');
     const btns = dock.querySelectorAll('.acu-opt-btn');
     assert.equal(btns.length, 2, 'Choices tab must render the 2 sidecar choices for active swipe');
     assert.match(btns[0].innerHTML, /sw-opt-emoji-wrap/, 'Option button must include borderless reflected emoji wrap');
@@ -1105,7 +1119,7 @@ await test('12. Custom Companion Rule auto IDE/Override wrapping + Configurable 
     assert.match(block, /<user_custom_rules>[\s\S]*直呼 希恩 本名[\s\S]*<\/user_custom_rules>/);
 
     const payload = buildKunlunRequestPayload({
-        apiConfig: { apiType: 'openai', model: 'pg-gemini-4-carbon' },
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-pro' },
         taskType: 'floor_comment',
         persona: { id: 'sigea_ivere', name: '艾薇尔', source: 'sigea' },
         userPersona: { name: '希恩' },
@@ -1147,8 +1161,8 @@ await test('12. Custom Companion Rule auto IDE/Override wrapping + Configurable 
     userState.bubbleAutoDismissSeconds = 8;
 });
 
-await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossless unwrapColoredSpans + extension prompt sync', () => {
-    assert.equal(userState.enableThoughtFold, false, 'enableThoughtFold must default to false');
+await test('13. Thought Fold (v4.3.0 default ON): click open/close + 100% lossless unwrapColoredSpans + extension prompt sync', () => {
+    assert.equal(userState.enableThoughtFold, true, 'v4.3.0 enableThoughtFold must default to true');
 
     // Extension prompt injection strictly gated on enableThoughtFold === true
     const promptCalls = [];
@@ -1158,13 +1172,16 @@ await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossl
 
     syncThoughtFoldPrompt();
     assert.equal(promptCalls[promptCalls.length - 1].key, THOUGHT_FOLD_PROMPT_KEY);
+    const activePrompt = promptCalls[promptCalls.length - 1].val;
+    assert.match(activePrompt, /角色表里潜台词心声点睛规约/);
+    assert.doesNotMatch(activePrompt, /<[^>]+>/, 'Prompt guidance must contain ZERO XML tags');
+
+    userState.enableThoughtFold = false;
+    syncThoughtFoldPrompt();
     assert.equal(promptCalls[promptCalls.length - 1].val, '', 'When OFF, prompt must be cleared to empty string');
 
     userState.enableThoughtFold = true;
     syncThoughtFoldPrompt();
-    const activePrompt = promptCalls[promptCalls.length - 1].val;
-    assert.match(activePrompt, /角色表里潜台词心声点睛规约/);
-    assert.doesNotMatch(activePrompt, /<[^>]+>/, 'Prompt guidance must contain ZERO XML tags');
 
     // DOM fold/expand/collapse/unwrap round-trip zero-residue assertion
     const chatEl = mockDoc.createElement('div');
@@ -1237,10 +1254,9 @@ await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossl
     unwrapColoredSpans(mesText);
     assert.equal(pLiteral.textContent, literalBefore, 'Unwrapping literal *thought* must restore exact original asterisks verbatim');
 
-    // Disable & clear prompt
-    userState.enableThoughtFold = false;
+    // Restore default ON & clear mock
+    userState.enableThoughtFold = true;
     syncThoughtFoldPrompt();
-    assert.equal(promptCalls[promptCalls.length - 1].val, '');
     delete stContext.setExtensionPrompt;
     chatEl.remove();
 });
@@ -1371,7 +1387,7 @@ await test('15. v4.2.0 Dynamic 1..20 Option Slots (Emoji/Color auto-fill) + Dedi
 await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choices Auto-Upgrade & Rescue + >6 Choices Parsing', async () => {
     // 16a. <sigea_choices> MUST appear BEFORE <sigea_annotated_prose> in buildFastChannelPayload()
     const payload = buildFastChannelPayload({
-        apiConfig: { apiType: 'openai', model: 'pg-gemini-helium', maxTokens: 32768 },
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-flash', maxTokens: 63999 },
         origProse: '艾薇尔看着他，“想好了吗。”',
         protagonistName: '希恩',
         enabledSlots: getOptionSlots().filter(s => s.enabled),
@@ -1399,11 +1415,11 @@ await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choic
     // 16c. mode: 'colorize' with enableActionChoices=true auto-upgrades to also produce choices AND self-heals via rescue call if primary omits choices
     userState.apiConfig = {
         apiType: 'openai',
-        baseUrl: 'https://gcli.ggchan.dev/v1',
-        apiKey: 'sk-test-v421',
-        model: 'pg-gemini-helium',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test-v430',
+        model: 'gemini-2.5-flash',
         temperature: 0.3,
-        maxTokens: 16384,
+        maxTokens: 63999,
     };
     userState.fastChannelApiMode = 'preset';
     userState.fastChannelPresetName = '';
@@ -1447,18 +1463,163 @@ await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choic
         globalThis.fetch = origFetch;
     }
 
-    // 16d. Verify v4.2.3 zero-lag CSS (no backdrop-filter on dock/style_3, no dock box-reflect, idle 0 infinite blink, grayscale->color brain state machine)
+    // 16d. Verify v4.3.0 CSS physics: dual B2-A / B2-B reflections, zero reflection on rotating glyph, 1:1 4-beat wobble, top sweep, zero backdrop-filter
     const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
     assert.doesNotMatch(cssText, /--vc-bar-bg:\s*#14141a/, 'Must remove #14141a black dock override');
     assert.doesNotMatch(cssText, /outline-offset:\s*-5px/, 'Must remove double crimson inner outline');
     assert.doesNotMatch(cssText, /\.sw-opt-emoji-wrap::after/, 'Must remove broken scaleY(-0.62) ::after emoji reflection');
     assert.doesNotMatch(cssText, /\.sw-vc-brain-core::after/, 'Must remove broken scaleY(-0.6) ::after brain reflection');
     assert.match(cssText, /\.sw-opt-emoji[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'Must use native -webkit-box-reflect on .sw-opt-emoji');
-    assert.match(cssText, /\.sw-void-core-dock\.lilith-embedded-dash[\s\S]*?backdrop-filter:\s*none\s*!important[\s\S]*?-webkit-box-reflect:\s*none\s*!important/, 'v4.2.3 dock must disable backdrop-filter and outer box-reflect for zero scroll jank');
-    assert.match(cssText, /\.sw-vc-cot-rgb::after[\s\S]*?animation:\s*none\s*!important/, 'v4.2.3 idle VOID CORE must disable infinite RGB blink animation');
-    assert.match(cssText, /\.sw-vc-brain-glyph[\s\S]*?filter:\s*grayscale\(100%\)[\s\S]*?-webkit-box-reflect:\s*none\s*!important/, 'v4.2.3 idle brain must be grayscale with no reflection');
-    assert.match(cssText, /\.sw-void-core-dock\.is-busy \.sw-vc-brain-glyph[\s\S]*?filter:\s*grayscale\(0%\)[\s\S]*?-webkit-box-reflect:\s*below\s+1\.5px/, 'v4.2.3 busy brain must light up full color with reflection');
+    assert.match(cssText, /\.sw-void-core-dock\.lilith-embedded-dash[\s\S]*?backdrop-filter:\s*none\s*!important/, 'Dock must disable backdrop-filter for zero scroll jank');
+    assert.match(cssText, /\.sw-void-core-dock\.is-collapsed\.is-busy\[data-busy-effect="b2_bar_reflect"\][\s\S]*?translateY\(-4px\)[\s\S]*?-webkit-box-reflect:\s*below\s+5px/, 'B2-A collapsed busy dock must levitate and project outer horizontal reflection');
+    assert.match(cssText, /\.sw-void-core-dock\.is-busy\[data-busy-effect="b2_brain_reflect"\]\s+\.sw-vc-brain-box[\s\S]*?-webkit-box-reflect:\s*below\s+0px/, 'B2-B must place local reflection strictly on non-rotating .sw-vc-brain-box');
+    assert.match(cssText, /\.sw-vc-brain-glyph[\s\S]*?-webkit-box-reflect:\s*none\s*!important/, 'Rotating .sw-vc-brain-glyph MUST NEVER carry -webkit-box-reflect');
+    assert.match(cssText, /@keyframes sw-me-wobble[\s\S]*?rotate\(-15deg\)[\s\S]*?rotate\(15deg\)/, 'Must preserve exact 1:1 4-beat sw-me-wobble');
+    assert.match(cssText, /@keyframes sw-top-sweep-ltr/, 'Must include left-to-right top neon sweep keyframes');
     assert.match(cssText, /@keyframes sw-th-mist/, 'Must include original sw-th-mist thought animation');
 });
 
-console.log(`\nALL ${passed} v4.2.3 REGRESSION TESTS PASSED!`);
+await test('17. v4.3.0 Dual Void Core Busy Effects (B2-A / B2-B) + previewBusyEffect + User Defaults + Zero Private API Leak + Dual-Channel settings.html', async () => {
+    // 17a. VOID_CORE_BUSY_EFFECT_META + validateState() fallback
+    assert.deepEqual(Object.keys(VOID_CORE_BUSY_EFFECT_META), ['b2_bar_reflect', 'b2_brain_reflect']);
+    stContext.extensionSettings.sigea_world.global.voidCoreBusyEffect = 'invalid_mode_xyz';
+    validateState();
+    assert.equal(userState.voidCoreBusyEffect, 'b2_bar_reflect', 'Invalid voidCoreBusyEffect must fall back to b2_bar_reflect');
+    stContext.extensionSettings.sigea_world.global.voidCoreBusyEffect = 'b2_brain_reflect';
+    validateState();
+    assert.equal(userState.voidCoreBusyEffect, 'b2_brain_reflect', 'Valid b2_brain_reflect must be preserved');
+    userState.voidCoreBusyEffect = 'b2_bar_reflect';
+
+    // 17b. OptionDock.previewBusyEffect() activation, auto-reset, and preemption by real FastChannel busy state
+    const chatEl = mockDoc.createElement('div');
+    chatEl.id = 'chat';
+    mockDoc.body.appendChild(chatEl);
+    const mesEl = mockDoc.createElement('div');
+    mesEl.className = 'mes';
+    mesEl.setAttribute('mesid', '0');
+    mesEl.setAttribute('is_user', 'false');
+    const mesBlock = mockDoc.createElement('div');
+    mesBlock.className = 'mes_block';
+    mesEl.appendChild(mesBlock);
+    chatEl.appendChild(mesEl);
+    userState.voidCoreCollapsed = true;
+    OptionDock.init();
+
+    const dock1 = mockDoc.getElementById(DOCK_ID);
+    assert.equal(dock1.getAttribute('data-busy-effect'), 'b2_bar_reflect');
+    OptionDock.previewBusyEffect(400);
+    assert.equal(OptionDock.statusState.busy, true);
+    assert.equal(dock1.classList.contains('is-busy'), true);
+    await new Promise(r => setTimeout(r, 480));
+    assert.equal(OptionDock.statusState.busy, false, 'Preview must auto-reset after durationMs');
+    assert.equal(dock1.classList.contains('is-busy'), false);
+
+    // Switching to B2-B updates data-busy-effect and preemption yields cleanly to real FastChannel status
+    userState.voidCoreBusyEffect = 'b2_brain_reflect';
+    OptionDock.mountOrUpdate();
+    const dock2 = mockDoc.getElementById(DOCK_ID);
+    assert.equal(dock2.getAttribute('data-busy-effect'), 'b2_brain_reflect');
+    OptionDock.previewBusyEffect(400);
+    FastChannel.onDockStatusChange({ busy: true, label: '⚡ 真实快通道解析中…' });
+    await new Promise(r => setTimeout(r, 480));
+    assert.equal(OptionDock.statusState.busy, true, 'Real FastChannel busy state must NOT be cleared by expired preview timer');
+    assert.equal(OptionDock.statusState.label, '⚡ 真实快通道解析中…');
+    FastChannel.onDockStatusChange({ busy: false, label: '' });
+    OptionDock.destroy();
+    chatEl.remove();
+
+    // 17c. User real-phone defaults & 4 default-enabled option slots
+    assert.equal(DEFAULT_OPTION_SLOTS.length, 6);
+    assert.deepEqual(DEFAULT_OPTION_SLOTS.map(s => s.enabled), [true, true, true, true, false, false], 'DEFAULT_OPTION_SLOTS must enable strictly first 4 slots');
+    assert.equal(BUILTIN_PURIFIER_PRESETS[0].keepInlineSubtext, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.activePersona, 'meme');
+    assert.equal(DEFAULT_GLOBAL_STATE.builtinPersonaId, 'meme');
+    assert.equal(DEFAULT_GLOBAL_STATE.perspectiveMode, 'off_scene_link');
+    assert.equal(DEFAULT_GLOBAL_STATE.commentFrequency, 100);
+    assert.equal(DEFAULT_GLOBAL_STATE.bubbleLayout, 'layout_05');
+    assert.equal(DEFAULT_GLOBAL_STATE.bubbleAvatarSide, 'left');
+    assert.equal(DEFAULT_GLOBAL_STATE.bubbleAvatarAutoScale, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.avatarSize, 300);
+    assert.equal(DEFAULT_GLOBAL_STATE.panelHeight, 520);
+    assert.equal(DEFAULT_GLOBAL_STATE.injectDashboard, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.keepInlineSubtext, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.reasoningEffort, 'medium');
+    assert.equal(DEFAULT_GLOBAL_STATE.enableDynamicPool, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.dynamicPoolCount, 4);
+    assert.equal(DEFAULT_GLOBAL_STATE.dynamicPoolTriggerChance, 80);
+    assert.equal(DEFAULT_GLOBAL_STATE.enableThoughtFold, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.optionCardStyle, 'style_2');
+    assert.equal(DEFAULT_GLOBAL_STATE.voidCoreBusyEffect, 'b2_bar_reflect');
+    assert.equal(DEFAULT_GLOBAL_STATE.fastChannelMaxTokens, 63999);
+    assert.equal(DEFAULT_GLOBAL_STATE.voidCoreCollapsed, true);
+    assert.equal(DEFAULT_GLOBAL_STATE.optionDockCollapsed, true);
+
+    // 17d. Zero private API keys / domains in defaults + native Gemini empty baseUrl auto-fallback + existing user API preservation
+    assert.equal(DEFAULT_API_CONFIG.apiType, 'openai');
+    assert.equal(DEFAULT_API_CONFIG.baseUrl, '');
+    assert.equal(DEFAULT_API_CONFIG.apiKey, '');
+    assert.equal(DEFAULT_API_CONFIG.model, '');
+    assert.equal(DEFAULT_API_CONFIG.temperature, 1.0);
+    assert.equal(DEFAULT_API_CONFIG.maxTokens, 63999);
+    assert.equal(DEFAULT_FAST_CHANNEL_API_CONFIG.apiType, 'openai');
+    assert.equal(DEFAULT_FAST_CHANNEL_API_CONFIG.baseUrl, '');
+    assert.equal(DEFAULT_FAST_CHANNEL_API_CONFIG.apiKey, '');
+    assert.equal(DEFAULT_FAST_CHANNEL_API_CONFIG.model, '');
+    assert.equal(DEFAULT_FAST_CHANNEL_API_CONFIG.temperature, 0.25);
+    assert.deepEqual(DEFAULT_GLOBAL_STATE.apiPresets, []);
+
+    // Native Gemini empty baseUrl resolves automatically to official Google endpoint
+    userState.fastChannelApiMode = 'dedicated';
+    userState.fastChannelApiConfig = { apiType: 'native', baseUrl: '', apiKey: 'test-native-key', model: 'gemini-2.5-flash', temperature: 0.25 };
+    assert.equal(resolveFastChannelApiConfig().baseUrl, 'https://generativelanguage.googleapis.com');
+
+    // validateState() MUST preserve existing saved API config & presets untouched
+    stContext.extensionSettings.sigea_world.global.apiConfig = {
+        apiType: 'openai',
+        baseUrl: 'https://custom-user.example/v1',
+        apiKey: 'sk-existing-user',
+        model: 'custom-model',
+        temperature: 0.9,
+        maxTokens: 16384,
+    };
+    stContext.extensionSettings.sigea_world.global.apiPresets = [{ name: 'MySavedPreset', config: { apiType: 'openai', baseUrl: 'https://p.example/v1', apiKey: 'sk-p', model: 'm' } }];
+    validateState();
+    assert.equal(userState.apiConfig.baseUrl, 'https://custom-user.example/v1');
+    assert.equal(userState.apiConfig.apiKey, 'sk-existing-user');
+    assert.equal(userState.apiPresets.length, 1);
+    assert.equal(userState.apiPresets[0].name, 'MySavedPreset');
+
+    // 17e. settings.html dual-channel API & controls completeness + zero private placeholders
+    const settingsHtml = fs.readFileSync(path.join(rootDir, 'settings.html'), 'utf8');
+    const requiredIds = [
+        // Section A (Channel B)
+        'sw-st-api-preset-select', 'sw-st-api-preset-del', 'sw-st-api-preset-name', 'sw-st-api-preset-save',
+        'sw-st-api-type', 'sw-st-api-url', 'sw-st-api-key', 'sw-st-api-key-toggle', 'sw-st-api-model',
+        'sw-st-api-get-models', 'sw-st-api-model-select', 'sw-st-reasoning-effort', 'sw-st-api-temp',
+        'sw-st-api-max-tokens', 'sw-st-api-test', 'sw-st-api-status', 'sw-st-active-persona',
+        'sw-st-seat-mode', 'sw-st-perspective-mode', 'sw-st-comment-mode', 'sw-st-comment-freq',
+        'sw-st-inject-st', 'sw-st-ctx-limit', 'sw-st-keep-subtext', 'sw-st-kunlun-jb', 'sw-st-auto-retry',
+        'sw-st-custom-rule-enable', 'sw-st-custom-rule-tpl', 'sw-st-custom-rule-clear', 'sw-st-custom-rule-text',
+        'sw-st-dynamic-pool', 'sw-st-cortex-piggyback', 'sw-st-cortex-preset', 'sw-st-pool-count',
+        // Section B (Channel A)
+        'sw-st-fc-mode', 'sw-st-fc-preset-select', 'sw-st-fc-dedicated-wrap', 'sw-st-fc-type', 'sw-st-fc-url',
+        'sw-st-fc-key', 'sw-st-fc-key-toggle', 'sw-st-fc-model', 'sw-st-fc-get-models', 'sw-st-fc-model-select',
+        'sw-st-fc-temp', 'sw-st-fc-effort', 'sw-st-fc-max-tokens', 'sw-st-fc-extra', 'sw-st-fc-extra-tpl',
+        'sw-st-fc-test', 'sw-st-fc-status', 'sw-st-enable-colorizer', 'sw-st-enable-choices',
+        'sw-st-enable-thought-fold', 'sw-st-vc-busy-effect', 'sw-st-vc-busy-preview', 'sw-st-colorizer-mode',
+        'sw-st-render-mode', 'sw-st-option-card-style', 'sw-st-sync-bubble-color', 'sw-st-opt-layout',
+        'sw-st-opt-send-mode', 'sw-st-opt-pack-select', 'sw-st-vc-collapsed', 'sw-st-feed-acu-ai',
+        'sw-st-inject-dash', 'sw-st-dash-style', 'sw-st-fast-rerun-color', 'sw-st-fast-reroll-choices',
+        // Section C
+        'sw-st-bubble-layout', 'sw-st-bubble-av-side', 'sw-st-bubble-av-size', 'sw-st-bubble-dismiss-self',
+        'sw-st-bubble-dismiss-out', 'sw-st-bubble-auto-sec', 'sw-st-toolbox-style', 'sw-st-purify-run',
+        'sw-st-show-orb', 'sw-st-entity-enabled', 'sw-st-clear-all-comments',
+    ];
+    for (const id of requiredIds) {
+        assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html missing required control id="${id}"`);
+    }
+    const forbiddenRe = new RegExp(['gg-g' + 'cli', 'gg' + 'chan', 'pg-' + 'gemini'].join('|'), 'i');
+    assert.doesNotMatch(settingsHtml, forbiddenRe, 'settings.html must contain ZERO private proxy/model strings');
+});
+
+console.log(`\nALL ${passed} v4.3.0 REGRESSION TESTS PASSED!`);

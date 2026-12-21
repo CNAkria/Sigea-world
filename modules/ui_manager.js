@@ -1,9 +1,10 @@
-// modules/ui_manager.js — Sigea world v4.2.0 panel UI (Luker mobile-first + PC ST)
+// modules/ui_manager.js — Sigea world v4.3.0 panel UI (Luker mobile-first + PC ST)
 
 import {
     FALLBACK_AVATAR,
     EXTENSION_VERSION,
     DEFAULT_EXCLUSION_TAGS,
+    DEFAULT_API_CONFIG,
     DEFAULT_FAST_CHANNEL_API_CONFIG,
     SEAT_MODE_META,
     BUBBLE_STYLE_META,
@@ -13,6 +14,7 @@ import {
     TOOLBOX_STYLE_META,
     COLORIZER_MODE_META,
     OPTION_CARD_STYLE_META,
+    VOID_CORE_BUSY_EFFECT_META,
     FAST_CHANNEL_REASONING_EFFORT_META,
     FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE,
     DASHBOARD_STYLES,
@@ -81,7 +83,8 @@ import { CommentRenderer, formatRichText, formatInlineRichText, buildCommentCard
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import { UpdateManager } from './update_manager.js';
-import { FastChannel, resolveFastChannelApiConfig } from './fast_channel.js';
+import { FastChannel, OPTION_PRESET_PACKS, resolveFastChannelApiConfig } from './fast_channel.js';
+import { getColorizerPrefs, setColorizerRenderMode } from './palette_registry.js';
 import { ProseColorizer } from './prose_colorizer.js';
 import { OptionDock } from './option_dock.js';
 import { syncThoughtFoldPrompt } from './events.js';
@@ -232,9 +235,290 @@ export const UIManager = {
         if (!node) return;
         container.appendChild(node);
 
+        const setDrawerApiMsg = (msg) => {
+            const el = node.querySelector('#sw-st-api-status');
+            if (el) el.textContent = msg;
+        };
+        const setDrawerFcMsg = (msg) => {
+            const el = node.querySelector('#sw-st-fc-status');
+            if (el) el.textContent = msg;
+        };
+        const readDrawerCompanionApi = () => {
+            const cur = { ...DEFAULT_API_CONFIG, ...(userState.apiConfig || {}) };
+            const t = Number(node.querySelector('#sw-st-api-temp')?.value);
+            const mt = parseInt(node.querySelector('#sw-st-api-max-tokens')?.value, 10);
+            return {
+                apiType: node.querySelector('#sw-st-api-type')?.value === 'native' ? 'native' : 'openai',
+                baseUrl: String(node.querySelector('#sw-st-api-url')?.value || '').trim(),
+                apiKey: String(node.querySelector('#sw-st-api-key')?.value || '').trim(),
+                model: String(node.querySelector('#sw-st-api-model')?.value || '').trim(),
+                temperature: Number.isFinite(t) ? Math.max(0, Math.min(2, t)) : (cur.temperature ?? 1.0),
+                maxTokens: Number.isFinite(mt) ? Math.max(256, Math.min(65536, mt)) : (cur.maxTokens ?? 63999),
+            };
+        };
+        const persistDrawerCompanionApi = () => {
+            const next = readDrawerCompanionApi();
+            userState.apiConfig = next;
+            const mtEl = node.querySelector('#sw-st-api-max-tokens');
+            if (mtEl) mtEl.value = String(next.maxTokens);
+            saveState();
+            this.syncModalCompanionApiValues();
+        };
+
+        // Top actions
         node.querySelector('#sw-st-open-panel')?.addEventListener('click', () => this.openModal());
         node.querySelector('#sw-st-manual-comment')?.addEventListener('click', () => assistantManager.manualComment());
         node.querySelector('#sw-st-check-update')?.addEventListener('click', () => UpdateManager.checkUpdate(false));
+
+        // ==================== Section A: Channel B Companion & Cortex API + Options ====================
+        node.querySelector('#sw-st-api-preset-select')?.addEventListener('change', (e) => {
+            const name = e.target.value;
+            if (!name) return;
+            assistantManager.loadApiPreset(name);
+            this.syncSettingsDrawerValues();
+            this.syncModalCompanionApiValues();
+            setDrawerApiMsg(`已加载伴生 API 预设：${name}`);
+        });
+        node.querySelector('#sw-st-api-preset-save')?.addEventListener('click', () => {
+            const inp = node.querySelector('#sw-st-api-preset-name');
+            const name = String(inp?.value || '').trim();
+            if (!name) { setDrawerApiMsg('请先填写预设名称。'); return; }
+            assistantManager.saveApiPreset(name, readDrawerCompanionApi());
+            if (inp) inp.value = '';
+            this.refreshStaticConfig();
+            this.syncSettingsDrawerValues();
+            setDrawerApiMsg(`已保存伴生 API 预设：${name}`);
+        });
+        node.querySelector('#sw-st-api-preset-del')?.addEventListener('click', (e) => {
+            const name = node.querySelector('#sw-st-api-preset-select')?.value;
+            if (!name) { setDrawerApiMsg('请先选择一个预设。'); return; }
+            armConfirm(e.currentTarget, '再点删除', () => {
+                assistantManager.deleteApiPreset(name);
+                this.refreshStaticConfig();
+                this.syncSettingsDrawerValues();
+                setDrawerApiMsg(`已删除预设：${name}`);
+            });
+        });
+        ['#sw-st-api-type', '#sw-st-api-url', '#sw-st-api-key', '#sw-st-api-model', '#sw-st-api-temp', '#sw-st-api-max-tokens'].forEach(sel => {
+            node.querySelector(sel)?.addEventListener('change', persistDrawerCompanionApi);
+        });
+        node.querySelector('#sw-st-api-key-toggle')?.addEventListener('click', () => {
+            const inp = node.querySelector('#sw-st-api-key');
+            if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+        });
+        node.querySelector('#sw-st-api-get-models')?.addEventListener('click', async () => {
+            persistDrawerCompanionApi();
+            setDrawerApiMsg('⏳ 正在拉取伴生模型列表…');
+            try {
+                const models = await assistantManager.fetchModels(readDrawerCompanionApi());
+                const sel = node.querySelector('#sw-st-api-model-select');
+                if (sel) {
+                    sel.innerHTML = `<option value="">⬇️ 选择模型 (${models.length})</option>` + models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+                    sel.style.display = 'block';
+                    sel.onchange = () => {
+                        if (sel.value) {
+                            const mInp = node.querySelector('#sw-st-api-model');
+                            if (mInp) mInp.value = sel.value;
+                            persistDrawerCompanionApi();
+                        }
+                    };
+                }
+                setDrawerApiMsg(models.length ? `✅ 已拉取 ${models.length} 个模型` : '⚠️ 接口未返回模型列表');
+            } catch (err) {
+                setDrawerApiMsg(`❌ 拉取失败：${err.message}`);
+            }
+        });
+        node.querySelector('#sw-st-reasoning-effort')?.addEventListener('change', (e) => {
+            userState.reasoningEffort = e.target.value || 'medium';
+            saveState();
+            const c = $id('cfg-reasoning-effort'); if (c) c.value = userState.reasoningEffort;
+        });
+        node.querySelector('#sw-st-api-test')?.addEventListener('click', async () => {
+            persistDrawerCompanionApi();
+            setDrawerApiMsg('⏳ 正在测试伴生 API 连接…');
+            const res = await assistantManager.testConnection(readDrawerCompanionApi());
+            setDrawerApiMsg(res.ok ? `✅ 连接成功：${res.reply}` : `❌ ${res.error}`);
+        });
+
+        node.querySelector('#sw-st-active-persona')?.addEventListener('change', async (e) => {
+            const pid = e.target.value;
+            if (pid) await this.quickSwitchPersonaById(pid);
+        });
+        node.querySelector('#sw-st-seat-mode')?.addEventListener('change', (e) => {
+            this.setSeatMode(e.target.value);
+        });
+        node.querySelector('#sw-st-perspective-mode')?.addEventListener('change', (e) => {
+            userState.perspectiveMode = e.target.value || 'off_scene_link';
+            saveState();
+            const c = $id('cfg-perspective-mode'); if (c) c.value = userState.perspectiveMode;
+        });
+        node.querySelector('#sw-st-comment-mode')?.addEventListener('change', (e) => {
+            userState.commentMode = e.target.value || 'anchor';
+            saveState();
+            const c = $id('cfg-comment-mode'); if (c) c.value = userState.commentMode;
+        });
+        const freq = node.querySelector('#sw-st-comment-freq');
+        freq?.addEventListener('input', () => {
+            userState.commentFrequency = parseInt(freq.value, 10) || 0;
+            const v = node.querySelector('#sw-st-freq-val');
+            if (v) v.textContent = `${userState.commentFrequency}%`;
+            const c = $id('cfg-freq'); if (c) c.value = userState.commentFrequency;
+            const cv = $id('cfg-freq-val'); if (cv) cv.textContent = userState.commentFrequency;
+            saveState();
+        });
+        node.querySelector('#sw-st-inject-st')?.addEventListener('change', (e) => {
+            userState.injectSTContext = e.target.checked;
+            saveState();
+            const c = $id('cfg-inject-st'); if (c) c.checked = userState.injectSTContext;
+        });
+        node.querySelector('#sw-st-ctx-limit')?.addEventListener('change', (e) => {
+            userState.contextMessageLimit = Math.max(2, Math.min(20, parseInt(e.target.value, 10) || 8));
+            e.target.value = String(userState.contextMessageLimit);
+            saveState();
+            const c = $id('cfg-ctx-limit'); if (c) c.value = String(userState.contextMessageLimit);
+        });
+        node.querySelector('#sw-st-keep-subtext')?.addEventListener('change', (e) => {
+            userState.keepInlineSubtext = e.target.checked;
+            saveState();
+            const c = $id('cfg-subtext-enable'); if (c) c.checked = userState.keepInlineSubtext;
+        });
+        node.querySelector('#sw-st-kunlun-jb')?.addEventListener('change', (e) => {
+            userState.kunlunJailbreakEnabled = e.target.checked;
+            saveState();
+            const c = $id('cfg-kunlun-jb'); if (c) c.checked = userState.kunlunJailbreakEnabled;
+        });
+        node.querySelector('#sw-st-auto-retry')?.addEventListener('change', (e) => {
+            userState.autoRetryOnRefusal = e.target.checked;
+            saveState();
+            const c = $id('cfg-auto-retry-refusal'); if (c) c.checked = userState.autoRetryOnRefusal;
+        });
+        node.querySelector('#sw-st-custom-rule-enable')?.addEventListener('change', (e) => {
+            this.setCustomCompanionRule({ enabled: e.target.checked });
+        });
+        node.querySelector('#sw-st-custom-rule-text')?.addEventListener('input', (e) => {
+            this.setCustomCompanionRule({ text: e.target.value, skipElId: 'sw-st-custom-rule-text' });
+        });
+        node.querySelector('#sw-st-custom-rule-tpl')?.addEventListener('click', (e) => {
+            const cur = String(userState.customCompanionRuleText || '').trim();
+            const applyTpl = () => {
+                this.setCustomCompanionRule({ enabled: true, text: KUNLUN_COMPANION_RULE_TEMPLATE });
+                this.showToast('已填入昆仑伴生输出填空模板', 'success');
+            };
+            if (cur) armConfirm(e.currentTarget, '再点覆盖', applyTpl);
+            else applyTpl();
+        });
+        node.querySelector('#sw-st-custom-rule-clear')?.addEventListener('click', () => {
+            this.setCustomCompanionRule({ text: '' });
+            this.showToast('已清空自定义伴生规则');
+        });
+        node.querySelector('#sw-st-dynamic-pool')?.addEventListener('change', (e) => {
+            userState.enableDynamicPool = e.target.checked;
+            saveState();
+            const c = $id('cfg-dynamic-pool'); if (c) c.checked = userState.enableDynamicPool;
+        });
+        node.querySelector('#sw-st-cortex-piggyback')?.addEventListener('change', (e) => {
+            userState.cortexPiggybackOnComment = e.target.checked;
+            saveState();
+            const c = $id('cfg-cortex-piggyback'); if (c) c.checked = userState.cortexPiggybackOnComment;
+        });
+        node.querySelector('#sw-st-cortex-preset')?.addEventListener('change', (e) => {
+            userState.cortexApiPresetName = e.target.value || '';
+            saveState();
+            const c = $id('cfg-cortex-api-preset'); if (c) c.value = userState.cortexApiPresetName;
+        });
+        node.querySelector('#sw-st-pool-count')?.addEventListener('change', (e) => {
+            userState.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 4));
+            e.target.value = String(userState.dynamicPoolCount);
+            saveState();
+            const c = $id('cfg-pool-count'); if (c) c.value = String(userState.dynamicPoolCount);
+        });
+
+        // ==================== Section B: Channel A Fast Channel API & Void Core Options ====================
+        const syncFcFromDrawer = () => {
+            if (!userState.fastChannelApiConfig || typeof userState.fastChannelApiConfig !== 'object') {
+                userState.fastChannelApiConfig = { ...DEFAULT_FAST_CHANNEL_API_CONFIG };
+            }
+            const modeEl = node.querySelector('#sw-st-fc-mode');
+            if (modeEl) userState.fastChannelApiMode = modeEl.value === 'dedicated' ? 'dedicated' : 'preset';
+            const preWrap = node.querySelector('#sw-st-fc-preset-wrap');
+            if (preWrap) preWrap.style.display = userState.fastChannelApiMode === 'preset' ? 'block' : 'none';
+            const dedWrap = node.querySelector('#sw-st-fc-dedicated-wrap');
+            if (dedWrap) dedWrap.style.display = userState.fastChannelApiMode === 'dedicated' ? 'block' : 'none';
+            const preSel = node.querySelector('#sw-st-fc-preset-select');
+            if (preSel) userState.fastChannelPresetName = preSel.value || '';
+            const tEl = node.querySelector('#sw-st-fc-type');
+            if (tEl) userState.fastChannelApiConfig.apiType = tEl.value === 'native' ? 'native' : 'openai';
+            const uEl = node.querySelector('#sw-st-fc-url');
+            if (uEl) userState.fastChannelApiConfig.baseUrl = uEl.value.trim();
+            const kEl = node.querySelector('#sw-st-fc-key');
+            if (kEl) userState.fastChannelApiConfig.apiKey = kEl.value.trim();
+            const mEl = node.querySelector('#sw-st-fc-model');
+            if (mEl) userState.fastChannelApiConfig.model = mEl.value.trim();
+            const tmpEl = node.querySelector('#sw-st-fc-temp');
+            if (tmpEl) {
+                const tv = Number(tmpEl.value);
+                userState.fastChannelApiConfig.temperature = Number.isFinite(tv) ? Math.max(0, Math.min(2, tv)) : 0.25;
+            }
+            const eEl = node.querySelector('#sw-st-fc-effort');
+            if (eEl) userState.fastChannelReasoningEffort = eEl.value || 'low';
+            const mtEl = node.querySelector('#sw-st-fc-max-tokens');
+            if (mtEl) {
+                userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(mtEl.value, 10) || 63999));
+                mtEl.value = String(userState.fastChannelMaxTokens);
+            }
+            const exEl = node.querySelector('#sw-st-fc-extra');
+            if (exEl) userState.fastChannelExtraPrompt = exEl.value;
+            saveState();
+            this.syncModalFastChannelValues();
+        };
+        [
+            '#sw-st-fc-mode', '#sw-st-fc-preset-select',
+            '#sw-st-fc-type', '#sw-st-fc-url', '#sw-st-fc-key', '#sw-st-fc-model', '#sw-st-fc-temp',
+            '#sw-st-fc-effort', '#sw-st-fc-max-tokens', '#sw-st-fc-extra',
+        ].forEach(sel => {
+            node.querySelector(sel)?.addEventListener('change', syncFcFromDrawer);
+        });
+        node.querySelector('#sw-st-fc-key-toggle')?.addEventListener('click', () => {
+            const inp = node.querySelector('#sw-st-fc-key');
+            if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+        });
+        node.querySelector('#sw-st-fc-get-models')?.addEventListener('click', async () => {
+            syncFcFromDrawer();
+            setDrawerFcMsg('⏳ 正在拉取快通道模型列表…');
+            try {
+                const models = await assistantManager.fetchModels({ ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) });
+                const sel = node.querySelector('#sw-st-fc-model-select');
+                if (sel) {
+                    sel.innerHTML = `<option value="">⬇️ 选择快通道模型 (${models.length})</option>` + models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+                    sel.style.display = 'block';
+                    sel.onchange = () => {
+                        if (sel.value) {
+                            const mInp = node.querySelector('#sw-st-fc-model');
+                            if (mInp) mInp.value = sel.value;
+                            syncFcFromDrawer();
+                        }
+                    };
+                }
+                setDrawerFcMsg(models.length ? `✅ 已拉取 ${models.length} 个模型` : '⚠️ 接口未返回模型列表');
+            } catch (err) {
+                setDrawerFcMsg(`❌ 拉取失败：${err.message}`);
+            }
+        });
+        node.querySelector('#sw-st-fc-extra-tpl')?.addEventListener('click', () => {
+            const ta = node.querySelector('#sw-st-fc-extra');
+            if (ta) ta.value = FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE;
+            userState.fastChannelExtraPrompt = FAST_CHANNEL_EXTRA_PROMPT_TEMPLATE;
+            saveState();
+            this.syncModalFastChannelValues();
+            setDrawerFcMsg('已填入快通道附加要求示例模板。');
+        });
+        node.querySelector('#sw-st-fc-test')?.addEventListener('click', async () => {
+            syncFcFromDrawer();
+            setDrawerFcMsg('⏳ 正在测试快通道连接…');
+            const cfg = resolveFastChannelApiConfig();
+            const res = await FastChannel.testConnection(cfg);
+            setDrawerFcMsg(res.ok ? `✅ 快通道连接成功：${res.reply}` : `❌ ${res.error}`);
+        });
 
         node.querySelector('#sw-st-enable-colorizer')?.addEventListener('change', (e) => {
             userState.enableProseColorizer = e.target.checked;
@@ -258,11 +542,23 @@ export const UIManager = {
             ProseColorizer.renderAllFloors();
             OptionDock.mountOrUpdate();
         });
+        node.querySelector('#sw-st-vc-busy-effect')?.addEventListener('change', (e) => {
+            this.setVoidCoreBusyEffect(e.target.value);
+        });
+        node.querySelector('#sw-st-vc-busy-preview')?.addEventListener('click', () => {
+            OptionDock.previewBusyEffect(3200);
+            this.showToast('正在虚空核心底栏试播思考动效（3.2 秒）', 'info');
+        });
         node.querySelector('#sw-st-colorizer-mode')?.addEventListener('change', (e) => {
             userState.colorizerMode = e.target.value;
             saveState();
             const c = $id('cfg-colorizer-mode'); if (c) c.value = userState.colorizerMode;
             ProseColorizer.renderAllFloors();
+        });
+        node.querySelector('#sw-st-render-mode')?.addEventListener('change', (e) => {
+            setColorizerRenderMode(e.target.value);
+            ProseColorizer.renderAllFloors();
+            OptionDock.mountOrUpdate();
         });
         node.querySelector('#sw-st-option-card-style')?.addEventListener('change', (e) => {
             userState.optionCardStyle = e.target.value;
@@ -270,54 +566,81 @@ export const UIManager = {
             const c = $id('cfg-option-card-style'); if (c) c.value = userState.optionCardStyle;
             OptionDock.mountOrUpdate();
         });
-        const syncFcFromDrawer = () => {
-            if (!userState.fastChannelApiConfig || typeof userState.fastChannelApiConfig !== 'object') {
-                userState.fastChannelApiConfig = { ...DEFAULT_FAST_CHANNEL_API_CONFIG };
-            }
-            const modeEl = node.querySelector('#sw-st-fc-mode');
-            if (modeEl) userState.fastChannelApiMode = modeEl.value === 'dedicated' ? 'dedicated' : 'preset';
-            const dedWrap = node.querySelector('#sw-st-fc-dedicated-wrap');
-            if (dedWrap) dedWrap.style.display = userState.fastChannelApiMode === 'dedicated' ? 'block' : 'none';
-            const tEl = node.querySelector('#sw-st-fc-type');
-            if (tEl) userState.fastChannelApiConfig.apiType = tEl.value === 'native' ? 'native' : 'openai';
-            const uEl = node.querySelector('#sw-st-fc-url');
-            if (uEl) userState.fastChannelApiConfig.baseUrl = uEl.value.trim();
-            const kEl = node.querySelector('#sw-st-fc-key');
-            if (kEl) userState.fastChannelApiConfig.apiKey = kEl.value.trim();
-            const mEl = node.querySelector('#sw-st-fc-model');
-            if (mEl) userState.fastChannelApiConfig.model = mEl.value.trim();
-            const eEl = node.querySelector('#sw-st-fc-effort');
-            if (eEl) userState.fastChannelReasoningEffort = eEl.value || 'low';
-            const mtEl = node.querySelector('#sw-st-fc-max-tokens');
-            if (mtEl) {
-                userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(mtEl.value, 10) || 32768));
-                mtEl.value = String(userState.fastChannelMaxTokens);
-            }
-            const exEl = node.querySelector('#sw-st-fc-extra');
-            if (exEl) userState.fastChannelExtraPrompt = exEl.value;
+        node.querySelector('#sw-st-sync-bubble-color')?.addEventListener('change', (e) => {
+            const prefs = getColorizerPrefs();
+            userState.colorizerPrefs = { ...prefs, syncBubbleColor: e.target.checked };
             saveState();
-            this.syncModalFastChannelValues?.();
-        };
-        ['#sw-st-fc-mode', '#sw-st-fc-type', '#sw-st-fc-url', '#sw-st-fc-key', '#sw-st-fc-model', '#sw-st-fc-effort', '#sw-st-fc-max-tokens', '#sw-st-fc-extra'].forEach(sel => {
-            node.querySelector(sel)?.addEventListener('change', syncFcFromDrawer);
+            CommentRenderer.renderAllFloors();
+            OptionDock.mountOrUpdate();
+        });
+        node.querySelector('#sw-st-opt-layout')?.addEventListener('change', (e) => {
+            userState.optionDockLayout = e.target.value === 'horizontal' ? 'horizontal' : 'vertical';
+            saveState();
+            OptionDock.mountOrUpdate();
+        });
+        node.querySelector('#sw-st-opt-send-mode')?.addEventListener('change', (e) => {
+            userState.optionDockSendMode = e.target.value === 'send' ? 'send' : 'fill';
+            saveState();
+            OptionDock.mountOrUpdate();
+        });
+        node.querySelector('#sw-st-opt-pack-select')?.addEventListener('change', (e) => {
+            const packId = e.target.value;
+            if (!packId) return;
+            const pack = OPTION_PRESET_PACKS.find(p => p.id === packId);
+            if (!pack) return;
+            userState.optionSlots = pack.slots.map((s, idx) => ({
+                index: idx + 1,
+                id: `sw-opt-${idx + 1}`,
+                ...s,
+            }));
+            saveState();
+            OptionDock.mountOrUpdate();
+            this.showToast(`已套用选项倾向预设包：${pack.name}`, 'success');
+            e.target.value = '';
+        });
+        node.querySelector('#sw-st-vc-collapsed')?.addEventListener('change', (e) => {
+            userState.voidCoreCollapsed = e.target.checked;
+            userState.optionDockCollapsed = e.target.checked;
+            saveState();
+            OptionDock.mountOrUpdate();
+        });
+        node.querySelector('#sw-st-feed-acu-ai')?.addEventListener('change', (e) => {
+            userState.feedAcuSummaryToAi = e.target.checked;
+            saveState();
+            const c1 = $id('cfg-feed-acu-ai'); if (c1) c1.checked = userState.feedAcuSummaryToAi;
+            const c2 = $id('cfg-inner-feed-ai'); if (c2) c2.checked = userState.feedAcuSummaryToAi;
+        });
+        node.querySelector('#sw-st-inject-dash')?.addEventListener('change', (e) => this.syncDashboardInjection(e.target.checked));
+        node.querySelector('#sw-st-dash-style')?.addEventListener('change', (e) => {
+            userState.dashboardStyle = e.target.value;
+            saveState();
+            const cfgDash = $id('cfg-dash-style');
+            if (cfgDash) cfgDash.value = userState.dashboardStyle;
+            document.querySelectorAll('#cfg-skin-swatch-grid [data-skin-pick]').forEach(b => {
+                b.classList.toggle('is-active', b.dataset.skinPick === userState.dashboardStyle);
+            });
+            OptionDock.mountOrUpdate();
+            this.injectEmbeddedDashboard();
         });
         node.querySelector('#sw-st-fast-rerun-color')?.addEventListener('click', async () => {
             const idx = findLatestCommentableFloorId();
             if (idx < 0) { this.showToast('当前没有可渲染的 AI 楼层', 'warning'); return; }
-            await FastChannel.runForFloor(idx, { mode: 'both', force: true });
+            setDrawerFcMsg('⚡ 正在重跑最新楼渲染（着色 + 选项）…');
+            const res = await FastChannel.runForFloor(idx, { mode: 'both', force: true });
             ProseColorizer.renderFloor(idx);
             OptionDock.mountOrUpdate();
+            setDrawerFcMsg(res ? '✅ 最新楼语义着色与行动选项已刷新。' : '⚠️ 快通道未配置或跳过。');
         });
         node.querySelector('#sw-st-fast-reroll-choices')?.addEventListener('click', async () => {
             const idx = findLatestCommentableFloorId();
             if (idx < 0) { this.showToast('当前没有可生成选项的 AI 楼层', 'warning'); return; }
-            await FastChannel.runForFloor(idx, { mode: 'choices', force: true });
+            setDrawerFcMsg('🔄 正在重抽最新楼行动选项…');
+            const res = await FastChannel.runForFloor(idx, { mode: 'choices', force: true });
             OptionDock.mountOrUpdate();
+            setDrawerFcMsg(res ? '✅ 最新楼行动选项已刷新。' : '⚠️ 快通道未配置或跳过。');
         });
 
-        node.querySelector('#sw-st-seat-mode')?.addEventListener('change', (e) => {
-            this.setSeatMode(e.target.value);
-        });
+        // ==================== Section C: Bubble Layouts, Dismiss, Toolbox, Purifier & Aux ====================
         node.querySelector('#sw-st-bubble-style')?.addEventListener('change', (e) => {
             userState.bubbleStyleMode = e.target.value;
             saveState();
@@ -356,37 +679,8 @@ export const UIManager = {
             saveState();
             const c = $id('cfg-bubble-auto-sec'); if (c) c.value = String(userState.bubbleAutoDismissSeconds);
         });
-
-        const freq = node.querySelector('#sw-st-comment-freq');
-        freq?.addEventListener('input', () => {
-            userState.commentFrequency = parseInt(freq.value, 10) || 0;
-            const v = node.querySelector('#sw-st-freq-val');
-            if (v) v.textContent = `${userState.commentFrequency}%`;
-            const c = $id('cfg-freq'); if (c) c.value = userState.commentFrequency;
-            const cv = $id('cfg-freq-val'); if (cv) cv.textContent = userState.commentFrequency;
-            saveState();
-        });
-
         node.querySelector('#sw-st-toolbox-style')?.addEventListener('change', (e) => {
             this.setToolboxStyleMode(e.target.value);
-        });
-        node.querySelector('#sw-st-feed-acu-ai')?.addEventListener('change', (e) => {
-            userState.feedAcuSummaryToAi = e.target.checked;
-            saveState();
-            const c1 = $id('cfg-feed-acu-ai'); if (c1) c1.checked = userState.feedAcuSummaryToAi;
-            const c2 = $id('cfg-inner-feed-ai'); if (c2) c2.checked = userState.feedAcuSummaryToAi;
-        });
-        node.querySelector('#sw-st-inject-dash')?.addEventListener('change', (e) => this.syncDashboardInjection(e.target.checked));
-        node.querySelector('#sw-st-dash-style')?.addEventListener('change', (e) => {
-            userState.dashboardStyle = e.target.value;
-            saveState();
-            const cfgDash = $id('cfg-dash-style');
-            if (cfgDash) cfgDash.value = userState.dashboardStyle;
-            document.querySelectorAll('#cfg-skin-swatch-grid [data-skin-pick]').forEach(b => {
-                b.classList.toggle('is-active', b.dataset.skinPick === userState.dashboardStyle);
-            });
-            OptionDock.mountOrUpdate();
-            this.injectEmbeddedDashboard();
         });
 
         // Live Purifier RegEx Sandbox Tester
@@ -400,12 +694,6 @@ export const UIManager = {
             }
             const purified = purifyMessage(sample, userState);
             outEl.textContent = purified || '（净化后为空字符串）';
-        });
-
-        node.querySelector('#sw-st-dynamic-pool')?.addEventListener('change', (e) => {
-            userState.enableDynamicPool = e.target.checked;
-            saveState();
-            const c = $id('cfg-dynamic-pool'); if (c) c.checked = userState.enableDynamicPool;
         });
 
         node.querySelector('#sw-st-show-orb')?.addEventListener('change', (e) => {
@@ -438,25 +726,115 @@ export const UIManager = {
         this.syncSettingsDrawerValues();
     },
 
+    setVoidCoreBusyEffect(effect) {
+        if (!VOID_CORE_BUSY_EFFECT_META[effect]) return;
+        userState.voidCoreBusyEffect = effect;
+        saveState();
+        const cfgSel = $id('cfg-vc-busy-effect');
+        if (cfgSel) cfgSel.value = effect;
+        const stSel = $id('sw-st-vc-busy-effect');
+        if (stSel) stSel.value = effect;
+        OptionDock.mountOrUpdate();
+    },
+
     syncSettingsDrawerValues() {
         const root = $id('sigea-world-settings');
         if (!root) return;
         const ver = root.querySelector('#sw-st-version');
         if (ver) ver.textContent = `v${UpdateManager.localVersion || EXTENSION_VERSION}`;
-        const enCol = root.querySelector('#sw-st-enable-colorizer');
-        if (enCol) enCol.checked = userState.enableProseColorizer !== false;
-        const enCh = root.querySelector('#sw-st-enable-choices');
-        if (enCh) enCh.checked = userState.enableActionChoices !== false;
-        const enTh = root.querySelector('#sw-st-enable-thought-fold');
-        if (enTh) enTh.checked = Boolean(userState.enableThoughtFold);
-        const colMode = root.querySelector('#sw-st-colorizer-mode');
-        if (colMode) colMode.value = userState.colorizerMode || 'api_with_prepass';
-        const optStyle = root.querySelector('#sw-st-option-card-style');
-        if (optStyle) optStyle.value = userState.optionCardStyle || 'style_1';
-        const fcCfg = userState.fastChannelApiConfig || DEFAULT_FAST_CHANNEL_API_CONFIG;
+
+        // Section A: Channel B Companion API & presets
+        const presets = Array.isArray(userState.apiPresets) ? userState.apiPresets : [];
+        const apiPresetSel = root.querySelector('#sw-st-api-preset-select');
+        if (apiPresetSel) {
+            const curSel = apiPresetSel.value || '';
+            apiPresetSel.innerHTML = '<option value="">-- 选择已存 API 预设 --</option>'
+                + presets.map(p => `<option value="${esc(p.name)}" ${p.name === curSel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+        }
+        const cfg = { ...DEFAULT_API_CONFIG, ...(userState.apiConfig || {}) };
+        const aType = root.querySelector('#sw-st-api-type');
+        if (aType) aType.value = cfg.apiType === 'native' ? 'native' : 'openai';
+        const aUrl = root.querySelector('#sw-st-api-url');
+        if (aUrl) aUrl.value = cfg.baseUrl || '';
+        const aKey = root.querySelector('#sw-st-api-key');
+        if (aKey) aKey.value = cfg.apiKey || '';
+        const aModel = root.querySelector('#sw-st-api-model');
+        if (aModel) aModel.value = cfg.model || '';
+        const aEffort = root.querySelector('#sw-st-reasoning-effort');
+        if (aEffort) aEffort.value = userState.reasoningEffort || 'medium';
+        const aTemp = root.querySelector('#sw-st-api-temp');
+        if (aTemp) aTemp.value = String(cfg.temperature ?? 1.0);
+        const aMax = root.querySelector('#sw-st-api-max-tokens');
+        if (aMax) aMax.value = String(cfg.maxTokens ?? 63999);
+
+        // Active persona dropdown (Lilith + Sigea built-ins + custom/imported)
+        const pSel = root.querySelector('#sw-st-active-persona');
+        if (pSel) {
+            const curPid = userState.activePersona || 'meme';
+            const allP = getAllPersonas();
+            const liliths = allP.filter(p => p.source === 'lilith');
+            const sigeas = allP.filter(p => p.source === 'sigea');
+            const others = allP.filter(p => p.source !== 'lilith' && p.source !== 'sigea');
+            const optHtml = (p) => `<option value="${esc(p.id)}" ${p.id === curPid ? 'selected' : ''}>${esc(p.emoji || '')} ${esc(p.name)}${p.title ? ` · ${esc(p.title)}` : ''}</option>`;
+            pSel.innerHTML = [
+                liliths.length ? `<optgroup label="原版莉莉丝">${liliths.map(optHtml).join('')}</optgroup>` : '',
+                sigeas.length ? `<optgroup label="西吉亚内置角色">${sigeas.map(optHtml).join('')}</optgroup>` : '',
+                others.length ? `<optgroup label="自建 / 导入角色">${others.map(optHtml).join('')}</optgroup>` : '',
+            ].join('');
+            pSel.value = curPid;
+        }
+        const seat = root.querySelector('#sw-st-seat-mode');
+        if (seat) seat.value = userState.commentSeatMode || 'solo';
+        const persp = root.querySelector('#sw-st-perspective-mode');
+        if (persp) persp.value = userState.perspectiveMode || 'off_scene_link';
+        const cmode = root.querySelector('#sw-st-comment-mode');
+        if (cmode) cmode.value = userState.commentMode || 'anchor';
+        const freq = root.querySelector('#sw-st-comment-freq');
+        if (freq) freq.value = String(userState.commentFrequency ?? 100);
+        const fv = root.querySelector('#sw-st-freq-val');
+        if (fv) fv.textContent = `${userState.commentFrequency ?? 100}%`;
+        const injSt = root.querySelector('#sw-st-inject-st');
+        if (injSt) injSt.checked = userState.injectSTContext !== false;
+        const ctxLim = root.querySelector('#sw-st-ctx-limit');
+        if (ctxLim) ctxLim.value = String(userState.contextMessageLimit ?? 8);
+        const keepSub = root.querySelector('#sw-st-keep-subtext');
+        if (keepSub) keepSub.checked = userState.keepInlineSubtext !== false;
+        const kunJb = root.querySelector('#sw-st-kunlun-jb');
+        if (kunJb) kunJb.checked = userState.kunlunJailbreakEnabled !== false;
+        const autoRet = root.querySelector('#sw-st-auto-retry');
+        if (autoRet) autoRet.checked = userState.autoRetryOnRefusal === true;
+
+        const crEn = root.querySelector('#sw-st-custom-rule-enable');
+        if (crEn) crEn.checked = userState.customCompanionRuleEnabled !== false;
+        const crTxt = root.querySelector('#sw-st-custom-rule-text');
+        if (crTxt && document.activeElement !== crTxt) crTxt.value = String(userState.customCompanionRuleText || '');
+
+        const dyn = root.querySelector('#sw-st-dynamic-pool');
+        if (dyn) dyn.checked = userState.enableDynamicPool !== false;
+        const cPig = root.querySelector('#sw-st-cortex-piggyback');
+        if (cPig) cPig.checked = userState.cortexPiggybackOnComment !== false;
+        const cPre = root.querySelector('#sw-st-cortex-preset');
+        if (cPre) {
+            cPre.innerHTML = '<option value="">跟随当前伴生 API（默认）</option>'
+                + presets.map(p => `<option value="${esc(p.name)}" ${userState.cortexApiPresetName === p.name ? 'selected' : ''}>独立预设：${esc(p.name)}</option>`).join('');
+            cPre.value = userState.cortexApiPresetName || '';
+        }
+        const pCnt = root.querySelector('#sw-st-pool-count');
+        if (pCnt) pCnt.value = String(userState.dynamicPoolCount ?? 4);
+
+        // Section B: Channel A Fast Channel API & Void Core Options
+        const fcCfg = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) };
         const fcMode = userState.fastChannelApiMode === 'dedicated' ? 'dedicated' : 'preset';
         const fcModeEl = root.querySelector('#sw-st-fc-mode');
         if (fcModeEl) fcModeEl.value = fcMode;
+        const fcPreWrap = root.querySelector('#sw-st-fc-preset-wrap');
+        if (fcPreWrap) fcPreWrap.style.display = fcMode === 'preset' ? 'block' : 'none';
+        const fcPreSel = root.querySelector('#sw-st-fc-preset-select');
+        if (fcPreSel) {
+            fcPreSel.innerHTML = '<option value="">直接复用当前伴生 API 配置（默认）</option>'
+                + presets.map(p => `<option value="${esc(p.name)}" ${userState.fastChannelPresetName === p.name ? 'selected' : ''}>独立预设：${esc(p.name)}</option>`).join('');
+            fcPreSel.value = userState.fastChannelPresetName || '';
+        }
         const fcDedWrap = root.querySelector('#sw-st-fc-dedicated-wrap');
         if (fcDedWrap) fcDedWrap.style.display = fcMode === 'dedicated' ? 'block' : 'none';
         const fcType = root.querySelector('#sw-st-fc-type');
@@ -467,20 +845,52 @@ export const UIManager = {
         if (fcKey) fcKey.value = fcCfg.apiKey || '';
         const fcModel = root.querySelector('#sw-st-fc-model');
         if (fcModel) fcModel.value = fcCfg.model || '';
+        const fcTemp = root.querySelector('#sw-st-fc-temp');
+        if (fcTemp) fcTemp.value = String(fcCfg.temperature ?? 0.25);
         const fcEffort = root.querySelector('#sw-st-fc-effort');
         if (fcEffort) fcEffort.value = userState.fastChannelReasoningEffort || 'low';
         const fcMax = root.querySelector('#sw-st-fc-max-tokens');
-        if (fcMax) fcMax.value = String(userState.fastChannelMaxTokens ?? 32768);
+        if (fcMax) fcMax.value = String(userState.fastChannelMaxTokens ?? 63999);
         const fcExtra = root.querySelector('#sw-st-fc-extra');
-        if (fcExtra) fcExtra.value = userState.fastChannelExtraPrompt || '';
-        const seat = root.querySelector('#sw-st-seat-mode');
-        if (seat) seat.value = userState.commentSeatMode || 'solo';
+        if (fcExtra && document.activeElement !== fcExtra) fcExtra.value = userState.fastChannelExtraPrompt || '';
+
+        const enCol = root.querySelector('#sw-st-enable-colorizer');
+        if (enCol) enCol.checked = userState.enableProseColorizer !== false;
+        const enCh = root.querySelector('#sw-st-enable-choices');
+        if (enCh) enCh.checked = userState.enableActionChoices !== false;
+        const enTh = root.querySelector('#sw-st-enable-thought-fold');
+        if (enTh) enTh.checked = userState.enableThoughtFold !== false;
+        const vcEff = root.querySelector('#sw-st-vc-busy-effect');
+        if (vcEff) vcEff.value = VOID_CORE_BUSY_EFFECT_META[userState.voidCoreBusyEffect] ? userState.voidCoreBusyEffect : 'b2_bar_reflect';
+        const colMode = root.querySelector('#sw-st-colorizer-mode');
+        if (colMode) colMode.value = userState.colorizerMode || 'api_with_prepass';
+        const prefs = getColorizerPrefs();
+        const rMode = root.querySelector('#sw-st-render-mode');
+        if (rMode) rMode.value = prefs.renderMode || 'stroke';
+        const optStyle = root.querySelector('#sw-st-option-card-style');
+        if (optStyle) optStyle.value = userState.optionCardStyle || 'style_2';
+        const syncBub = root.querySelector('#sw-st-sync-bubble-color');
+        if (syncBub) syncBub.checked = prefs.syncBubbleColor !== false;
+        const optLay = root.querySelector('#sw-st-opt-layout');
+        if (optLay) optLay.value = userState.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
+        const optSend = root.querySelector('#sw-st-opt-send-mode');
+        if (optSend) optSend.value = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
+        const vcCol = root.querySelector('#sw-st-vc-collapsed');
+        if (vcCol) vcCol.checked = userState.voidCoreCollapsed !== false;
+        const feedAi = root.querySelector('#sw-st-feed-acu-ai');
+        if (feedAi) feedAi.checked = userState.feedAcuSummaryToAi !== false;
+        const dash = root.querySelector('#sw-st-inject-dash');
+        if (dash) dash.checked = userState.injectDashboard !== false;
+        const dStyle = root.querySelector('#sw-st-dash-style');
+        if (dStyle) dStyle.value = userState.dashboardStyle || 'modern';
+
+        // Section C: Bubble Design, Dismiss, Toolbox & Aux
         const bub = root.querySelector('#sw-st-bubble-style');
         if (bub) bub.value = userState.bubbleStyleMode || 'subtext';
         const lay = root.querySelector('#sw-st-bubble-layout');
-        if (lay) lay.value = userState.bubbleLayout || 'layout_01';
+        if (lay) lay.value = userState.bubbleLayout || 'layout_05';
         const sideSel = root.querySelector('#sw-st-bubble-av-side');
-        if (sideSel) sideSel.value = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
+        if (sideSel) sideSel.value = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'left');
         const avSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
         const avInp = root.querySelector('#sw-st-bubble-av-size');
         if (avInp) avInp.value = String(avSize);
@@ -494,24 +904,23 @@ export const UIManager = {
         if (bOut) bOut.checked = userState.bubbleDismissOnClickOutside === true;
         const bSec = root.querySelector('#sw-st-bubble-auto-sec');
         if (bSec) bSec.value = String(userState.bubbleAutoDismissSeconds ?? 8);
-        const freq = root.querySelector('#sw-st-comment-freq');
-        if (freq) freq.value = String(userState.commentFrequency ?? 30);
-        const fv = root.querySelector('#sw-st-freq-val');
-        if (fv) fv.textContent = `${userState.commentFrequency ?? 30}%`;
-        const orb = root.querySelector('#sw-st-show-orb');
-        if (orb) orb.checked = userState.hideAvatar === false;
         const tStyle = root.querySelector('#sw-st-toolbox-style');
         if (tStyle) tStyle.value = userState.toolboxStyleMode || 'auto';
-        const feedAi = root.querySelector('#sw-st-feed-acu-ai');
-        if (feedAi) feedAi.checked = userState.feedAcuSummaryToAi !== false;
-        const dash = root.querySelector('#sw-st-inject-dash');
-        if (dash) dash.checked = Boolean(userState.injectDashboard);
-        const dStyle = root.querySelector('#sw-st-dash-style');
-        if (dStyle) dStyle.value = userState.dashboardStyle || 'modern';
-        const dyn = root.querySelector('#sw-st-dynamic-pool');
-        if (dyn) dyn.checked = userState.enableDynamicPool === true;
+        const orb = root.querySelector('#sw-st-show-orb');
+        if (orb) orb.checked = userState.hideAvatar === false;
         const ent = root.querySelector('#sw-st-entity-enabled');
         if (ent) ent.checked = userState.entityEnabled === true;
+    },
+
+    syncModalCompanionApiValues() {
+        const c = { ...DEFAULT_API_CONFIG, ...(userState.apiConfig || {}) };
+        if ($id('cfg-type')) $id('cfg-type').value = c.apiType === 'native' ? 'native' : 'openai';
+        if ($id('cfg-url')) $id('cfg-url').value = c.baseUrl || '';
+        if ($id('cfg-key')) $id('cfg-key').value = c.apiKey || '';
+        if ($id('cfg-model')) $id('cfg-model').value = c.model || '';
+        if ($id('cfg-temp')) $id('cfg-temp').value = String(c.temperature ?? 1.0);
+        if ($id('cfg-max-tokens')) $id('cfg-max-tokens').value = String(c.maxTokens ?? 63999);
+        if ($id('cfg-reasoning-effort')) $id('cfg-reasoning-effort').value = userState.reasoningEffort || 'medium';
     },
 
     syncModalFastChannelValues() {
@@ -525,6 +934,7 @@ export const UIManager = {
         const preBox = $id('cfg-fc-preset-box');
         if (dedBox) dedBox.style.display = fcMode === 'dedicated' ? 'block' : 'none';
         if (preBox) preBox.style.display = fcMode === 'preset' ? 'block' : 'none';
+        if ($id('cfg-fast-preset')) $id('cfg-fast-preset').value = userState.fastChannelPresetName || '';
         if ($id('cfg-fc-api-type')) $id('cfg-fc-api-type').value = fcCfg.apiType === 'native' ? 'native' : 'openai';
         if ($id('cfg-fc-base-url')) $id('cfg-fc-base-url').value = fcCfg.baseUrl || '';
         if ($id('cfg-fc-api-key')) $id('cfg-fc-api-key').value = fcCfg.apiKey || '';
@@ -533,8 +943,11 @@ export const UIManager = {
         $id('cfg-fc-effort-seg')?.querySelectorAll('[data-fc-effort]').forEach(b => {
             b.classList.toggle('is-active', b.dataset.fcEffort === fcEffort);
         });
-        if ($id('cfg-fast-max-tokens')) $id('cfg-fast-max-tokens').value = String(userState.fastChannelMaxTokens ?? 32768);
+        if ($id('cfg-fast-max-tokens')) $id('cfg-fast-max-tokens').value = String(userState.fastChannelMaxTokens ?? 63999);
         if ($id('cfg-fast-extra-prompt')) $id('cfg-fast-extra-prompt').value = userState.fastChannelExtraPrompt || '';
+        if ($id('cfg-vc-busy-effect')) {
+            $id('cfg-vc-busy-effect').value = VOID_CORE_BUSY_EFFECT_META[userState.voidCoreBusyEffect] ? userState.voidCoreBusyEffect : 'b2_bar_reflect';
+        }
     },
 
     // ------------------------------------------------------------------ structure
@@ -816,23 +1229,24 @@ export const UIManager = {
     },
 
     buildStaticConfigHtml() {
-        const cfg = userState.apiConfig || {};
+        const cfg = { ...DEFAULT_API_CONFIG, ...(userState.apiConfig || {}) };
         const presets = PurifierPresets.getAll();
         const excl = Array.isArray(userState.exclusionTags) ? userState.exclusionTags : DEFAULT_EXCLUSION_TAGS;
         const mode = userState.commentMode || 'anchor';
-        const persp = userState.perspectiveMode || 'auto';
+        const persp = userState.perspectiveMode || 'off_scene_link';
         const bStyle = userState.bubbleStyleMode || 'subtext';
-        const bLayout = userState.bubbleLayout || 'layout_01';
+        const bLayout = userState.bubbleLayout || 'layout_05';
         const bLayoutNum = (BUBBLE_LAYOUT_PRESETS.find(l => l.id === bLayout) || BUBBLE_LAYOUT_PRESETS[0]).num;
         const bAvSize = normalizeBubbleAvatarSize(userState.bubbleAvatarSize, 36);
-        const bAvSide = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'auto');
+        const bAvSide = normalizeBubbleAvatarSide(userState.bubbleAvatarSide, 'left');
         const bAvSideShort = BUBBLE_AVATAR_SIDE_META[bAvSide]?.short || '默认方位';
-        const rEffort = userState.reasoningEffort || 'auto';
+        const rEffort = userState.reasoningEffort || 'medium';
         const dStyle = userState.dashboardStyle || 'modern';
         const fcMode = userState.fastChannelApiMode === 'dedicated' ? 'dedicated' : 'preset';
         const fcCfg = { ...DEFAULT_FAST_CHANNEL_API_CONFIG, ...(userState.fastChannelApiConfig || {}) };
         const fcEffort = userState.fastChannelReasoningEffort || 'low';
-        const optCardStyle = userState.optionCardStyle || 'style_1';
+        const optCardStyle = userState.optionCardStyle || 'style_2';
+        const vcBusyEffect = VOID_CORE_BUSY_EFFECT_META[userState.voidCoreBusyEffect] ? userState.voidCoreBusyEffect : 'b2_bar_reflect';
         return `
             <div class="cfg-group">
                 <label style="color:#38bdf8; font-weight:bold;">⚡ 场内快通道（着色 & 选项）独立 API 配置</label>
@@ -848,8 +1262,8 @@ export const UIManager = {
                     启用场内极简行动选项底栏（虚空核心底栏）
                 </label>
                 <label style="display:flex; align-items:center; font-size:12px; color:#f9a8d4; margin-bottom:6px;">
-                    <input type="checkbox" id="cfg-enable-thought-fold" ${userState.enableThoughtFold === true ? 'checked' : ''} style="width:auto; margin-right:5px;">
-                    🎭 启用角色表里心声点击展开渲染（默认关闭）
+                    <input type="checkbox" id="cfg-enable-thought-fold" ${userState.enableThoughtFold !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    🎭 启用角色表里心声点击展开渲染
                 </label>
                 <div style="margin-bottom:6px;">
                     <label style="font-size:11px; color:#cbd5e1;">着色运行模式:</label>
@@ -862,6 +1276,15 @@ export const UIManager = {
                     <select id="cfg-option-card-style">
                         ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v]) => `<option value="${k}" ${optCardStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
                     </select>
+                </div>
+                <div style="margin-bottom:6px;">
+                    <label style="font-size:11px; color:#cbd5e1;">🧠 虚空核心思考动效与倒影方案:</label>
+                    <div class="sw-row">
+                        <select id="cfg-vc-busy-effect" style="flex:1; min-width:0;">
+                            ${Object.entries(VOID_CORE_BUSY_EFFECT_META).map(([k, v]) => `<option value="${k}" ${vcBusyEffect === k ? 'selected' : ''}>${esc(v.short)}</option>`).join('')}
+                        </select>
+                        <button type="button" id="cfg-vc-busy-preview" class="tool-btn" style="width:auto; padding:0 8px; font-size:10.5px; border-color:#38bdf8; color:#bae6fd; white-space:nowrap;">▶ 预览</button>
+                    </div>
                 </div>
 
                 <div style="border-top:1px dashed rgba(56,189,248,0.28); margin:8px 0 6px; padding-top:6px;">
@@ -890,7 +1313,7 @@ export const UIManager = {
                     </div>
                     <div style="margin-bottom:5px;">
                         <label style="font-size:11px; color:#cbd5e1;">独立 Base URL:</label>
-                        <input type="text" id="cfg-fc-base-url" value="${esc(fcCfg.baseUrl)}" placeholder="https://gcli.ggchan.dev/v1">
+                        <input type="text" id="cfg-fc-base-url" value="${esc(fcCfg.baseUrl)}" placeholder="https://api.example.com/v1">
                     </div>
                     <div style="margin-bottom:5px;">
                         <label style="font-size:11px; color:#cbd5e1;">独立 API Key:</label>
@@ -902,7 +1325,7 @@ export const UIManager = {
                     <div style="margin-bottom:5px;">
                         <label style="font-size:11px; color:#cbd5e1;">独立模型名称:</label>
                         <div class="sw-row">
-                            <input type="text" id="cfg-fc-model" value="${esc(fcCfg.model)}" placeholder="pg-gemini-helium" style="flex:1;">
+                            <input type="text" id="cfg-fc-model" value="${esc(fcCfg.model)}" placeholder="gemini-2.5-flash" style="flex:1;">
                             <button type="button" id="cfg-fc-get-models" class="tool-btn" style="width:auto; padding:0 8px; font-size:10.5px; border-color:#38bdf8; color:#bae6fd;">🔄 拉取模型</button>
                         </div>
                         <select id="cfg-fc-model-select" style="display:none; margin-top:4px;"></select>
@@ -926,7 +1349,7 @@ export const UIManager = {
                 </div>
                 <div class="sw-row" style="margin-bottom:6px;">
                     <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">快通道 MaxTokens:</span>
-                    <input type="number" id="cfg-fast-max-tokens" min="4096" max="65536" step="1024" value="${userState.fastChannelMaxTokens ?? 32768}" style="max-width:110px;">
+                    <input type="number" id="cfg-fast-max-tokens" min="4096" max="65536" step="1024" value="${userState.fastChannelMaxTokens ?? 63999}" style="max-width:110px;">
                 </div>
                 <div style="margin-bottom:6px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
@@ -1198,16 +1621,16 @@ export const UIManager = {
                 <select id="cfg-model-select" style="display:none; margin-top:5px;"></select>
                 <div class="sw-row">
                     <span style="font-size:10px; color:#888;">温度</span><input type="number" id="cfg-temp" step="0.1" min="0" max="2" value="${cfg.temperature ?? 1.0}">
-                    <span style="font-size:10px; color:#888;">MaxTokens</span><input type="number" id="cfg-max-tokens" step="256" min="256" max="32768" value="${cfg.maxTokens ?? 4096}">
+                    <span style="font-size:10px; color:#888;">MaxTokens</span><input type="number" id="cfg-max-tokens" step="256" min="256" max="65536" value="${cfg.maxTokens ?? 63999}">
                 </div>
             </div>
-            <div class="cfg-group"><label>独立密钥 (API Key)</label><input type="password" id="cfg-key" value="${esc(cfg.apiKey || '')}"></div>
-            <div class="cfg-group"><label>接口地址 (Endpoint)</label><input type="text" id="cfg-url" value="${esc(cfg.baseUrl || 'https://generativelanguage.googleapis.com')}"></div>
+            <div class="cfg-group"><label>独立密钥 (API Key)</label><input type="password" id="cfg-key" value="${esc(cfg.apiKey || '')}" placeholder="sk-..."></div>
+            <div class="cfg-group"><label>接口地址 (Endpoint)</label><input type="text" id="cfg-url" value="${esc(cfg.baseUrl || '')}" placeholder="https://api.example.com/v1"></div>
             <div class="cfg-group">
                 <label>连接协议</label>
                 <select id="cfg-type">
-                    <option value="native" ${cfg.apiType !== 'openai' ? 'selected' : ''}>Google Native</option>
-                    <option value="openai" ${cfg.apiType === 'openai' ? 'selected' : ''}>OpenAI/Proxy</option>
+                    <option value="openai" ${cfg.apiType !== 'native' ? 'selected' : ''}>OpenAI/Proxy</option>
+                    <option value="native" ${cfg.apiType === 'native' ? 'selected' : ''}>Google Native</option>
                 </select>
             </div>
 
@@ -1359,6 +1782,7 @@ export const UIManager = {
         this.updateUI();
         this.renderPersonaSourceGroup();
         this.syncTheaterBar();
+        this.syncSettingsDrawerValues();
         this.showToast(`已切换伴生角色：${target.name}`, 'info');
     },
 
@@ -1529,11 +1953,15 @@ export const UIManager = {
         const txt = String(userState.customCompanionRuleText || '');
         const cb1 = $id('sw-custom-rule-enable'); if (cb1) cb1.checked = en;
         const cb2 = $id('cfg-custom-rule-enable'); if (cb2) cb2.checked = en;
+        const cb3 = $id('sw-st-custom-rule-enable'); if (cb3) cb3.checked = en;
         if (skipElId !== 'sw-theater-slot-c') {
             const ta1 = $id('sw-theater-slot-c'); if (ta1) ta1.value = txt;
         }
         if (skipElId !== 'cfg-custom-rule-text') {
             const ta2 = $id('cfg-custom-rule-text'); if (ta2) ta2.value = txt;
+        }
+        if (skipElId !== 'sw-st-custom-rule-text') {
+            const ta3 = $id('sw-st-custom-rule-text'); if (ta3) ta3.value = txt;
         }
     },
 
@@ -1893,6 +2321,7 @@ export const UIManager = {
         this.renderSeatBar();
         this.syncTheaterBar();
         this.renderPersonaSourceGroup();
+        this.syncSettingsDrawerValues();
         if (userState.entityEnabled === true) EntityManager.updateWorldbook().catch(() => {});
     },
 
@@ -2510,6 +2939,13 @@ export const UIManager = {
             this.syncSettingsDrawerValues();
             OptionDock.mountOrUpdate();
         });
+        on('cfg-vc-busy-effect', 'change', (e) => {
+            this.setVoidCoreBusyEffect(e.target.value);
+        });
+        on('cfg-vc-busy-preview', 'click', () => {
+            OptionDock.previewBusyEffect(3200);
+            this.showToast('正在虚空核心底栏试播思考动效（3.2 秒）', 'info');
+        });
 
         const setFcMsg = (msg) => {
             const el = $id('cfg-fc-status-msg');
@@ -2551,6 +2987,7 @@ export const UIManager = {
         on('cfg-fast-preset', 'change', (e) => {
             userState.fastChannelPresetName = e.target.value || '';
             saveState();
+            this.syncSettingsDrawerValues();
         });
         ['cfg-fc-api-type', 'cfg-fc-base-url', 'cfg-fc-api-key', 'cfg-fc-model', 'cfg-fc-temp'].forEach(id => {
             on(id, 'change', persistDedicatedFcApi);
@@ -2604,7 +3041,7 @@ export const UIManager = {
         });
 
         on('cfg-fast-max-tokens', 'change', (e) => {
-            userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(e.target.value, 10) || 32768));
+            userState.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(e.target.value, 10) || 63999));
             e.target.value = String(userState.fastChannelMaxTokens);
             saveState();
             this.syncSettingsDrawerValues();
@@ -2640,8 +3077,8 @@ export const UIManager = {
             setFcMsg(res ? '✅ 最新楼行动选项已刷新。' : '⚠️ 快通道未配置或跳过。');
         });
 
-        on('cfg-inject-st', 'change', (e) => { userState.injectSTContext = e.target.checked; saveState(); });
-        on('cfg-ctx-limit', 'change', (e) => { userState.contextMessageLimit = Math.max(2, Math.min(20, parseInt(e.target.value, 10) || 8)); saveState(); });
+        on('cfg-inject-st', 'change', (e) => { userState.injectSTContext = e.target.checked; saveState(); this.syncSettingsDrawerValues(); });
+        on('cfg-ctx-limit', 'change', (e) => { userState.contextMessageLimit = Math.max(2, Math.min(20, parseInt(e.target.value, 10) || 8)); saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-freq', 'input', (e) => {
             userState.commentFrequency = parseInt(e.target.value, 10) || 0;
             const v = $id('cfg-freq-val'); if (v) v.textContent = userState.commentFrequency;
@@ -2692,7 +3129,7 @@ export const UIManager = {
                 this.renderBubbleLayoutGallery();
             }
         });
-        on('cfg-comment-mode', 'change', (e) => { userState.commentMode = e.target.value; saveState(); });
+        on('cfg-comment-mode', 'change', (e) => { userState.commentMode = e.target.value; saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-toolbox-style', 'change', (e) => { this.setToolboxStyleMode(e.target.value); });
         on('cfg-stat-mode', 'change', (e) => { userState.lilithStatMode = e.target.value; saveState(); this.updateUI(); });
         on('cfg-fav-slider', 'input', (e) => { this.applyManualStats({ favorability: parseInt(e.target.value, 10) }); });
@@ -2733,7 +3170,7 @@ export const UIManager = {
             armConfirm(e.currentTarget, '再点', () => { PurifierPresets.deleteCustomPreset(id); this.refreshStaticConfig(); });
         });
         on('cfg-kunlun-enable', 'change', (e) => { userState.kunlunPipeline = e.target.checked; saveState(); });
-        on('cfg-subtext-enable', 'change', (e) => { userState.keepInlineSubtext = e.target.checked; saveState(); });
+        on('cfg-subtext-enable', 'change', (e) => { userState.keepInlineSubtext = e.target.checked; saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-extract-enable', 'change', (e) => { userState.extractionEnabled = e.target.checked; saveState(); });
         on('cfg-repl-enable', 'change', (e) => { userState.textReplacementEnabled = e.target.checked; saveState(); });
         on('cfg-extract-regex', 'change', (e) => { userState.extractionRegex = e.target.value; saveState(); });
@@ -2750,7 +3187,7 @@ export const UIManager = {
         on('cfg-preview-refresh', 'click', () => this.renderContextPreview());
 
         // Kunlun 1.2r toggles + Refusal Retry + Custom Companion Rules (bidirectional sync with Slot C)
-        on('cfg-kunlun-jb', 'change', (e) => { userState.kunlunJailbreakEnabled = e.target.checked; saveState(); });
+        on('cfg-kunlun-jb', 'change', (e) => { userState.kunlunJailbreakEnabled = e.target.checked; saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-sync-kunlun-preset', 'change', (e) => { userState.syncTavernKunlunPreset = e.target.checked; saveState(); });
         on('cfg-sync-user-persona-cfg', 'change', (e) => {
             userState.syncUserPersona = e.target.checked;
@@ -2761,9 +3198,10 @@ export const UIManager = {
         on('cfg-auto-retry-refusal', 'change', (e) => {
             userState.autoRetryOnRefusal = e.target.checked;
             saveState();
+            this.syncSettingsDrawerValues();
         });
-        on('cfg-reasoning-effort', 'change', (e) => { userState.reasoningEffort = e.target.value; saveState(); });
-        on('cfg-perspective-mode', 'change', (e) => { userState.perspectiveMode = e.target.value; saveState(); });
+        on('cfg-reasoning-effort', 'change', (e) => { userState.reasoningEffort = e.target.value; saveState(); this.syncSettingsDrawerValues(); });
+        on('cfg-perspective-mode', 'change', (e) => { userState.perspectiveMode = e.target.value; saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-custom-rule-enable', 'change', (e) => {
             this.setCustomCompanionRule({ enabled: e.target.checked });
         });
@@ -2793,10 +3231,12 @@ export const UIManager = {
         on('cfg-cortex-piggyback', 'change', (e) => {
             userState.cortexPiggybackOnComment = e.target.checked;
             saveState();
+            this.syncSettingsDrawerValues();
         });
         on('cfg-cortex-api-preset', 'change', (e) => {
             userState.cortexApiPresetName = e.target.value || '';
             saveState();
+            this.syncSettingsDrawerValues();
         });
         on('cfg-pool-interval', 'input', (e) => {
             userState.dynamicPoolInterval = Math.max(10, Math.min(60, parseInt(e.target.value, 10) || 20));
@@ -2804,9 +3244,10 @@ export const UIManager = {
             saveState();
         });
         on('cfg-pool-count', 'change', (e) => {
-            userState.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 6));
+            userState.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 4));
             e.target.value = userState.dynamicPoolCount;
             saveState();
+            this.syncSettingsDrawerValues();
         });
         on('cfg-cortex-run', 'click', async () => {
             this.setCfgMsg('⏳ 正在重构大脑皮层碎碎念…');
@@ -2825,16 +3266,17 @@ export const UIManager = {
 
         // API
         const readApi = () => ({
-            apiType: $id('cfg-type')?.value || 'native',
+            apiType: $id('cfg-type')?.value === 'native' ? 'native' : 'openai',
             baseUrl: ($id('cfg-url')?.value || '').trim(),
             apiKey: ($id('cfg-key')?.value || '').trim(),
             model: ($id('cfg-model')?.value || '').trim(),
-            temperature: parseFloat($id('cfg-temp')?.value) || 1.0,
-            maxTokens: parseInt($id('cfg-max-tokens')?.value, 10) || 4096,
+            temperature: Number.isFinite(parseFloat($id('cfg-temp')?.value)) ? parseFloat($id('cfg-temp')?.value) : 1.0,
+            maxTokens: Math.max(256, Math.min(65536, parseInt($id('cfg-max-tokens')?.value, 10) || 63999)),
         });
         on('cfg-save', 'click', () => {
             userState.apiConfig = readApi();
             saveState();
+            this.syncSettingsDrawerValues();
             this.setCfgMsg('配置已保存。');
         });
         on('cfg-test', 'click', async () => {
@@ -2861,12 +3303,13 @@ export const UIManager = {
             if (!e.target.value) return;
             assistantManager.loadApiPreset(e.target.value);
             const c = userState.apiConfig || {};
-            if ($id('cfg-type')) $id('cfg-type').value = c.apiType || 'native';
+            if ($id('cfg-type')) $id('cfg-type').value = c.apiType === 'native' ? 'native' : 'openai';
             if ($id('cfg-url')) $id('cfg-url').value = c.baseUrl || '';
             if ($id('cfg-key')) $id('cfg-key').value = c.apiKey || '';
             if ($id('cfg-model')) $id('cfg-model').value = c.model || '';
             if ($id('cfg-temp')) $id('cfg-temp').value = c.temperature ?? 1.0;
-            if ($id('cfg-max-tokens')) $id('cfg-max-tokens').value = c.maxTokens ?? 4096;
+            if ($id('cfg-max-tokens')) $id('cfg-max-tokens').value = c.maxTokens ?? 63999;
+            this.syncSettingsDrawerValues();
             this.showBubble(`已加载 API 预设: ${e.target.value}`, 'var(--l-gold)');
         });
         on('cfg-preset-save', 'click', () => {
@@ -2874,12 +3317,13 @@ export const UIManager = {
             if (!name) { this.showBubble('请输入预设名称', '#ff0055'); return; }
             assistantManager.saveApiPreset(name, readApi());
             this.refreshStaticConfig();
+            this.syncSettingsDrawerValues();
             this.showBubble(`预设 ${name} 已保存`, 'var(--l-gold)');
         });
         on('cfg-preset-delete', 'click', (e) => {
             const name = $id('cfg-preset-select')?.value;
             if (!name) return;
-            armConfirm(e.currentTarget, '再点', () => { assistantManager.deleteApiPreset(name); this.refreshStaticConfig(); });
+            armConfirm(e.currentTarget, '再点', () => { assistantManager.deleteApiPreset(name); this.refreshStaticConfig(); this.syncSettingsDrawerValues(); });
         });
 
         // Appearance

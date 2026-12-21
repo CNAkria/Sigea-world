@@ -269,12 +269,12 @@ export function validateState() {
     }
     g.bubbleAvatarSize = normalizeBubbleAvatarSize(g.bubbleAvatarSize, 36);
     g.bubbleAvatarAutoScale = Boolean(g.bubbleAvatarAutoScale);
-    g.bubbleAvatarSide = normalizeBubbleAvatarSide(g.bubbleAvatarSide, 'auto');
+    g.bubbleAvatarSide = normalizeBubbleAvatarSide(g.bubbleAvatarSide, 'left');
     if (!BUBBLE_LAYOUT_IDS.has(g.bubbleLayout)) {
-        g.bubbleLayout = 'layout_01';
+        g.bubbleLayout = 'layout_05';
     }
     if (!['auto', 'low', 'medium', 'high', 'none'].includes(g.reasoningEffort)) {
-        g.reasoningEffort = 'auto';
+        g.reasoningEffort = 'medium';
     }
     if (!['auto', 'lilith_orig', 'narrative'].includes(g.toolboxStyleMode)) {
         g.toolboxStyleMode = 'auto';
@@ -284,12 +284,15 @@ export function validateState() {
     g.entityAllowMainQuestTags = Boolean(g.entityAllowMainQuestTags);
     g.dashboardStyle = normalizeDashboardStyle(g.dashboardStyle);
 
-    // v4.0.0 ~ v4.2.0 Fast Channel, Void Core Dock, Thought Fold, Option Styles, Cortex Piggyback & Bubble Controls
+    // v4.0.0 ~ v4.3.0 Fast Channel, Void Core Dock, B2-A/B2-B Busy Effects, Thought Fold, Option Styles, Cortex Piggyback & Bubble Controls
     g.enableProseColorizer = g.enableProseColorizer !== false;
     g.enableActionChoices = g.enableActionChoices !== false;
     g.enableThoughtFold = Boolean(g.enableThoughtFold);
     if (!['style_1', 'style_2', 'style_3', 'style_4'].includes(g.optionCardStyle)) {
-        g.optionCardStyle = 'style_1';
+        g.optionCardStyle = 'style_2';
+    }
+    if (!['b2_bar_reflect', 'b2_brain_reflect'].includes(g.voidCoreBusyEffect)) {
+        g.voidCoreBusyEffect = 'b2_bar_reflect';
     }
     g.forceOverrideLegacyRenderer = Boolean(g.forceOverrideLegacyRenderer);
     if (!['api_with_prepass', 'api_only', 'local_only'].includes(g.colorizerMode)) {
@@ -317,7 +320,7 @@ export function validateState() {
     } else {
         g.fastChannelReasoningEffort = String(g.fastChannelReasoningEffort).toLowerCase();
     }
-    g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 32768));
+    g.fastChannelMaxTokens = Math.max(4096, Math.min(65536, parseInt(g.fastChannelMaxTokens, 10) || 63999));
     g.fastChannelExtraPrompt = typeof g.fastChannelExtraPrompt === 'string' ? g.fastChannelExtraPrompt : '';
     if (Array.isArray(g.optionSlots) && g.optionSlots.length > 20) {
         g.optionSlots = g.optionSlots.slice(0, 20);
@@ -333,7 +336,7 @@ export function validateState() {
     g.autoRetryOnRefusal = Boolean(g.autoRetryOnRefusal);
     g.cortexPiggybackOnComment = g.cortexPiggybackOnComment !== false;
     g.cortexApiPresetName = typeof g.cortexApiPresetName === 'string' ? g.cortexApiPresetName : '';
-    g.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(g.dynamicPoolCount, 10) || 6));
+    g.dynamicPoolCount = Math.max(1, Math.min(50, parseInt(g.dynamicPoolCount, 10) || 4));
     g.customCompanionRuleEnabled = g.customCompanionRuleEnabled !== false;
     g.customCompanionRuleText = typeof g.customCompanionRuleText === 'string' ? g.customCompanionRuleText : '';
     g.bubbleDismissOnClickSelf = g.bubbleDismissOnClickSelf !== false;

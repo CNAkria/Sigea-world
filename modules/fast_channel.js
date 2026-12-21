@@ -285,15 +285,18 @@ export function resolveFastChannelApiConfig() {
         }
     }
 
-    const configuredMax = parseInt(userState.fastChannelMaxTokens, 10) || parseInt(baseCfg.maxTokens, 10) || 32768;
+    const configuredMax = parseInt(userState.fastChannelMaxTokens, 10) || parseInt(baseCfg.maxTokens, 10) || 63999;
     const effortRaw = String(userState.fastChannelReasoningEffort || 'low').trim().toLowerCase();
     const validEfforts = new Set(['none', 'minimal', 'low', 'medium', 'high']);
     const effortPref = validEfforts.has(effortRaw) ? effortRaw : 'low';
+    const resolvedApiType = baseCfg.apiType === 'native' ? 'native' : 'openai';
+    const rawBaseUrl = String(baseCfg.baseUrl || '').trim();
+    const resolvedBaseUrl = rawBaseUrl || (resolvedApiType === 'native' ? 'https://generativelanguage.googleapis.com' : '');
 
     return {
         apiMode,
-        apiType: baseCfg.apiType === 'openai' ? 'openai' : 'native',
-        baseUrl: String(baseCfg.baseUrl || '').trim(),
+        apiType: resolvedApiType,
+        baseUrl: resolvedBaseUrl,
         apiKey: String(baseCfg.apiKey || '').trim(),
         model: String(baseCfg.model || '').trim(),
         temperature,
@@ -388,7 +391,7 @@ ${taskSections.join('\n\n')}${extraPromptSection}
 
     if (apiConfig.apiType === 'openai') {
         const body = {
-            model: apiConfig.model || 'pg-gemini-helium',
+            model: apiConfig.model || 'gemini-2.5-flash',
             messages: [
                 { role: 'system', content: systemText },
                 { role: 'user', content: userTurn1 },
@@ -429,7 +432,8 @@ ${taskSections.join('\n\n')}${extraPromptSection}
 
 async function sendFastChannelHttp(apiConfig, payloadMeta, { allowReasoningRetry = true, allowSafetyRetry = true } = {}) {
     const apiKey = String(apiConfig.apiKey || '').trim();
-    const baseUrl = String(apiConfig.baseUrl || '').trim().replace(/\/+$/, '');
+    const rawBaseUrl = String(apiConfig.baseUrl || '').trim().replace(/\/+$/, '');
+    const baseUrl = rawBaseUrl || (payloadMeta.apiType === 'native' ? 'https://generativelanguage.googleapis.com' : '');
     const model = String(apiConfig.model || '').trim();
     if (!apiKey || !baseUrl || !model) {
         throw new Error('快通道 API 未配置完整（请先配置独立 API Key / Base URL / 模型）');

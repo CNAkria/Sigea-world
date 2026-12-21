@@ -216,12 +216,12 @@ export const assistantManager = {
 
     getApiConfig() {
         return userState.apiConfig || {
-            apiType: 'native',
-            baseUrl: 'https://generativelanguage.googleapis.com',
+            apiType: 'openai',
+            baseUrl: '',
             apiKey: '',
-            model: 'gemini-2.5-flash',
+            model: '',
             temperature: 1.0,
-            maxTokens: 4096,
+            maxTokens: 63999,
         };
     },
 
@@ -311,7 +311,9 @@ export const assistantManager = {
             throw new Error('请先在「设置」页填写独立的 API Key');
         }
 
-        const baseUrl = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
+        const effType = payloadMeta.apiType === 'openai' ? 'openai' : (cfg.apiType === 'native' ? 'native' : 'openai');
+        const rawBaseUrl = String(cfg.baseUrl || '').trim();
+        const baseUrl = (rawBaseUrl || (effType === 'native' ? 'https://generativelanguage.googleapis.com' : '')).replace(/\/+$/, '');
         if (!baseUrl) {
             throw new Error('请先在「设置」页填写有效的 Base URL');
         }
@@ -450,7 +452,8 @@ export const assistantManager = {
     async fetchModels(cfgOverride = null) {
         const cfg = { ...this.getApiConfig(), ...(cfgOverride || {}) };
         const apiKey = String(cfg.apiKey || '').trim();
-        const baseUrl = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
+        const rawBaseUrl = String(cfg.baseUrl || '').trim();
+        const baseUrl = (rawBaseUrl || (cfg.apiType === 'native' ? 'https://generativelanguage.googleapis.com' : '')).replace(/\/+$/, '');
         if (!apiKey) throw new Error('请先填写 API Key');
         if (!baseUrl) throw new Error('请先填写 Base URL');
 

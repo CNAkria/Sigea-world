@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.2.3",
-  "description": "Sigea world v4.2.3 — 零掉帧渲染优化(去展开backdrop-filter/外框倒影/空闲无限动画)、1:1原版去色/上色倒影大脑状态机、大号三层RGB VOID CORE、Emoji+文字无数字胶囊与无数据库自动隐藏、紧贴消息框底边",
+  "version": "4.3.0",
+  "description": "Sigea world v4.3.0 — 虚空核心双思考动效自选(B2-A整条上浮水平倒影 / B2-B大脑固定水平轴局部倒影 + 左→右顶边流光 + 原版四拍摇动与红青色散)、Luker扩展设置页双通道完整API与核心选项双向同步、实机偏好默认值对齐与零私人API内置",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

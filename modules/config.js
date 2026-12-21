@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.2.3 core constants, Void Core dock, Fast Channel colorizer, companion override & cortex defaults
+// modules/config.js — Sigea world v4.3.0 core constants, Void Core B2-A/B2-B busy effects, Fast Channel colorizer, companion override & user defaults
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.2.3';
+export const EXTENSION_VERSION = '4.3.0';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -163,11 +163,22 @@ export const COLORIZER_MODE_META = {
 };
 
 export const OPTION_CARD_STYLE_META = {
-    style_1: { label: '样式 1 · 霓虹左色带渐变底（默认）', short: '样式 1 · 霓虹渐变' },
-    style_2: { label: '样式 2 · 白字彩边辉光底', short: '样式 2 · 白字辉光' },
+    style_1: { label: '样式 1 · 霓虹左色带渐变底', short: '样式 1 · 霓虹渐变' },
+    style_2: { label: '样式 2 · 白字彩边辉光底（默认）', short: '样式 2 · 白字辉光' },
     style_3: { label: '样式 3 · 染色倾向短签琉璃底', short: '样式 3 · 倾向短签' },
     style_4: { label: '样式 4 · 紧凑双线战术刻度底', short: '样式 4 · 双线刻度' },
 };
+
+export const VOID_CORE_BUSY_EFFECT_META = Object.freeze({
+    b2_bar_reflect: {
+        label: '方案一 · 整条上浮水平镜面倒影 + 顶边流光 (B2-A · 默认)',
+        short: '方案一：整条水平倒影 (B2-A)',
+    },
+    b2_brain_reflect: {
+        label: '方案二 · 仅大脑固定水平轴局部倒影 + 顶边流光 (B2-B)',
+        short: '方案二：大脑局部倒影 (B2-B)',
+    },
+});
 
 export const FAST_CHANNEL_REASONING_EFFORT_META = {
     none:    { label: '关闭 / 不发送 (none)' },
@@ -485,7 +496,7 @@ export const BUILTIN_PURIFIER_PRESETS = [
         name: 'Sigea · 昆仑 IDE 专属正文净水器',
         builtin: true,
         kunlunPipeline: true,
-        keepInlineSubtext: false,
+        keepInlineSubtext: true,
         exclusionTags: [...DEFAULT_EXCLUSION_TAGS],
         extractionEnabled: false,
         extractionRegex: '',
@@ -509,12 +520,12 @@ export const BUILTIN_PURIFIER_PRESETS = [
 ];
 
 export const DEFAULT_API_CONFIG = {
-    apiType: 'native',
-    baseUrl: 'https://generativelanguage.googleapis.com',
+    apiType: 'openai',
+    baseUrl: '',
     apiKey: '',
-    model: 'gemini-2.5-flash',
+    model: '',
     temperature: 1.0,
-    maxTokens: 4096,
+    maxTokens: 63999,
 };
 
 export const DEFAULT_PERSONA_STATE = {
@@ -532,34 +543,34 @@ export const DEFAULT_PERSONA_STATE = {
 
 export const DEFAULT_GLOBAL_STATE = {
     schemaVersion: SCHEMA_VERSION,
-    activePersona: 'sigea_ivere',
+    activePersona: 'meme',
     personaSource: 'builtin', // 'builtin' | 'worldbook_entry' | 'character_card' | 'main_persona' | 'custom'
-    builtinPersonaId: 'sigea_ivere',
+    builtinPersonaId: 'meme',
     customPersonaId: '',
     wbSource: { bookName: '', uids: [], displayName: '' },
     cardSource: { avatar: '__current__', includeBook: true },
     mainSource: { key: '__active__' },
     isInnerWorld: false,
     panelWidth: 360,
-    panelHeight: 540,
+    panelHeight: 520,
     autoLockTimeout: 0,
     lockPasswordEnabled: false,
     lockPassword: '',
     regexPresets: [],
-    // Seat & Squad Controls (v2.0.0)
+    // Seat & Squad Controls
     commentSeatMode: 'solo', // 'solo' | 'squad' | 'follow_scene' | 'random_pool'
     squadPersonaIds: [],
     randomPersonaPool: [],
     favoritePersonaIds: [],
     favoritesInitialized: false,
     recentPersonaIds: [],
-    perspectiveMode: 'auto', // 'auto' | 'off_scene_link' | 'in_scene_os'
+    perspectiveMode: 'off_scene_link', // 'auto' | 'off_scene_link' | 'in_scene_os'
     bubbleStyleMode: 'subtext', // 'subtext' | 'pure' | 'lilith_full'
     bubbleAvatarSize: 36,       // 0 ~ 84 px (0 hides bubble avatar completely)
-    bubbleAvatarAutoScale: false,
-    bubbleAvatarSide: 'auto',   // 'auto' | 'left' | 'right'
-    bubbleLayout: 'layout_01',  // 'layout_01' ~ 'layout_20'
-    // Dual-Slot Theater State & Cognitive Filter (v2.0.0)
+    bubbleAvatarAutoScale: true,
+    bubbleAvatarSide: 'left',   // 'auto' | 'left' | 'right'
+    bubbleLayout: 'layout_05',  // 'layout_01' ~ 'layout_20'
+    // Dual-Slot Theater State & Cognitive Filter
     syncUserPersona: true,
     globalTheaterState: '',
     globalPerspectiveFilter: '',
@@ -567,17 +578,17 @@ export const DEFAULT_GLOBAL_STATE = {
     theaterExpanded: false,
     // Appearance & Controls
     hideAvatar: true,      // Default OFF — clean Luker topbar / PC sidebar entry
-    avatarSize: 80,
+    avatarSize: 300,
     posLeft: null,
     posTop: null,
-    commentFrequency: 30,
+    commentFrequency: 100,
     commentMode: 'anchor', // 'anchor' | 'bottom' | 'top'
     autoSend: false,
     syncFatePointsVar: false,
     injectSTContext: true,
     contextMessageLimit: 8,
     feedAcuSummaryToAi: true,
-    injectDashboard: false,
+    injectDashboard: true,
     dashboardStyle: 'modern', // 'modern' | 'parchment' | 'ink' | 'terminal' | 'industrial' | 'scifi' | 'minimal'
     checkConsistency: true,
     lilithStatMode: 'auto', // 'auto' (Lilith on, Sigea off) | 'on' | 'off'
@@ -593,7 +604,7 @@ export const DEFAULT_GLOBAL_STATE = {
     // Purifier
     purifierPresetId: 'sigea_kunlun_default',
     kunlunPipeline: true,
-    keepInlineSubtext: false,
+    keepInlineSubtext: true,
     exclusionTags: [...DEFAULT_EXCLUSION_TAGS],
     extractionEnabled: false,
     extractionRegex: '',
@@ -604,55 +615,56 @@ export const DEFAULT_GLOBAL_STATE = {
     // Kunlun 1.2r cognitive isolation sandbox & adaptive reasoning effort
     kunlunJailbreakEnabled: true,
     syncTavernKunlunPreset: true,
-    reasoningEffort: 'auto', // 'auto' | 'low' | 'medium' | 'high' | 'none'
+    reasoningEffort: 'medium', // 'auto' | 'low' | 'medium' | 'high' | 'none'
     skipVerboseThinking: true,
     customJailbreakAddendum: '',
-    // v4.1.0 Free-form Companion Output Rules (auto IDE/Override wrapped)
+    // Free-form Companion Output Rules (auto IDE/Override wrapped)
     customCompanionRuleEnabled: true,
     customCompanionRuleText: '',
-    // v4.1.0 Refusal retry guard (default OFF so each floor fires strictly 1 request)
+    // Refusal retry guard (default OFF so each floor fires strictly 1 request)
     autoRetryOnRefusal: false,
-    // Unobtrusive Dynamic Cortex Pool (default OFF; zero background idle API calls; piggybacks on floor comments)
-    enableDynamicPool: false,
+    // Unobtrusive Dynamic Cortex Pool (zero background idle API calls; piggybacks on floor comments)
+    enableDynamicPool: true,
     cortexPiggybackOnComment: true,
     cortexApiPresetName: '',
     dynamicPoolInterval: 20,
-    dynamicPoolCount: 6,
+    dynamicPoolCount: 4,
     dynamicPoolTriggerChance: 80,
-    // v4.1.0 Floating Bubble Dismiss Controls (no × close button)
+    // Floating Bubble Dismiss Controls (no × close button)
     bubbleDismissOnClickSelf: true,
     bubbleDismissOnClickOutside: false,
     bubbleAutoDismissSeconds: 8,
     // Fate points & inventory (global shared wallet)
     fatePoints: 1000,
     gachaInventory: [],
-    // Standalone API config & presets
+    // Standalone API config & presets (strictly blank — zero private endpoints or keys)
     apiConfig: { ...DEFAULT_API_CONFIG },
     apiPresets: [],
     // User-added personas
     importedPersonas: [],
     customPersonas: [],
-    // v4.0.0 ~ v4.2.0 In-Scene Channel A Fast Channel + Unified Void Core Dock
+    // v4.0.0 ~ v4.3.0 In-Scene Channel A Fast Channel + Unified Void Core Dock
     enableProseColorizer: true,
     enableActionChoices: true,
-    enableThoughtFold: false,          // Default OFF: click-to-expand role inner thoughts (🎭 角色名)
-    optionCardStyle: 'style_1',        // 'style_1' | 'style_2' | 'style_3' | 'style_4'
+    enableThoughtFold: true,           // Default ON: click-to-expand borderless role inner thoughts (🎭 角色名)
+    optionCardStyle: 'style_2',        // 'style_1' | 'style_2' | 'style_3' | 'style_4'
+    voidCoreBusyEffect: 'b2_bar_reflect', // 'b2_bar_reflect' (B2-A) | 'b2_brain_reflect' (B2-B)
     forceOverrideLegacyRenderer: false,
     colorizerMode: 'api_with_prepass', // 'api_with_prepass' | 'api_only' | 'local_only'
     colorizerLocalPrepass: true,
     fastChannelApiMode: 'preset',      // 'preset' (compat default) | 'dedicated' (independent Fast Channel API)
     fastChannelApiConfig: { ...DEFAULT_FAST_CHANNEL_API_CONFIG },
     fastChannelPresetName: '',         // "" = reuse current apiConfig; otherwise pick from apiPresets
-    fastChannelMaxTokens: 32768,       // default 32768 for reasoning models sharing token budget
+    fastChannelMaxTokens: 63999,       // default 63999 for reasoning models sharing token budget
     fastChannelReasoningEffort: 'low', // 'none' | 'minimal' | 'low' | 'medium' | 'high'
     fastChannelExtraPrompt: '',        // Extra generation constraints injected ONLY into Fast Channel
     optionDockLayout: 'vertical',      // 'vertical' | 'horizontal'
     optionDockSendMode: 'fill',        // 'fill' | 'send'
-    optionDockCollapsed: false,
-    voidCoreCollapsed: false,
+    optionDockCollapsed: true,
+    voidCoreCollapsed: true,
     voidCoreActiveTab: 'choices',      // 'choices' | 'colorizer' | 'database'
     voidCoreShowDbTabWhenEmpty: false,
-    optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS (1..20 dynamic slots)
+    optionSlots: null,                 // lazily initialized from DEFAULT_OPTION_SLOTS (default 4 enabled + 2 disabled)
     colorizerPrefs: {
         renderMode: 'stroke',          // 'stroke' | 'solid' | 'gradient'
         syncBubbleColor: true,

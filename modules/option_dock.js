@@ -1,12 +1,13 @@
-// modules/option_dock.js — Sigea world v4.2.3 Unified Bottom Dock:
-// 虚空核心 (VOID_CORE) Zero-Lag Frosted-Tone Bar ([42px Avatar + 13px 3-Layer RGB VOID CORE] | [24px Grayscale->Color Reflected 🧠] | [🎯 选项 / 🎨 着色 / auto 📊 数据库])
-// + Flush bottom margin + Native -webkit-box-reflect Option Emojis + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
+// modules/option_dock.js — Sigea world v4.3.0 Unified Bottom Dock:
+// 虚空核心 (VOID_CORE) 1:1 Original Lilith Dual-Row Bar + B2-A (Whole-Bar Horizontal Reflect) / B2-B (Fixed-Axis Brain Reflect)
+// + Left-to-Right Top Sweep + 4-Beat Wobble + Red/Cyan Chroma + Preview Mode + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
 
 import {
     FALLBACK_AVATAR,
     DASHBOARD_STYLES,
     COLORIZER_MODE_META,
     OPTION_CARD_STYLE_META,
+    VOID_CORE_BUSY_EFFECT_META,
     resolveAssetUrl,
 } from './config.js';
 import { getSTContext, userState, saveState } from './storage.js';
@@ -214,6 +215,14 @@ function syncOptionCardStyleSelects(styleVal) {
     });
 }
 
+function syncBusyEffectSelects(effectVal) {
+    if (typeof document === 'undefined') return;
+    ['cfg-vc-busy-effect', 'sw-st-vc-busy-effect'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = effectVal;
+    });
+}
+
 function findMatchedPresetPackId(slots) {
     if (!Array.isArray(slots) || slots.length === 0) return '';
     for (const pack of OPTION_PRESET_PACKS) {
@@ -246,6 +255,8 @@ export const OptionDock = {
     styleOpen: false,
     dbActiveTableId: 'dashboard',
     statusState: { busy: false, label: '', mesId: null },
+    previewTimer: null,
+    isPreviewBusy: false,
     toastTimer: null,
     selectedStyleRole: '',
     selectedStyleFaction: '__all__',
@@ -256,6 +267,11 @@ export const OptionDock = {
             cleanupLegacyPresetRenderer();
         }
         FastChannel.onDockStatusChange = (st) => {
+            if (this.previewTimer) {
+                clearTimeout(this.previewTimer);
+                this.previewTimer = null;
+            }
+            this.isPreviewBusy = false;
             this.statusState = st || { busy: false, label: '' };
             this.updateShimmerBar();
         };
@@ -271,11 +287,41 @@ export const OptionDock = {
             clearTimeout(this.toastTimer);
             this.toastTimer = null;
         }
+        if (this.previewTimer) {
+            clearTimeout(this.previewTimer);
+            this.previewTimer = null;
+        }
+        this.isPreviewBusy = false;
         removeOwnVoidCoreNodes();
     },
 
     /**
-     * Live update busy state for both the Void Core center brain state machine (`is-busy`)
+     * One-click live preview of the active Void Core busy effect (B2-A / B2-B).
+     * Automatically yields immediately if a real FastChannel request begins.
+     */
+    previewBusyEffect(durationMs = 3200) {
+        if (this.statusState?.busy && !this.isPreviewBusy) return false;
+        if (this.previewTimer) {
+            clearTimeout(this.previewTimer);
+            this.previewTimer = null;
+        }
+        this.isPreviewBusy = true;
+        this.statusState = { busy: true, label: '⚡ 正在预览虚空核心思考动效…', mesId: null };
+        this.mountOrUpdate();
+        this.updateShimmerBar();
+        const ms = Math.max(400, Math.min(10000, Number(durationMs) || 3200));
+        this.previewTimer = setTimeout(() => {
+            this.previewTimer = null;
+            if (!this.isPreviewBusy) return;
+            this.isPreviewBusy = false;
+            this.statusState = { busy: false, label: '', mesId: null };
+            this.updateShimmerBar();
+        }, ms);
+        return true;
+    },
+
+    /**
+     * Live update busy state for both the Void Core morph brain + top sweep (`is-busy`)
      * and the non-blocking shimmer bar (0 DOM rebuilds when toggling idle <-> busy).
      */
     updateShimmerBar() {
@@ -289,6 +335,8 @@ export const OptionDock = {
         dock.classList.toggle('is-busy', busy);
         const header = dock.querySelector('.sw-vc-header');
         if (header) header.classList.toggle('is-busy', busy);
+        const subTag = dock.querySelector('.sw-vc-sub-tag');
+        if (subTag) subTag.textContent = busy ? 'THINKING…' : '(VOID_CORE)';
 
         const bar = dock.querySelector('.sw-fc-shimmer-bar');
         if (!bar) return;
@@ -365,8 +413,9 @@ export const OptionDock = {
         const enabledSlotCount = enabledSlots.length;
         const layout = userState.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
         const sendMode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
-        const optionCardStyle = OPTION_CARD_STYLE_META[userState.optionCardStyle] ? userState.optionCardStyle : 'style_1';
+        const optionCardStyle = OPTION_CARD_STYLE_META[userState.optionCardStyle] ? userState.optionCardStyle : 'style_2';
         const styleMode = DASHBOARD_STYLES[userState.dashboardStyle] ? userState.dashboardStyle : 'modern';
+        const busyEffect = VOID_CORE_BUSY_EFFECT_META[userState.voidCoreBusyEffect] ? userState.voidCoreBusyEffect : 'b2_bar_reflect';
         const isCollapsed = (activeTab === 'choices' && this.cfgOpen)
             ? false
             : Boolean(userState.voidCoreCollapsed);
@@ -382,7 +431,7 @@ export const OptionDock = {
             tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.openVisualSlotIdx}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
         } else if (activeTab === 'colorizer') {
             const activePal = resolveRolePalette(this.selectedStyleRole || appearedRoles[0] || '奎茵');
-            tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${enableThoughtFold ? 1 : 0}:${optionCardStyle}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
+            tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${enableThoughtFold ? 1 : 0}:${optionCardStyle}:${busyEffect}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
         } else if (activeTab === 'database') {
             const dbSummaryKey = hasAcuData
                 ? `${acuTableIds.length}:${acuTableIds.map(id => `${id}:${externalData[id]?.content?.length || 0}`).join(',')}`
@@ -393,7 +442,7 @@ export const OptionDock = {
         }
 
         const targetId = legacyActive ? VOID_CORE_DB_DOCK_ID : DOCK_ID;
-        const sig = `v423:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
+        const sig = `v430:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${busyEffect}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
 
         const existing = document.querySelector('[data-sw-void-core="1"]');
         if (existing && existing.id === targetId && existing.parentElement === mountHost && existing.getAttribute('data-sw-dock-sig') === sig) {
@@ -412,7 +461,13 @@ export const OptionDock = {
         container.setAttribute('data-mes-id', String(latest.mesId));
         container.setAttribute('data-active-tab', activeTab);
         container.setAttribute('data-tab-count', String(visibleTabs.length));
+        container.setAttribute('data-busy-effect', busyEffect);
         container.setAttribute('style', 'margin-top: 8px; width: 100%; clear: both;');
+
+        // Left-to-right top neon thinking light sweep (visible only during .is-busy)
+        const topSweep = document.createElement('div');
+        topSweep.className = 'sw-vc-top-sweep';
+        topSweep.setAttribute('aria-hidden', 'true');
 
         // Dedicated inline toast line (never crowds the single-line footer toolbar)
         const toastEl = document.createElement('div');
@@ -444,19 +499,21 @@ export const OptionDock = {
             return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${iconHtml}${labelHtml}</button>`;
         }).join('');
 
-        // Top 1:1 Original Lilith Frosted Bar: [42px Avatar VOID CORE]  |  [24px Absolute-Center 🧠]  |  [选项(4) 着色 数据库]
+        // 1:1 Original Lilith Dual-Row Bar + In-Place Zero-Ring Morphing Brain (B2-A / B2-B)
         headerBar.innerHTML = `
-            <div class="sw-vc-left">
+            <div class="sw-vc-morph-slot" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}">
                 <div class="dash-avatar-circle sw-vc-avatar" style="background-image: url('${esc(avatarUrl)}'), url('${esc(fallbackUrl)}');"></div>
-                <span class="sw-vc-brand-rgb" aria-label="VOID CORE">
-                    <span class="sw-vc-cot-rgb" data-text="VOID">VOID</span>
-                    <span class="sw-vc-cot-rgb" data-text="CORE">CORE</span>
-                </span>
+                <div class="sw-vc-brain-stage" aria-hidden="true">
+                    <span class="sw-vc-brain-box">
+                        <span class="sw-vc-brain-glyph sw-vc-brain-chroma">🧠</span>
+                    </span>
+                </div>
             </div>
-            <div class="sw-vc-center-stage">
-                <span class="sw-vc-brain-core" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}"><span class="sw-vc-brain-glyph">🧠</span></span>
-            </div>
-            <div class="sw-vc-right">
+            <div class="sw-vc-main-col">
+                <div class="sw-vc-title-row">
+                    <span class="dash-header-text sw-vc-title">虚空核心</span>
+                    <span class="sw-vc-sub-tag">${isBusy ? 'THINKING…' : '(VOID_CORE)'}</span>
+                </div>
                 <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
             </div>
         `;
@@ -473,14 +530,14 @@ export const OptionDock = {
             this.mountOrUpdate();
         };
 
-        // Clicking left wing, center brain, or blank header toggles collapse/expand
+        // Clicking morph slot, title row, or blank header toggles collapse/expand
         headerBar.addEventListener('click', (e) => {
             if (e.target.closest('.sw-vc-tab-pill')) return;
             e.stopPropagation();
             toggleCollapse();
         });
 
-        headerBar.querySelector('.sw-vc-brain-core')?.addEventListener('keydown', (e) => {
+        headerBar.querySelector('.sw-vc-morph-slot')?.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -540,6 +597,7 @@ export const OptionDock = {
                     latest,
                     colorizerMode,
                     optionCardStyle,
+                    busyEffect,
                     enableThoughtFold,
                     toastEl,
                     showToast,
@@ -562,7 +620,7 @@ export const OptionDock = {
             }
         }
 
-        container.append(headerBar, wrapper);
+        container.append(topSweep, headerBar, wrapper);
         mountHost.appendChild(container);
 
         if (this.pendingScrollSlotIdx >= 0) {
@@ -714,7 +772,7 @@ export const OptionDock = {
         return frag;
     },
 
-    buildColorizerTab({ latest, colorizerMode, optionCardStyle, enableThoughtFold, toastEl, showToast }) {
+    buildColorizerTab({ latest, colorizerMode, optionCardStyle, busyEffect, enableThoughtFold, toastEl, showToast }) {
         const frag = document.createElement('div');
         frag.className = 'sw-vc-tab-pane sw-vc-pane-colorizer';
 
@@ -735,7 +793,7 @@ export const OptionDock = {
             </div>
             <label class="sw-vc-inline-toggle">
                 <input type="checkbox" class="sw-vc-thought-fold" ${enableThoughtFold ? 'checked' : ''} />
-                <span>🎭 启用角色表里心声点击展开渲染（默认关闭）</span>
+                <span>🎭 启用角色表里心声点击展开渲染</span>
             </label>
             <div class="sw-vc-color-mode-row">
                 <span class="sw-style-label">运行模式</span>
@@ -748,6 +806,15 @@ export const OptionDock = {
                 <select class="sw-vc-opt-style-sel">
                     ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v]) => `<option value="${k}" ${optionCardStyle === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
                 </select>
+            </div>
+            <div class="sw-vc-color-mode-row">
+                <span class="sw-style-label">思考动效方案</span>
+                <div style="display:flex; align-items:center; gap:5px; flex:1; min-width:150px;">
+                    <select class="sw-vc-busy-effect-sel" style="flex:1; min-width:0;">
+                        ${Object.entries(VOID_CORE_BUSY_EFFECT_META).map(([k, v]) => `<option value="${k}" ${busyEffect === k ? 'selected' : ''}>${esc(v.short)}</option>`).join('')}
+                    </select>
+                    <button type="button" class="acu-opt-foot-btn sw-vc-busy-preview-btn" title="试播当前思考动效 3.2 秒">▶ 预览</button>
+                </div>
             </div>
         `;
 
@@ -791,6 +858,22 @@ export const OptionDock = {
             syncOptionCardStyleSelects(userState.optionCardStyle);
             showToast(`已切换：${OPTION_CARD_STYLE_META[userState.optionCardStyle]?.short || ''}`);
             this.mountOrUpdate();
+        });
+
+        ctrlBox.querySelector('.sw-vc-busy-effect-sel')?.addEventListener('change', (e) => {
+            e.stopPropagation();
+            const val = VOID_CORE_BUSY_EFFECT_META[e.target.value] ? e.target.value : 'b2_bar_reflect';
+            userState.voidCoreBusyEffect = val;
+            saveState();
+            syncBusyEffectSelects(val);
+            showToast(`已切换：${VOID_CORE_BUSY_EFFECT_META[val].short}`);
+            this.mountOrUpdate();
+        });
+
+        ctrlBox.querySelector('.sw-vc-busy-preview-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.previewBusyEffect(3200);
+            showToast('正在预览虚空核心思考动效（3.2 秒后自动恢复）');
         });
 
         ctrlBox.querySelector('.sw-vc-rerun-color')?.addEventListener('click', async (e) => {

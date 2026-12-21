@@ -321,7 +321,7 @@ await test('3. Panel private chat restores [🩸 Status: ...] protocol & bubble 
     switchPersonaState('toxic');
     const lilith = getActivePersona();
     const payload = buildKunlunRequestPayload({
-        apiConfig: { apiType: 'openai', model: 'pg-gemini-4-carbon' },
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-pro' },
         taskType: 'panel_chat',
         persona: lilith,
         userInput: '过来坐',
