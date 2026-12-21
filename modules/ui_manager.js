@@ -303,9 +303,10 @@ export const UIManager = {
         });
         node.querySelector('#sw-st-fast-rerun-color')?.addEventListener('click', async () => {
             const idx = findLatestCommentableFloorId();
-            if (idx < 0) { this.showToast('当前没有可着色的 AI 楼层', 'warning'); return; }
-            await FastChannel.runForFloor(idx, { mode: 'colorize', force: true });
+            if (idx < 0) { this.showToast('当前没有可渲染的 AI 楼层', 'warning'); return; }
+            await FastChannel.runForFloor(idx, { mode: 'both', force: true });
             ProseColorizer.renderFloor(idx);
+            OptionDock.mountOrUpdate();
         });
         node.querySelector('#sw-st-fast-reroll-choices')?.addEventListener('click', async () => {
             const idx = findLatestCommentableFloorId();
@@ -936,7 +937,7 @@ export const UIManager = {
                 </div>
                 <div id="cfg-fc-status-msg" style="font-size:10.5px; color:#7dd3fc; min-height:14px; margin-bottom:4px;"></div>
                 <div class="sw-row">
-                    <button id="cfg-fast-rerun-color" class="tool-btn" style="flex:1; border-color:#38bdf8; color:#bae6fd;">🎨 重跑最新楼着色</button>
+                    <button id="cfg-fast-rerun-color" class="tool-btn" style="flex:1; border-color:#38bdf8; color:#bae6fd;">⚡ 重跑最新楼渲染</button>
                     <button id="cfg-fast-reroll-choices" class="tool-btn" style="flex:1; border-color:#a855f7; color:#e9d5ff;">🔄 重抽最新楼选项</button>
                 </div>
             </div>
@@ -2623,11 +2624,12 @@ export const UIManager = {
         });
         on('cfg-fast-rerun-color', 'click', async () => {
             const idx = findLatestCommentableFloorId();
-            if (idx < 0) { this.showToast('当前没有可着色的 AI 楼层', 'warning'); return; }
-            setFcMsg('🎨 正在调用快通道重跑最新楼角色着色…');
-            const res = await FastChannel.runForFloor(idx, { mode: 'colorize', force: true });
+            if (idx < 0) { this.showToast('当前没有可渲染的 AI 楼层', 'warning'); return; }
+            setFcMsg('⚡ 正在调用快通道重新渲染最新楼（着色+选项）…');
+            const res = await FastChannel.runForFloor(idx, { mode: 'both', force: true });
             ProseColorizer.renderFloor(idx);
-            setFcMsg(res ? '✅ 最新楼语义着色已完成。' : '⚠️ 快通道未配置或跳过，已使用本地预染。');
+            OptionDock.mountOrUpdate();
+            setFcMsg(res ? '✅ 最新楼语义着色与行动选项已一体化刷新。' : '⚠️ 快通道未配置或跳过，已使用本地预染。');
         });
         on('cfg-fast-reroll-choices', 'click', async () => {
             const idx = findLatestCommentableFloorId();

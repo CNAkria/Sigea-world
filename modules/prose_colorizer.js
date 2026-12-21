@@ -86,8 +86,17 @@ export function unwrapColoredSpans(root) {
         }
         const rawWrap = typeof span.querySelector === 'function' ? span.querySelector('.sw-th-raw') : null;
         if (rawWrap) {
-            while (rawWrap.firstChild) {
-                parent.insertBefore(rawWrap.firstChild, span);
+            // Unwrap nested .sw-th-delim & .sw-th-txt in exact original order so *asterisks* & text restore 100% verbatim
+            const rawKids = rawWrap.childNodes ? Array.from(rawWrap.childNodes) : [];
+            for (const kid of rawKids) {
+                if (kid.nodeType === 1 && (kid.classList?.contains('sw-th-delim') || kid.classList?.contains('sw-th-txt'))) {
+                    while (kid.firstChild) {
+                        parent.insertBefore(kid.firstChild, span);
+                    }
+                    kid.remove();
+                } else {
+                    parent.insertBefore(kid, span);
+                }
             }
             rawWrap.remove();
         }
@@ -183,6 +192,26 @@ function bindThoughtFoldInteraction(foldEl) {
     });
 }
 
+function splitPairedThoughtDelimiters(text) {
+    const str = String(text ?? '');
+    const pairs = [
+        /^(\s*[*＊]+)([\s\S]*?)([*＊]+\s*)$/,
+        /^(\s*‘)([\s\S]*?)(’\s*)$/,
+        /^(\s*')([\s\S]*?)('\s*)$/,
+        /^(\s*“)([\s\S]*?)(”\s*)$/,
+        /^(\s*")([\s\S]*?)("\s*)$/,
+        /^(\s*（)([\s\S]*?)(）\s*)$/,
+        /^(\s*\()([\s\S]*?)(\)\s*)$/,
+    ];
+    for (const re of pairs) {
+        const m = str.match(re);
+        if (m && m[2].trim().length > 0) {
+            return { lead: m[1], inner: m[2], trail: m[3] };
+        }
+    }
+    return { lead: '', inner: str, trail: '' };
+}
+
 function buildColoredSpanElement(doc, palette, kind, isPrepass = false, { thoughtFold = false, rawText = null } = {}) {
     const span = doc.createElement('span');
     const tierCls = `sw-tier-${String(palette.tier || 'T2').toLowerCase()}`;
@@ -203,16 +232,43 @@ function buildColoredSpanElement(doc, palette, kind, isPrepass = false, { though
         span.setAttribute('aria-expanded', 'false');
         span.setAttribute('title', `点击展开 / 收起 ${palette.name} 的表里心声`);
 
+        // 1:1 original Sigea B1 borderless surface: <span class="sw-th-mask">🎭</span><span class="sw-th-nm">角色名</span>
         const surface = doc.createElement('span');
         surface.className = 'sw-th-surface';
         surface.setAttribute('aria-hidden', 'true');
-        surface.setAttribute('data-surface-label', `🎭 ${palette.name}`);
-        surface.appendChild(doc.createTextNode(`🎭 ${palette.name}`));
+        const mask = doc.createElement('span');
+        mask.className = 'sw-th-mask';
+        mask.setAttribute('aria-hidden', 'true');
+        mask.appendChild(doc.createTextNode('🎭'));
+        const nm = doc.createElement('span');
+        nm.className = 'sw-th-nm';
+        nm.appendChild(doc.createTextNode(palette.name));
+        surface.appendChild(mask);
+        surface.appendChild(nm);
 
+        // Lossless raw wrapper: visually hides paired outer * / quotes while preserving 100% verbatim TextNodes for unwrap
         const rawWrap = doc.createElement('span');
         rawWrap.className = 'sw-th-raw';
         if (rawText !== null && rawText !== undefined) {
-            rawWrap.appendChild(doc.createTextNode(String(rawText)));
+            const { lead, inner, trail } = splitPairedThoughtDelimiters(String(rawText));
+            if (lead) {
+                const dLead = doc.createElement('span');
+                dLead.className = 'sw-th-delim';
+                dLead.style.display = 'none';
+                dLead.appendChild(doc.createTextNode(lead));
+                rawWrap.appendChild(dLead);
+            }
+            const txtEl = doc.createElement('span');
+            txtEl.className = 'sw-th-txt';
+            txtEl.appendChild(doc.createTextNode(inner));
+            rawWrap.appendChild(txtEl);
+            if (trail) {
+                const dTrail = doc.createElement('span');
+                dTrail.className = 'sw-th-delim';
+                dTrail.style.display = 'none';
+                dTrail.appendChild(doc.createTextNode(trail));
+                rawWrap.appendChild(dTrail);
+            }
         }
 
         span.appendChild(surface);

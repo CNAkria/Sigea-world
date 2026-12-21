@@ -1,6 +1,6 @@
-// modules/option_dock.js — Sigea world v4.2.0 Unified Bottom Dock:
-// 虚空核心 (VOID_CORE) A3 Obsidian Single-Line Symmetric Bar ([42px Avatar] 虚空核心 | VOID 🧠 CORE | Compact Tabs)
-// + Idle/Busy Brain State Machine + B4 Borderless Reflected Emoji + 4 Option Card Styles + Dynamic 1..20 Custom Slots + Thought Fold Toggle
+// modules/option_dock.js — Sigea world v4.2.1 Unified Bottom Dock:
+// 虚空核心 (VOID_CORE) 1:1 Original Lilith Frosted Bar ([42px Avatar] 虚空核心 | VOID 🧠 CORE | 选项/着色/数据库)
+// + Idle/Busy Brain State Machine + B4 Borderless Reflected Emoji + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
 
 import {
     FALLBACK_AVATAR,
@@ -214,16 +214,35 @@ function syncOptionCardStyleSelects(styleVal) {
     });
 }
 
+function findMatchedPresetPackId(slots) {
+    if (!Array.isArray(slots) || slots.length === 0) return '';
+    for (const pack of OPTION_PRESET_PACKS) {
+        if (slots.length !== pack.slots.length) continue;
+        const matched = pack.slots.every((ps, i) => {
+            const cur = slots[i];
+            if (!cur) return false;
+            return Boolean(cur.enabled) === Boolean(ps.enabled)
+                && String(cur.label || '').trim() === String(ps.label || '').trim();
+        });
+        if (matched) return pack.id;
+    }
+    return '';
+}
+
+function getMatchedPrefixCount(slots) {
+    if (!Array.isArray(slots) || slots.length === 0) return 0;
+    let firstOff = slots.findIndex(s => !s.enabled);
+    if (firstOff === -1) firstOff = slots.length;
+    for (let i = firstOff; i < slots.length; i++) {
+        if (slots[i].enabled) return 0;
+    }
+    return (firstOff >= 2 && firstOff <= 6) ? firstOff : 0;
+}
+
 export const OptionDock = {
     cfgOpen: false,
-    quickCustomOpen: false,
-    addSlotFormOpen: false,
-    openEmojiPickerSlotIdx: -1,
-    quickEmoji: '🔥',
-    quickColor: '#f59e0b',
-    quickSaveSlot: false,
-    newSlotEmoji: '🎭',
-    newSlotColor: '#38bdf8',
+    openVisualSlotIdx: -1,
+    pendingScrollSlotIdx: -1,
     styleOpen: false,
     dbActiveTableId: 'dashboard',
     statusState: { busy: false, label: '', mesId: null },
@@ -348,7 +367,7 @@ export const OptionDock = {
         const sendMode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
         const optionCardStyle = OPTION_CARD_STYLE_META[userState.optionCardStyle] ? userState.optionCardStyle : 'style_1';
         const styleMode = DASHBOARD_STYLES[userState.dashboardStyle] ? userState.dashboardStyle : 'modern';
-        const isCollapsed = (activeTab === 'choices' && (this.cfgOpen || this.quickCustomOpen))
+        const isCollapsed = (activeTab === 'choices' && this.cfgOpen)
             ? false
             : Boolean(userState.voidCoreCollapsed);
         const isBusy = Boolean(this.statusState?.busy);
@@ -360,7 +379,7 @@ export const OptionDock = {
 
         let tabSig = '';
         if (activeTab === 'choices') {
-            tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.quickCustomOpen ? 1 : 0}:${this.addSlotFormOpen ? 1 : 0}:${this.openEmojiPickerSlotIdx}:${this.quickEmoji}:${this.quickColor}:${this.newSlotEmoji}:${this.newSlotColor}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
+            tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.openVisualSlotIdx}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
         } else if (activeTab === 'colorizer') {
             const activePal = resolveRolePalette(this.selectedStyleRole || appearedRoles[0] || '奎茵');
             tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${enableThoughtFold ? 1 : 0}:${optionCardStyle}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
@@ -374,7 +393,7 @@ export const OptionDock = {
         }
 
         const targetId = legacyActive ? VOID_CORE_DB_DOCK_ID : DOCK_ID;
-        const sig = `v42:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
+        const sig = `v421:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
 
         const existing = document.querySelector('[data-sw-void-core="1"]');
         if (existing && existing.id === targetId && existing.parentElement === mountHost && existing.getAttribute('data-sw-dock-sig') === sig) {
@@ -408,8 +427,8 @@ export const OptionDock = {
             }, 1800);
         };
 
-        // Top Unified A3 Header Bar: [42px Avatar] 虚空核心   |   VOID 🧠 CORE   |   [Compact Tabs] ▾
-        // Zero skin dots on bar (moved to Settings). Strict symmetric 3-column grid locking 🧠 at exact center.
+        // Top 1:1 Original Lilith Frosted Bar: [42px Avatar] 虚空核心 | VOID 🧠 CORE | 选项(4) 着色 数据库
+        // Zero .is-compact icon dots, zero chevron — full normal-size clear Chinese pills
         const headerBar = document.createElement('div');
         headerBar.className = `sw-vc-header acu-opt-ctrl-bar${isBusy ? ' is-busy' : ''}`;
         const avatarUrl = resolveCurrentCharAvatarUrl();
@@ -417,14 +436,14 @@ export const OptionDock = {
 
         const tabPillsHtml = visibleTabs.map(tab => {
             const isActive = activeTab === tab.id;
-            const shortLbl = tab.short || tab.label.slice(0, 2);
             const hasCount = tab.id === 'choices' && visibleChoices.length > 0;
-            if (isActive) {
-                const countStr = hasCount ? `<span class="sw-vc-pill-cnt-inline">·${visibleChoices.length}</span>` : '';
-                return `<button type="button" class="sw-vc-tab-pill is-active" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}"><span class="sw-vc-pill-lbl">${esc(shortLbl)}</span>${countStr}</button>`;
+            let labelHtml = esc(tab.label);
+            if (tab.id === 'choices') {
+                labelHtml = hasCount ? `选项(${visibleChoices.length})` : '选项';
+            } else if (tab.id === 'database') {
+                labelHtml = '<span class="sw-vc-pill-txt">数据<span class="sw-vc-lbl-extra">库</span></span>';
             }
-            const miniBadge = hasCount ? `<span class="sw-vc-pill-cnt-badge">${visibleChoices.length}</span>` : '';
-            return `<button type="button" class="sw-vc-tab-pill is-compact" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}"><span class="sw-vc-pill-ico">${esc(tab.icon)}</span>${miniBadge}</button>`;
+            return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${labelHtml}</button>`;
         }).join('');
 
         headerBar.innerHTML = `
@@ -439,7 +458,6 @@ export const OptionDock = {
             </div>
             <div class="sw-vc-right">
                 <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
-                <span class="sw-vc-chevron" title="${isCollapsed ? '展开虚空核心' : '折叠虚空核心'}">${isCollapsed ? '▾' : '▴'}</span>
             </div>
         `;
 
@@ -447,7 +465,7 @@ export const OptionDock = {
             const nextCollapsed = !Boolean(userState.voidCoreCollapsed);
             if (nextCollapsed) {
                 this.cfgOpen = false;
-                this.quickCustomOpen = false;
+                this.openVisualSlotIdx = -1;
             }
             userState.voidCoreCollapsed = nextCollapsed;
             userState.optionDockCollapsed = nextCollapsed;
@@ -546,6 +564,15 @@ export const OptionDock = {
 
         container.append(headerBar, wrapper);
         mountHost.appendChild(container);
+
+        if (this.pendingScrollSlotIdx >= 0) {
+            const targetIdx = this.pendingScrollSlotIdx;
+            this.pendingScrollSlotIdx = -1;
+            const targetCard = container.querySelector(`.acu-cfg-card[data-slot-idx="${targetIdx}"]`);
+            if (targetCard && typeof targetCard.scrollIntoView === 'function') {
+                try { targetCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
+            }
+        }
     },
 
     buildChoicesTab({
@@ -608,18 +635,18 @@ export const OptionDock = {
             hint.className = 'acu-opt-empty-hint';
             hint.textContent = this.statusState?.busy
                 ? '正在解析本楼行动选项…'
-                : '本楼尚未生成行动选项，可点击下方「🔄重抽」立即生成，或点「➕自定义」直接输入。';
+                : '本楼尚未生成行动选项，可点击下方「🔄 重抽选项」立即生成。';
             panel.appendChild(hint);
         }
         frag.appendChild(panel);
 
-        // Strict single-line compact footer bar (guaranteed 0-wrap at 360px & 394px even with ⚙倾向(4/6))
+        // Clean 5-item single-line footer bar (zero wrap at 394px & 360px, no ➕自定义)
         const footerBar = document.createElement('div');
         footerBar.className = 'acu-opt-footer-bar';
 
         const enableToggle = document.createElement('label');
         enableToggle.className = 'sw-vc-inline-toggle sw-foot-toggle';
-        enableToggle.innerHTML = `<input type="checkbox" class="sw-vc-choices-enable" ${showChoices ? 'checked' : ''} /><span>启用</span>`;
+        enableToggle.innerHTML = `<input type="checkbox" class="sw-vc-choices-enable" ${showChoices ? 'checked' : ''} /><span>启用<span class="sw-foot-extra">选项</span></span>`;
         enableToggle.querySelector('input')?.addEventListener('change', (e) => {
             e.stopPropagation();
             userState.enableActionChoices = e.target.checked;
@@ -632,7 +659,7 @@ export const OptionDock = {
         const layoutBtn = document.createElement('button');
         layoutBtn.type = 'button';
         layoutBtn.className = 'acu-opt-foot-btn';
-        layoutBtn.textContent = layout === 'horizontal' ? '▦双列' : '☰单列';
+        layoutBtn.textContent = layout === 'horizontal' ? '▦ 双列' : '☰ 单列';
         layoutBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             userState.optionDockLayout = userState.optionDockLayout === 'horizontal' ? 'vertical' : 'horizontal';
@@ -643,7 +670,7 @@ export const OptionDock = {
         const modeBtn = document.createElement('button');
         modeBtn.type = 'button';
         modeBtn.className = `acu-opt-foot-btn${sendMode === 'send' ? ' is-active' : ''}`;
-        modeBtn.textContent = sendMode === 'send' ? '⚡直发' : '📝填入';
+        modeBtn.textContent = sendMode === 'send' ? '⚡ 直发' : '填入框';
         modeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             userState.optionDockSendMode = userState.optionDockSendMode === 'send' ? 'fill' : 'send';
@@ -654,7 +681,7 @@ export const OptionDock = {
         const rerollChoicesBtn = document.createElement('button');
         rerollChoicesBtn.type = 'button';
         rerollChoicesBtn.className = 'acu-opt-foot-btn';
-        rerollChoicesBtn.textContent = '🔄重抽';
+        rerollChoicesBtn.innerHTML = '<span>🔄 重抽<span class="sw-foot-extra">选项</span></span>';
         rerollChoicesBtn.title = '仅为当前楼层重新生成行动选项';
         rerollChoicesBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -665,36 +692,20 @@ export const OptionDock = {
             this.mountOrUpdate();
         });
 
-        const quickCustomBtn = document.createElement('button');
-        quickCustomBtn.type = 'button';
-        quickCustomBtn.className = `acu-opt-foot-btn${this.quickCustomOpen ? ' is-custom-open' : ''}`;
-        quickCustomBtn.textContent = '➕自定义';
-        quickCustomBtn.title = '输入本楼即时自定义行动（可选存为常驻槽）';
-        quickCustomBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.quickCustomOpen = !this.quickCustomOpen;
-            if (this.quickCustomOpen) this.cfgOpen = false;
-            this.mountOrUpdate();
-        });
-
         const cfgBtn = document.createElement('button');
         cfgBtn.type = 'button';
         cfgBtn.className = `acu-opt-foot-btn${this.cfgOpen ? ' is-open' : ''}`;
-        cfgBtn.textContent = `⚙倾向(${enabledSlotCount}/${slots.length})`;
+        cfgBtn.innerHTML = `<span>⚙ 倾向<span class="sw-foot-extra">设置</span>(${enabledSlotCount}/${slots.length})</span>`;
         cfgBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.cfgOpen = !this.cfgOpen;
-            if (this.cfgOpen) this.quickCustomOpen = false;
+            if (!this.cfgOpen) this.openVisualSlotIdx = -1;
             this.mountOrUpdate();
         });
 
-        footerBar.append(enableToggle, layoutBtn, modeBtn, rerollChoicesBtn, quickCustomBtn, cfgBtn);
+        footerBar.append(enableToggle, layoutBtn, modeBtn, rerollChoicesBtn, cfgBtn);
         frag.appendChild(footerBar);
         frag.appendChild(toastEl);
-
-        if (this.quickCustomOpen) {
-            frag.appendChild(this.buildQuickCustomBar(sendMode, showToast));
-        }
 
         if (this.cfgOpen) {
             frag.appendChild(this.buildTendencyDrawer(optionCardStyle, showToast));
@@ -703,115 +714,13 @@ export const OptionDock = {
         return frag;
     },
 
-    buildQuickCustomBar(sendMode, showToast) {
-        const bar = document.createElement('div');
-        bar.className = 'sw-quick-custom-bar';
-        bar.innerHTML = `
-            <div class="sw-qc-head">
-                <span>➕ 本楼即时自定义行动</span>
-                <button type="button" class="acu-opt-foot-btn" data-qc-close="1">收起</button>
-            </div>
-            <div class="sw-qc-pickers">
-                <div class="sw-qc-emoji-row">
-                    ${OPTION_EMOJI_PALETTE.slice(0, 10).map(em => `<button type="button" class="sw-mini-emoji-btn ${this.quickEmoji === em ? 'is-active' : ''}" data-qc-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
-                </div>
-                <div class="sw-qc-color-row">
-                    ${OPTION_COLOR_SWATCHES.slice(0, 8).map(c => `<button type="button" class="sw-mini-color-dot ${this.quickColor.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-qc-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
-                    <input type="color" class="sw-qc-color-inp" value="${esc(this.quickColor)}" title="自选渲染色" />
-                </div>
-            </div>
-            <div class="sw-qc-input-row">
-                <input type="text" class="sw-qc-text" placeholder="输入自定义行动文本（例如：希恩轻叩桌面，“换个条件谈。”）" />
-                <button type="button" class="acu-opt-foot-btn is-active" data-qc-send="1">${sendMode === 'send' ? '⚡直发' : '📝填入'}</button>
-            </div>
-            <label class="sw-vc-inline-toggle sw-qc-save-lbl">
-                <input type="checkbox" class="sw-qc-save-slot" ${this.quickSaveSlot ? 'checked' : ''} />
-                <span>同时保存为常驻选项槽（下次生成自动带入该 Emoji 与渲染色）</span>
-            </label>
-        `;
-
-        bar.querySelector('[data-qc-close="1"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.quickCustomOpen = false;
-            this.mountOrUpdate();
-        });
-        bar.querySelectorAll('[data-qc-emoji]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.quickEmoji = btn.dataset.qcEmoji;
-                bar.querySelectorAll('[data-qc-emoji]').forEach(b => b.classList.toggle('is-active', b === btn));
-            });
-        });
-        bar.querySelectorAll('[data-qc-color]').forEach(dot => {
-            dot.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.quickColor = dot.dataset.qcColor;
-                const inp = bar.querySelector('.sw-qc-color-inp');
-                if (inp) inp.value = this.quickColor;
-                bar.querySelectorAll('[data-qc-color]').forEach(d => d.classList.toggle('is-active', d === dot));
-            });
-        });
-        bar.querySelector('.sw-qc-color-inp')?.addEventListener('input', (e) => {
-            this.quickColor = e.target.value;
-        });
-        bar.querySelector('.sw-qc-save-slot')?.addEventListener('change', (e) => {
-            this.quickSaveSlot = e.target.checked;
-        });
-
-        const submitQuick = () => {
-            const textInp = bar.querySelector('.sw-qc-text');
-            const text = String(textInp?.value || '').trim();
-            if (!text) {
-                showToast('请先输入自定义行动文本', true);
-                return;
-            }
-            if (this.quickSaveSlot) {
-                const slots = getOptionSlots();
-                if (slots.length < 20) {
-                    const nextIdx = slots.length + 1;
-                    slots.push({
-                        index: nextIdx,
-                        id: `sw-opt-custom-${Date.now().toString(36)}`,
-                        enabled: true,
-                        custom: true,
-                        templateId: '',
-                        label: text.slice(0, 8),
-                        short: text.slice(0, 2),
-                        emoji: this.quickEmoji || '✨',
-                        color: this.quickColor || '#f59e0b',
-                        prompt: `以第三人称写 {{user}} 按以下倾向行动：${text}`,
-                    });
-                    userState.optionSlots = slots;
-                    saveState();
-                }
-            }
-            const mode = userState.optionDockSendMode === 'send' ? 'send' : 'fill';
-            assistantManager.sendToSillyTavern(text, mode === 'send');
-            if (textInp) textInp.value = '';
-            showToast(this.quickSaveSlot ? '已发送并保存为常驻选项槽' : (mode === 'send' ? '已发送自定义行动' : '已填入输入框'));
-            if (this.quickSaveSlot) this.mountOrUpdate();
-        };
-
-        bar.querySelector('[data-qc-send="1"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            submitQuick();
-        });
-        bar.querySelector('.sw-qc-text')?.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                submitQuick();
-            }
-        });
-        return bar;
-    },
-
     buildColorizerTab({ latest, colorizerMode, optionCardStyle, enableThoughtFold, toastEl, showToast }) {
         const frag = document.createElement('div');
         frag.className = 'sw-vc-tab-pane sw-vc-pane-colorizer';
 
         const shimmerBar = document.createElement('div');
         shimmerBar.className = `sw-fc-shimmer-bar${this.statusState?.busy ? ' is-active' : ''}`;
-        shimmerBar.textContent = this.statusState?.busy ? (this.statusState.label || '🎨 正在解析本楼角色着色…') : '';
+        shimmerBar.textContent = this.statusState?.busy ? (this.statusState.label || '⚡ 正在解析本楼角色着色与行动选项…') : '';
         frag.appendChild(shimmerBar);
 
         const ctrlBox = document.createElement('div');
@@ -822,7 +731,7 @@ export const OptionDock = {
                     <input type="checkbox" class="sw-vc-col-enable" ${userState.enableProseColorizer !== false ? 'checked' : ''} />
                     <span>启用正文角色打标着色</span>
                 </label>
-                <button type="button" class="acu-opt-foot-btn sw-vc-rerun-color">🎨 重跑本楼着色</button>
+                <button type="button" class="acu-opt-foot-btn sw-vc-rerun-color">⚡ 重新渲染本楼（着色+选项）</button>
             </div>
             <label class="sw-vc-inline-toggle">
                 <input type="checkbox" class="sw-vc-thought-fold" ${enableThoughtFold ? 'checked' : ''} />
@@ -886,10 +795,10 @@ export const OptionDock = {
 
         ctrlBox.querySelector('.sw-vc-rerun-color')?.addEventListener('click', async (e) => {
             e.stopPropagation();
-            showToast('正在重跑本楼着色…');
-            const res = await FastChannel.runForFloor(latest.mesId, { mode: 'colorize', force: true });
+            showToast('正在重新渲染本楼（着色+选项）…');
+            const res = await FastChannel.runForFloor(latest.mesId, { mode: 'both', force: true });
             if (!res) showToast('已回退本地预染（请检查快通道 API）', true);
-            else showToast('已完成本楼语义着色');
+            else showToast('已完成本楼着色与行动选项渲染');
             ProseColorizer.renderFloor(latest.mesId);
             this.mountOrUpdate();
         });
@@ -1001,135 +910,120 @@ export const OptionDock = {
 
         const slots = getOptionSlots();
         const enabledCount = slots.filter(s => s.enabled).length;
+        const activePackId = findMatchedPresetPackId(slots);
+        const activePrefixCount = getMatchedPrefixCount(slots);
+        const styleLabels = {
+            style_1: '样式1·左色带(默认)',
+            style_2: '样式2·白字彩边',
+            style_3: '样式3·染色短签',
+            style_4: '样式4·双线紧凑',
+        };
 
         drawer.innerHTML = `
             <div class="acu-cfg-head">
                 <div class="acu-cfg-head-left">
-                    <span class="acu-cfg-title">⚙ 行动选项倾向与配色</span>
-                    <span class="acu-cfg-badge">${enabledCount} / ${slots.length} 启用</span>
+                    <span class="acu-cfg-title">行动选项生成设置</span>
+                    <span class="acu-cfg-badge">已开 ${enabledCount}/${slots.length} 项（下轮生效）</span>
                 </div>
-                <div style="display:flex; gap:4px;">
-                    <button type="button" class="acu-opt-foot-btn" data-act="reset-slots">恢复默认</button>
-                    <button type="button" class="acu-opt-foot-btn" data-act="close-cfg">收起</button>
+                <div class="acu-cfg-head-actions">
+                    <button type="button" class="acu-cfg-mini-btn" data-act="reset-slots">↺ 恢复默认</button>
+                    <button type="button" class="acu-cfg-mini-btn" data-act="close-cfg">✕ 收起</button>
                 </div>
             </div>
-            <div class="sw-opt-style-bar">
-                <span class="sw-style-label">选项条样式</span>
-                <div class="sw-style-pills">
-                    ${Object.entries(OPTION_CARD_STYLE_META).map(([k, v], i) => `
-                        <button type="button" class="acu-opt-foot-btn ${optionCardStyle === k ? 'is-active' : ''}" data-opt-style="${k}" title="${esc(v.label)}">样式 ${i + 1}</button>
+
+            <div class="acu-cfg-pack-bar">
+                <span class="acu-cfg-sub-label">📦 一键套用组合预设包</span>
+                <div class="acu-cfg-pack-grid">
+                    ${OPTION_PRESET_PACKS.map(pk => `
+                        <button type="button" class="acu-cfg-pack-btn${activePackId === pk.id ? ' is-active' : ''}" data-pack="${esc(pk.id)}" title="${esc(pk.name)}">${esc(pk.name)}</button>
                     `).join('')}
                 </div>
             </div>
-            <div class="sw-dock-pack-row">
-                ${OPTION_PRESET_PACKS.map(pk => `<button type="button" class="sw-dock-pack-btn" data-pack="${esc(pk.id)}" title="${esc(pk.name)}">${esc(pk.shortLabel)}</button>`).join('')}
+
+            <div class="acu-cfg-count-bar">
+                <span class="acu-cfg-sub-label">快捷启用条数（前 N 项）</span>
+                <div class="acu-cfg-count-btns">
+                    ${[2, 3, 4, 5, 6].map(n => `
+                        <button type="button" class="acu-cfg-count-btn${activePrefixCount === n ? ' is-active' : ''}" data-quick-count="${n}">${n}</button>
+                    `).join('')}
+                </div>
             </div>
-            <div class="sw-dock-slots-list">
-                ${slots.map((slot, idx) => `
-                    <div class="sw-dock-slot-card ${slot.enabled ? '' : 'is-off'}" data-slot-idx="${idx}" data-slot-id="${esc(slot.id)}" data-slot-custom="${slot.custom ? '1' : '0'}" style="border-left: 3px solid ${esc(slot.color)};">
-                        <div class="sw-dock-slot-top">
-                            <label class="sw-dock-slot-toggle">
-                                <input type="checkbox" class="sw-slot-enable" ${slot.enabled ? 'checked' : ''} />
-                                <span>#${idx + 1}</span>
-                            </label>
-                            <input type="text" class="sw-slot-emoji" value="${esc(slot.emoji)}" maxlength="4" title="点击或手输 Emoji" />
-                            <input type="color" class="sw-slot-color" value="${esc(slot.color)}" title="专属渲染色" />
-                            <input type="text" class="sw-slot-label" value="${esc(slot.label)}" placeholder="倾向名称" />
-                            <select class="sw-slot-tpl">
-                                <option value="">模板…</option>
-                                ${OPTION_TENDENCY_LIBRARY.map(t => `<option value="${esc(t.id)}" ${slot.templateId === t.id ? 'selected' : ''}>${esc(t.emoji)} ${esc(t.label)}</option>`).join('')}
-                            </select>
-                            ${slot.custom ? `<button type="button" class="sw-slot-del-btn" data-del-slot="${idx}" title="删除该自定义槽位">🗑</button>` : ''}
-                        </div>
-                        <div class="sw-slot-swatch-strip">
-                            ${OPTION_EMOJI_PALETTE.slice(0, 8).map(em => `<button type="button" class="sw-mini-emoji-btn ${slot.emoji === em ? 'is-active' : ''}" data-slot-pick-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
-                            <span class="sw-slot-swatch-sep"></span>
-                            ${OPTION_COLOR_SWATCHES.slice(0, 6).map(c => `<button type="button" class="sw-mini-color-dot ${slot.color.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-slot-pick-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
-                        </div>
-                        <textarea class="sw-slot-prompt" rows="2" placeholder="输入倾向生成要求（支持 {{user}}）">${esc(slot.prompt)}</textarea>
-                    </div>
-                `).join('')}
+
+            <div class="acu-cfg-style-bar">
+                <span class="acu-cfg-sub-label">🎨 选项条外观样式</span>
+                <div class="acu-cfg-style-btns">
+                    ${Object.keys(OPTION_CARD_STYLE_META).map(k => `
+                        <button type="button" class="acu-cfg-style-btn${optionCardStyle === k ? ' is-active' : ''}" data-opt-style="${esc(k)}">${esc(styleLabels[k] || OPTION_CARD_STYLE_META[k].label)}</button>
+                    `).join('')}
+                </div>
             </div>
-            <div class="sw-add-slot-section">
-                <button type="button" class="sw-add-slot-trigger" data-act="toggle-add-slot">➕ 增加自定义选项（当前 ${slots.length}/20 槽）</button>
-                ${this.addSlotFormOpen ? `
-                    <div class="sw-add-slot-form">
-                        <div class="sw-qc-emoji-row">
-                            ${OPTION_EMOJI_PALETTE.slice(0, 12).map(em => `<button type="button" class="sw-mini-emoji-btn ${this.newSlotEmoji === em ? 'is-active' : ''}" data-new-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+
+            <div class="acu-cfg-list">
+                ${slots.map((slot, idx) => {
+                    const isVisualOpen = this.openVisualSlotIdx === idx;
+                    const canDelete = idx >= 6 || slot.custom === true;
+                    return `
+                        <div class="acu-cfg-card${slot.enabled ? '' : ' is-off'}" data-slot-idx="${idx}" data-slot-id="${esc(slot.id)}" data-slot-custom="${slot.custom ? '1' : '0'}" data-slot-enabled="${slot.enabled ? '1' : '0'}" style="border-left: 3px solid ${esc(slot.color)};">
+                            <div class="acu-cfg-card-top">
+                                <button type="button" class="acu-cfg-toggle${slot.enabled ? ' is-on' : ''}" data-toggle-slot="${idx}" aria-pressed="${slot.enabled ? 'true' : 'false'}">${slot.enabled ? '✓ 开启' : '关闭'}</button>
+                                <span class="acu-cfg-idx">#${idx + 1}</span>
+                                <button type="button" class="acu-cfg-visual-btn${isVisualOpen ? ' is-open' : ''}" data-toggle-visual="${idx}" title="点击设置此项图标 Emoji 与渲染颜色">
+                                    <span class="acu-cfg-vis-em">${esc(slot.emoji)}</span>
+                                    <span class="acu-cfg-vis-dot" style="background:${esc(slot.color)};"></span>
+                                </button>
+                                <input type="text" class="acu-cfg-label-input" value="${esc(slot.label)}" placeholder="倾向名称" />
+                                <select class="acu-cfg-tpl-select" title="从内置倾向库套用">
+                                    <option value="">📚 内置倾向库...</option>
+                                    ${OPTION_TENDENCY_LIBRARY.map(t => `<option value="${esc(t.id)}">${esc(t.emoji)} ${esc(t.label)}</option>`).join('')}
+                                </select>
+                                ${canDelete ? `<button type="button" class="acu-cfg-mini-btn is-danger" data-del-slot="${idx}">删除</button>` : ''}
+                            </div>
+                            ${isVisualOpen ? `
+                                <div class="acu-cfg-visual-drawer" data-visual-for="${idx}">
+                                    <div class="acu-cfg-vis-row">
+                                        <span class="acu-cfg-vis-lbl">图标 Emoji：</span>
+                                        <div class="acu-cfg-vis-items">
+                                            ${OPTION_EMOJI_PALETTE.slice(0, 10).map(em => `<button type="button" class="sw-mini-emoji-btn${slot.emoji === em ? ' is-active' : ''}" data-slot-pick-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+                                            <input type="text" class="acu-cfg-emoji-input" value="${esc(slot.emoji)}" maxlength="4" title="手动输入 Emoji" />
+                                        </div>
+                                    </div>
+                                    <div class="acu-cfg-vis-row">
+                                        <span class="acu-cfg-vis-lbl">渲染颜色：</span>
+                                        <div class="acu-cfg-vis-items">
+                                            ${OPTION_COLOR_SWATCHES.map(c => `<button type="button" class="sw-mini-color-dot${slot.color.toLowerCase() === c.toLowerCase() ? ' is-active' : ''}" data-slot-pick-color="${esc(c)}" style="background:${esc(c)};" title="${esc(c)}"></button>`).join('')}
+                                            <input type="color" class="acu-cfg-color-input" value="${esc(slot.color)}" title="自定义颜色" />
+                                        </div>
+                                    </div>
+                                </div>
+                            ` : ''}
+                            <textarea class="acu-cfg-prompt-input" rows="2" placeholder="输入该选项槽位的生成方向提示词（支持 {{user}}）...">${esc(slot.prompt)}</textarea>
                         </div>
-                        <div class="sw-qc-color-row">
-                            ${OPTION_COLOR_SWATCHES.map(c => `<button type="button" class="sw-mini-color-dot ${this.newSlotColor.toLowerCase() === c.toLowerCase() ? 'is-active' : ''}" data-new-color="${esc(c)}" style="background:${esc(c)};"></button>`).join('')}
-                            <input type="color" class="sw-new-slot-color-inp" value="${esc(this.newSlotColor)}" />
-                        </div>
-                        <div class="sw-add-slot-row">
-                            <input type="text" class="sw-new-slot-emoji-inp" value="${esc(this.newSlotEmoji)}" maxlength="4" placeholder="Emoji" style="width:46px; text-align:center;" />
-                            <input type="text" class="sw-new-slot-label-inp" placeholder="新选项倾向名称（如：腹黑设局）" style="flex:1;" />
-                        </div>
-                        <textarea class="sw-new-slot-prompt-inp" rows="2" placeholder="自定义生成提示词（支持 {{user}}，例如：以第三人称写 {{user}} 故意顺着对方陷阱反将一军，并附半句轻描淡写的反问。）"></textarea>
-                        <div style="display:flex; justify-content:flex-end; gap:6px;">
-                            <button type="button" class="acu-opt-foot-btn" data-act="cancel-add-slot">取消</button>
-                            <button type="button" class="acu-opt-foot-btn is-active" data-act="confirm-add-slot">保存并加入槽位</button>
-                        </div>
-                    </div>
-                ` : ''}
+                    `;
+                }).join('')}
             </div>
+
+            <button type="button" class="acu-cfg-add-btn" data-act="add-slot">➕ 添加选项预设条</button>
         `;
 
-        drawer.querySelector('[data-act="close-cfg"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.cfgOpen = false;
-            this.mountOrUpdate();
-        });
-        drawer.querySelector('[data-act="reset-slots"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            userState.optionSlots = cloneDefaultOptionSlots();
-            saveState();
-            showToast('已恢复默认 4+2 槽位');
-            this.mountOrUpdate();
-        });
-        drawer.querySelectorAll('[data-opt-style]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const nextStyle = btn.dataset.optStyle;
-                if (!OPTION_CARD_STYLE_META[nextStyle]) return;
-                userState.optionCardStyle = nextStyle;
-                saveState();
-                syncOptionCardStyleSelects(nextStyle);
-                showToast(`已切换：${OPTION_CARD_STYLE_META[nextStyle].short}`);
-                this.mountOrUpdate();
-            });
-        });
-        drawer.querySelectorAll('.sw-dock-pack-btn[data-pack]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const pack = OPTION_PRESET_PACKS.find(p => p.id === btn.dataset.pack);
-                if (!pack) return;
-                userState.optionSlots = pack.slots.map((s, idx) => ({
-                    index: idx + 1,
-                    id: `sw-opt-${idx + 1}`,
-                    ...s,
-                }));
-                saveState();
-                showToast(`已切换：${pack.shortLabel}`);
-                this.mountOrUpdate();
-            });
-        });
-
         const commitSlots = () => {
+            const curSlots = getOptionSlots();
             const next = [];
-            drawer.querySelectorAll('.sw-dock-slot-card').forEach((card, idx) => {
-                const en = Boolean(card.querySelector('.sw-slot-enable')?.checked);
-                const lbl = String(card.querySelector('.sw-slot-label')?.value || '').trim() || `方向 ${idx + 1}`;
-                const prm = String(card.querySelector('.sw-slot-prompt')?.value || '').trim();
-                const tpl = String(card.querySelector('.sw-slot-tpl')?.value || '');
-                const emoji = String(card.querySelector('.sw-slot-emoji')?.value || '').trim() || OPTION_EMOJI_PALETTE[idx % OPTION_EMOJI_PALETTE.length];
-                const color = String(card.querySelector('.sw-slot-color')?.value || '').trim() || OPTION_COLOR_SWATCHES[idx % OPTION_COLOR_SWATCHES.length];
+            drawer.querySelectorAll('.acu-cfg-card').forEach((card, idx) => {
+                const prev = curSlots[idx] || {};
+                const en = card.dataset.slotEnabled === '1';
+                const lbl = String(card.querySelector('.acu-cfg-label-input')?.value || '').trim() || `方向 ${idx + 1}`;
+                const prm = String(card.querySelector('.acu-cfg-prompt-input')?.value || '').trim();
+                const emInp = card.querySelector('.acu-cfg-emoji-input');
+                const colInp = card.querySelector('.acu-cfg-color-input');
+                const emoji = String(emInp ? emInp.value : (prev.emoji || '')).trim() || OPTION_EMOJI_PALETTE[idx % OPTION_EMOJI_PALETTE.length];
+                const rawColor = String(colInp ? colInp.value : (prev.color || '')).trim();
+                const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : (prev.color || OPTION_COLOR_SWATCHES[idx % OPTION_COLOR_SWATCHES.length]);
                 next.push({
                     index: idx + 1,
-                    id: card.dataset.slotId || `sw-opt-${idx + 1}`,
+                    id: card.dataset.slotId || prev.id || `sw-opt-${idx + 1}`,
                     enabled: en,
                     custom: card.dataset.slotCustom === '1',
-                    templateId: tpl,
+                    templateId: prev.templateId || '',
                     label: lbl,
                     short: lbl.slice(0, 2),
                     emoji,
@@ -1141,135 +1035,196 @@ export const OptionDock = {
             saveState();
         };
 
-        drawer.querySelectorAll('.sw-dock-slot-card').forEach(card => {
-            card.querySelector('.sw-slot-enable')?.addEventListener('change', () => {
-                commitSlots();
-                this.mountOrUpdate();
-            });
-            card.querySelector('.sw-slot-label')?.addEventListener('change', commitSlots);
-            card.querySelector('.sw-slot-prompt')?.addEventListener('change', commitSlots);
-            card.querySelector('.sw-slot-emoji')?.addEventListener('change', () => {
-                commitSlots();
-                this.mountOrUpdate();
-            });
-            card.querySelector('.sw-slot-color')?.addEventListener('change', (e) => {
-                card.style.borderLeftColor = e.target.value;
-                commitSlots();
-                this.mountOrUpdate();
-            });
-            card.querySelectorAll('[data-slot-pick-emoji]').forEach(eb => {
-                eb.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const inp = card.querySelector('.sw-slot-emoji');
-                    if (inp) inp.value = eb.dataset.slotPickEmoji;
-                    commitSlots();
-                    this.mountOrUpdate();
-                });
-            });
-            card.querySelectorAll('[data-slot-pick-color]').forEach(cb => {
-                cb.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const inp = card.querySelector('.sw-slot-color');
-                    if (inp) inp.value = cb.dataset.slotPickColor;
-                    card.style.borderLeftColor = cb.dataset.slotPickColor;
-                    commitSlots();
-                    this.mountOrUpdate();
-                });
-            });
-            card.querySelector('.sw-slot-tpl')?.addEventListener('change', (e) => {
-                const picked = OPTION_TENDENCY_LIBRARY.find(t => t.id === e.target.value);
-                if (!picked) return;
-                const lblEl = card.querySelector('.sw-slot-label');
-                const prmEl = card.querySelector('.sw-slot-prompt');
-                const emEl = card.querySelector('.sw-slot-emoji');
-                const colEl = card.querySelector('.sw-slot-color');
-                if (lblEl) lblEl.value = picked.label;
-                if (prmEl) prmEl.value = picked.prompt;
-                if (emEl) emEl.value = picked.emoji;
-                if (colEl) colEl.value = picked.color;
-                commitSlots();
-                showToast(`已套用模板：${picked.emoji} ${picked.label}`);
-                this.mountOrUpdate();
-            });
-            card.querySelector('[data-del-slot]')?.addEventListener('click', (e) => {
+        drawer.querySelector('[data-act="close-cfg"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.cfgOpen = false;
+            this.openVisualSlotIdx = -1;
+            this.mountOrUpdate();
+        });
+
+        drawer.querySelector('[data-act="reset-slots"]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            userState.optionSlots = cloneDefaultOptionSlots();
+            this.openVisualSlotIdx = -1;
+            saveState();
+            showToast('已恢复默认 4+2 选项预设');
+            this.mountOrUpdate();
+        });
+
+        drawer.querySelectorAll('.acu-cfg-pack-btn[data-pack]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const delIdx = parseInt(card.dataset.slotIdx, 10);
-                const cur = getOptionSlots();
-                if (cur.length <= 1 || Number.isNaN(delIdx)) return;
-                cur.splice(delIdx, 1);
-                userState.optionSlots = cur.map((s, i) => ({ ...s, index: i + 1 }));
+                const pack = OPTION_PRESET_PACKS.find(p => p.id === btn.dataset.pack);
+                if (!pack) return;
+                userState.optionSlots = pack.slots.map((s, idx) => ({
+                    index: idx + 1,
+                    id: `sw-opt-${idx + 1}`,
+                    ...s,
+                }));
+                this.openVisualSlotIdx = -1;
                 saveState();
-                showToast('已删除自定义选项槽');
+                showToast(`已套用：${pack.name}`);
                 this.mountOrUpdate();
             });
         });
 
-        drawer.querySelector('[data-act="toggle-add-slot"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (slots.length >= 20) {
-                showToast('最多支持 20 个行动选项槽位', true);
-                return;
-            }
-            this.addSlotFormOpen = !this.addSlotFormOpen;
-            this.mountOrUpdate();
-        });
-        drawer.querySelector('[data-act="cancel-add-slot"]')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this.addSlotFormOpen = false;
-            this.mountOrUpdate();
-        });
-        drawer.querySelectorAll('[data-new-emoji]').forEach(btn => {
+        drawer.querySelectorAll('[data-quick-count]').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.newSlotEmoji = btn.dataset.newEmoji;
-                const inp = drawer.querySelector('.sw-new-slot-emoji-inp');
-                if (inp) inp.value = this.newSlotEmoji;
-                drawer.querySelectorAll('[data-new-emoji]').forEach(b => b.classList.toggle('is-active', b === btn));
+                const n = parseInt(btn.dataset.quickCount, 10);
+                if (!Number.isFinite(n) || n < 1) return;
+                const cur = getOptionSlots();
+                userState.optionSlots = cur.map((s, idx) => ({
+                    ...s,
+                    index: idx + 1,
+                    enabled: idx < n,
+                }));
+                saveState();
+                showToast(`已快捷启用前 ${n} 项`);
+                this.mountOrUpdate();
             });
         });
-        drawer.querySelectorAll('[data-new-color]').forEach(dot => {
-            dot.addEventListener('click', (e) => {
+
+        drawer.querySelectorAll('[data-opt-style]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.newSlotColor = dot.dataset.newColor;
-                const inp = drawer.querySelector('.sw-new-slot-color-inp');
-                if (inp) inp.value = this.newSlotColor;
-                drawer.querySelectorAll('[data-new-color]').forEach(d => d.classList.toggle('is-active', d === dot));
+                const nextStyle = btn.dataset.optStyle;
+                if (!OPTION_CARD_STYLE_META[nextStyle]) return;
+                userState.optionCardStyle = nextStyle;
+                saveState();
+                syncOptionCardStyleSelects(nextStyle);
+                showToast(`已切换：${styleLabels[nextStyle] || OPTION_CARD_STYLE_META[nextStyle].short}`);
+                this.mountOrUpdate();
             });
         });
-        drawer.querySelector('.sw-new-slot-color-inp')?.addEventListener('input', (e) => {
-            this.newSlotColor = e.target.value;
+
+        drawer.querySelectorAll('.acu-cfg-card').forEach(card => {
+            const idx = parseInt(card.dataset.slotIdx, 10);
+
+            card.querySelector('[data-toggle-slot]')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const cur = getOptionSlots();
+                if (!cur[idx]) return;
+                cur[idx] = { ...cur[idx], enabled: !cur[idx].enabled };
+                userState.optionSlots = cur;
+                saveState();
+                this.mountOrUpdate();
+            });
+
+            card.querySelector('[data-toggle-visual]')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.openVisualSlotIdx = this.openVisualSlotIdx === idx ? -1 : idx;
+                this.mountOrUpdate();
+            });
+
+            card.querySelector('.acu-cfg-label-input')?.addEventListener('change', commitSlots);
+            card.querySelector('.acu-cfg-prompt-input')?.addEventListener('change', commitSlots);
+
+            card.querySelector('.acu-cfg-emoji-input')?.addEventListener('change', (e) => {
+                const cur = getOptionSlots();
+                if (!cur[idx]) return;
+                const val = String(e.target.value || '').trim();
+                cur[idx] = { ...cur[idx], emoji: val || cur[idx].emoji };
+                userState.optionSlots = cur;
+                saveState();
+                this.mountOrUpdate();
+            });
+
+            card.querySelector('.acu-cfg-color-input')?.addEventListener('change', (e) => {
+                const cur = getOptionSlots();
+                if (!cur[idx]) return;
+                cur[idx] = { ...cur[idx], color: e.target.value };
+                userState.optionSlots = cur;
+                saveState();
+                this.mountOrUpdate();
+            });
+
+            card.querySelectorAll('[data-slot-pick-emoji]').forEach(eb => {
+                eb.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const cur = getOptionSlots();
+                    if (!cur[idx]) return;
+                    cur[idx] = { ...cur[idx], emoji: eb.dataset.slotPickEmoji };
+                    userState.optionSlots = cur;
+                    saveState();
+                    this.mountOrUpdate();
+                });
+            });
+
+            card.querySelectorAll('[data-slot-pick-color]').forEach(cb => {
+                cb.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const cur = getOptionSlots();
+                    if (!cur[idx]) return;
+                    cur[idx] = { ...cur[idx], color: cb.dataset.slotPickColor };
+                    userState.optionSlots = cur;
+                    saveState();
+                    this.mountOrUpdate();
+                });
+            });
+
+            card.querySelector('.acu-cfg-tpl-select')?.addEventListener('change', (e) => {
+                const picked = OPTION_TENDENCY_LIBRARY.find(t => t.id === e.target.value);
+                e.target.value = '';
+                if (!picked) return;
+                const cur = getOptionSlots();
+                if (!cur[idx]) return;
+                cur[idx] = {
+                    ...cur[idx],
+                    templateId: picked.id,
+                    label: picked.label,
+                    short: picked.short || picked.label.slice(0, 2),
+                    emoji: picked.emoji,
+                    color: picked.color,
+                    prompt: picked.prompt,
+                };
+                userState.optionSlots = cur;
+                saveState();
+                showToast(`已套用内置倾向：${picked.emoji} ${picked.label}`);
+                this.mountOrUpdate();
+            });
+
+            card.querySelector('[data-del-slot]')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const cur = getOptionSlots();
+                if (cur.length <= 1 || Number.isNaN(idx)) return;
+                cur.splice(idx, 1);
+                userState.optionSlots = cur.map((s, i) => ({ ...s, index: i + 1 }));
+                if (this.openVisualSlotIdx === idx) this.openVisualSlotIdx = -1;
+                else if (this.openVisualSlotIdx > idx) this.openVisualSlotIdx -= 1;
+                saveState();
+                showToast('已删除该选项预设条');
+                this.mountOrUpdate();
+            });
         });
-        drawer.querySelector('[data-act="confirm-add-slot"]')?.addEventListener('click', (e) => {
+
+        drawer.querySelector('[data-act="add-slot"]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            const em = String(drawer.querySelector('.sw-new-slot-emoji-inp')?.value || this.newSlotEmoji || '✨').trim() || '✨';
-            const col = String(drawer.querySelector('.sw-new-slot-color-inp')?.value || this.newSlotColor || '#38bdf8').trim();
-            const lbl = String(drawer.querySelector('.sw-new-slot-label-inp')?.value || '').trim();
-            const prm = String(drawer.querySelector('.sw-new-slot-prompt-inp')?.value || '').trim();
-            if (!lbl) {
-                showToast('请先填写新选项倾向名称', true);
-                return;
-            }
             const cur = getOptionSlots();
             if (cur.length >= 20) {
-                showToast('已达 20 槽位上限', true);
+                showToast('最多支持 20 条行动选项预设', true);
                 return;
             }
+            const nextNum = cur.length + 1;
+            const em = OPTION_EMOJI_PALETTE[(nextNum - 1) % OPTION_EMOJI_PALETTE.length] || '✨';
+            const col = OPTION_COLOR_SWATCHES[(nextNum - 1) % OPTION_COLOR_SWATCHES.length] || '#38bdf8';
             cur.push({
-                index: cur.length + 1,
+                index: nextNum,
                 id: `sw-opt-custom-${Date.now().toString(36)}`,
                 enabled: true,
                 custom: true,
                 templateId: '',
-                label: lbl,
-                short: lbl.slice(0, 2),
+                label: `自定义倾向 ${nextNum}`,
+                short: `自定`,
                 emoji: em,
-                color: /^#[0-9a-f]{6}$/i.test(col) ? col : '#38bdf8',
-                prompt: prm || `以第三人称写 {{user}} 展现「${lbl}」的行动并自然附带半句贴合人物性格的口语台词。`,
+                color: col,
+                prompt: '以第三人称写 {{user}} 展现该倾向的具体肢体动作，并自然附带半句符合人物语气的简短口语台词。',
             });
             userState.optionSlots = cur;
+            this.openVisualSlotIdx = cur.length - 1;
+            this.pendingScrollSlotIdx = cur.length - 1;
             saveState();
-            this.addSlotFormOpen = false;
-            showToast(`已新增槽位：${em} ${lbl}`);
+            showToast(`已新增第 #${nextNum} 条选项预设（可随时修改图标、颜色与提示词）`);
             this.mountOrUpdate();
         });
 

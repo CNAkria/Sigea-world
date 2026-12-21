@@ -107,13 +107,23 @@ export function parseFastChannelResponse(rawReply) {
         choices = parseChoiceLines(choicesMatch[1]);
     }
 
+    // Fallback: if model omitted <sigea_choices> tags, extract numbered choice lines outside <sigea_annotated_prose>
+    if (choices.length === 0) {
+        const outsideProse = raw
+            .replace(/<sigea_annotated_prose(?:\s[^>]*)?>[\s\S]*?(?:<\/sigea_annotated_prose>|$)/gi, '\n')
+            .trim();
+        if (outsideProse) {
+            choices = parseChoiceLines(outsideProse, { numberedOnly: true });
+        }
+    }
+
     return { annotatedProse, choices };
 }
 
 /**
- * Parse numbered choice lines (`1. ...` .. `6. ...`) cleanly, stripping markdown/prefix noise.
+ * Parse numbered choice lines (`1. ...` .. `20. ...`) cleanly, stripping markdown/prefix noise.
  */
-export function parseChoiceLines(rawBlock) {
+export function parseChoiceLines(rawBlock, { numberedOnly = false } = {}) {
     if (!rawBlock || typeof rawBlock !== 'string') return [];
     const lines = rawBlock
         .replace(/\r\n/g, '\n')
@@ -126,7 +136,7 @@ export function parseChoiceLines(rawBlock) {
         if (/^```/.test(line)) continue;
         const m = line.match(/^(?:[-*•]\s*)?(?:\d{1,2}\s*[\.。、\)\]]\s*)(.+)$/);
         let item = m ? m[1].trim() : '';
-        if (!item && lines.length <= 6 && !/^</.test(line)) {
+        if (!item && !numberedOnly && lines.length <= 20 && !/^</.test(line)) {
             item = line;
         }
         if (!item) continue;
@@ -136,7 +146,7 @@ export function parseChoiceLines(rawBlock) {
             out.push(item);
         }
     }
-    return out.slice(0, 6);
+    return out.slice(0, 20);
 }
 
 /**

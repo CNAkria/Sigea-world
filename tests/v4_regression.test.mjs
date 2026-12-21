@@ -326,6 +326,7 @@ const {
 const {
     NON_CHARACTER_ENTITY_SET,
     stripProseForFastChannel,
+    parseChoiceLines,
     parseFastChannelResponse,
     parseAnnotatedProse,
     projectTagsToSpans,
@@ -376,12 +377,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.2.0 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.2.1 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.2.0', () => {
+await test('1. Version metadata is 4.2.1', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.2.0');
-    assert.equal(EXTENSION_VERSION, '4.2.0');
+    assert.equal(manifest.version, '4.2.1');
+    assert.equal(EXTENSION_VERSION, '4.2.1');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -858,8 +859,18 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     assert.match(header.innerHTML, /data-vc-tab="choices"/);
     assert.match(header.innerHTML, /data-vc-tab="colorizer"/);
     assert.match(header.innerHTML, /data-vc-tab="database"/);
-    // v4.2.0: 7 skin dots removed from top bar (moved to settings)
-    assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'v4.2.0 top bar must NOT render skin dots');
+    // v4.2.1: normal-size clear Chinese pills (NO .is-compact icon dots, NO ▾ chevron, NO skin dots)
+    assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'Top bar must NOT render skin dots');
+    assert.doesNotMatch(header.innerHTML, /is-compact/, 'v4.2.1 top bar must NOT shrink tabs into .is-compact icon dots');
+    assert.doesNotMatch(header.innerHTML, /sw-vc-chevron/, 'v4.2.1 top bar must NOT render redundant chevron');
+    assert.match(header.innerHTML, /选项\(2\)/, 'Choices tab must show clear Chinese label with count');
+    assert.match(header.innerHTML, />着色</, 'Colorizer tab must show clear Chinese label');
+    assert.match(header.innerHTML, /数据<span class="sw-vc-lbl-extra">库<\/span>/, 'Database tab must show 数据库 with responsive extra span');
+    // v4.2.1: 5-item footer bar without ➕自定义
+    const footerBar = dock.querySelector('.acu-opt-footer-bar');
+    assert.ok(footerBar, 'Footer bar must exist');
+    assert.equal(footerBar.children.length, 5, 'Footer bar must have strictly 5 items (no ➕自定义)');
+    assert.doesNotMatch(footerBar.textContent, /➕自定义/, 'Must NOT contain ➕自定义');
 
     // Verify busy state toggles .is-busy class cleanly
     OptionDock.statusState = { busy: true, label: '⚡ 解析中…' };
@@ -1181,7 +1192,10 @@ await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossl
     const foldEl = mesText.querySelector('.sw-thought-fold');
     assert.ok(foldEl, 'Thought span must render as .sw-thought-fold when enableThoughtFold=true');
     assert.equal(foldEl.getAttribute('data-open'), '0', 'Must start collapsed');
-    assert.equal(foldEl.querySelector('.sw-th-surface')?.textContent, '🎭 艾薇尔');
+    assert.equal(foldEl.querySelector('.sw-th-mask')?.textContent, '🎭');
+    assert.equal(foldEl.querySelector('.sw-th-nm')?.textContent, '艾薇尔');
+    assert.equal(foldEl.querySelector('.sw-th-surface')?.textContent, '🎭艾薇尔');
+    assert.equal(foldEl.querySelector('.sw-th-txt')?.textContent, '明明心里慌得厉害，手却怎么都松不开。');
 
     // Click expand -> collapse -> expand multiple times
     foldEl.dispatchEvent({ type: 'click', stopPropagation() {} });
@@ -1195,6 +1209,21 @@ await test('13. v4.2.0 Thought Fold (default OFF): click open/close + 100% lossl
     unwrapColoredSpans(mesText);
     assert.equal(pEl.textContent, origVisible, 'After unwrap, textContent MUST equal original plain text verbatim');
     assert.equal(mesText.querySelectorAll('.sw-th-surface').length, 0);
+
+    // Also test literal *心声* with paired outer asterisks -> visually hidden in .sw-th-delim, 100% restored verbatim on unwrap!
+    const pLiteral = mockDoc.createElement('p');
+    pLiteral.appendChild(mockDoc.createTextNode('艾薇尔侧过脸，“随你便。”*明明心里慌得厉害，手却怎么都松不开。*希恩笑了笑。'));
+    mesText.innerHTML = '';
+    mesText.childNodes = [];
+    mesText.appendChild(pLiteral);
+    const literalBefore = pLiteral.textContent;
+    ProseColorizer.renderFloor(0);
+    const litFold = mesText.querySelector('.sw-thought-fold');
+    assert.ok(litFold, 'Literal *thought* must fold');
+    assert.equal(litFold.querySelector('.sw-th-txt')?.textContent, '明明心里慌得厉害，手却怎么都松不开。', 'Outer asterisks must be separated into hidden .sw-th-delim');
+    assert.equal(litFold.querySelectorAll('.sw-th-delim').length, 2, 'Paired opening and closing * must be placed in .sw-th-delim');
+    unwrapColoredSpans(mesText);
+    assert.equal(pLiteral.textContent, literalBefore, 'Unwrapping literal *thought* must restore exact original asterisks verbatim');
 
     // Disable & clear prompt
     userState.enableThoughtFold = false;
@@ -1327,4 +1356,90 @@ await test('15. v4.2.0 Dynamic 1..20 Option Slots (Emoji/Color auto-fill) + Dedi
     userState.optionSlots = null;
 });
 
-console.log(`\nALL ${passed} v4.2.0 REGRESSION TESTS PASSED!`);
+await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choices Auto-Upgrade & Rescue + >6 Choices Parsing', async () => {
+    // 16a. <sigea_choices> MUST appear BEFORE <sigea_annotated_prose> in buildFastChannelPayload()
+    const payload = buildFastChannelPayload({
+        apiConfig: { apiType: 'openai', model: 'pg-gemini-helium', maxTokens: 32768 },
+        origProse: '艾薇尔看着他，“想好了吗。”',
+        protagonistName: '希恩',
+        enabledSlots: getOptionSlots().filter(s => s.enabled),
+        wantColorize: true,
+        wantChoices: true,
+    });
+    const sysPrompt = payload.body.messages[0].content;
+    const userPrompt = payload.body.messages[payload.body.messages.length - 1].content;
+    const sysChoiceIdx = sysPrompt.indexOf('<sigea_choices>');
+    const sysProseIdx = sysPrompt.indexOf('<sigea_annotated_prose>');
+    assert.ok(sysChoiceIdx > 0 && sysProseIdx > sysChoiceIdx, 'System prompt must place <sigea_choices> BEFORE <sigea_annotated_prose>');
+    const usrChoiceIdx = userPrompt.indexOf('<sigea_choices>');
+    const usrProseIdx = userPrompt.indexOf('<sigea_annotated_prose>');
+    assert.ok(usrChoiceIdx > 0 && usrProseIdx > usrChoiceIdx, 'User prompt expectedBlocks must place <sigea_choices> BEFORE <sigea_annotated_prose>');
+
+    // 16b. parseChoiceLines supports >6 items (up to 20) & parseFastChannelResponse extracts un-tagged numbered choices outside prose
+    const tenLines = Array.from({ length: 10 }, (_, i) => `${i + 1}. 希恩做出第 ${i + 1} 种具体破局动作。`).join('\n');
+    assert.equal(parseChoiceLines(tenLines).length, 10, 'parseChoiceLines must support >6 items (up to 20)');
+
+    const fallbackRaw = `1. 希恩轻叩桌面，“换个条件。”\n2. 希恩侧身观察窗外动静。\n<sigea_annotated_prose><艾薇尔>艾薇尔</艾薇尔>笑了笑。</sigea_annotated_prose>`;
+    const parsedFallback = parseFastChannelResponse(fallbackRaw);
+    assert.equal(parsedFallback.choices.length, 2, 'Fallback extraction must rescue numbered choices outside <sigea_annotated_prose>');
+    assert.match(parsedFallback.annotatedProse, /<艾薇尔>艾薇尔<\/艾薇尔>/);
+
+    // 16c. mode: 'colorize' with enableActionChoices=true auto-upgrades to also produce choices AND self-heals via rescue call if primary omits choices
+    userState.apiConfig = {
+        apiType: 'openai',
+        baseUrl: 'https://gcli.ggchan.dev/v1',
+        apiKey: 'sk-test-v421',
+        model: 'pg-gemini-helium',
+        temperature: 0.3,
+        maxTokens: 16384,
+    };
+    userState.fastChannelApiMode = 'preset';
+    userState.fastChannelPresetName = '';
+    userState.enableProseColorizer = true;
+    userState.enableActionChoices = true;
+    userState.colorizerMode = 'api_with_prepass';
+
+    stContext.chat = [{
+        name: '艾薇尔',
+        is_user: false,
+        is_system: false,
+        swipe_id: 0,
+        mes: '艾薇尔微微扬眉，“你打算怎么收场？”',
+        extra: {},
+    }];
+
+    const origFetch = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        calls.push(body);
+        // Call 1 simulates a response that returns ONLY annotated prose (missing <sigea_choices>), triggering self-healing rescue Call 2!
+        const content = calls.length === 1
+            ? `<sigea_annotated_prose><艾薇尔>艾薇尔</艾薇尔>微微扬眉，<艾薇尔>“你打算怎么收场？”</艾薇尔></sigea_annotated_prose>`
+            : `<sigea_choices>\n1. 希恩反手合上文件夹，“按我定的规矩收场。”\n2. 希恩退后半步打量门外走廊。\n</sigea_choices>`;
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] }),
+        };
+    };
+
+    try {
+        const rec = await FastChannel.runForFloor(0, { mode: 'colorize', force: true });
+        assert.equal(calls.length, 2, 'mode: colorize must auto-upgrade to wantChoices=true and fire rescue call when primary omits choices');
+        assert.ok(calls[0].messages[0].content.includes('<sigea_choices>'), 'Primary call must request choices when auto-upgraded');
+        assert.equal(rec.spans.length, 2, 'Primary colorize spans must be preserved');
+        assert.equal(rec.choices.length, 2, 'Self-healing rescue must deliver choices alongside colorize spans');
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+
+    // 16d. Verify CSS removes v4.2.0 dark outline & restores borderless thought fold
+    const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    assert.doesNotMatch(cssText, /--vc-bar-bg:\s*#14141a/, 'v4.2.1 must remove #14141a black dock override');
+    assert.doesNotMatch(cssText, /outline-offset:\s*-5px/, 'v4.2.1 must remove double crimson inner outline');
+    assert.match(cssText, /@keyframes sw-th-mist/, 'v4.2.1 must include original sw-th-mist thought animation');
+});
+
+console.log(`\nALL ${passed} v4.2.1 REGRESSION TESTS PASSED!`);

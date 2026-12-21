@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.2.0",
-  "description": "Sigea world v4.2.0 — 虚空核心黑曜石A3对称顶栏（42px大头像+正中静动状态机倒影大脑VOID/CORE+单行右翼）、B4无框倒影Emoji四套选项样式与动态自定义槽位、表里心声点击展开、独立快通道API面板、JSONL落盘与移动端流畅度深度优化",
+  "version": "4.2.1",
+  "description": "Sigea world v4.2.1 — 1:1还原原版莉莉丝毛玻璃横条+正中静动状态机倒影大脑+右侧正常中文页签、1:1原版无框表里心声点击展开、1:1原版行动选项生成设置与同格式添加预设条、选项前置输出与着色选项一体化防截断",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

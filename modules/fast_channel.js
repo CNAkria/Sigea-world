@@ -323,8 +323,22 @@ export function buildFastChannelPayload({
     const rollTail = generateKunlunRollBlock(2, 10);
 
     const taskSections = [];
+    // Anti-truncation order: ALWAYS emit lightweight <sigea_choices> (~150 tokens) FIRST before long <sigea_annotated_prose>!
+    if (wantChoices && enabledSlots.length > 0) {
+        const slotLines = enabledSlots
+            .map((s, idx) => `${idx + 1}. 【${s.label}】${substituteMacros(s.prompt, uName)}`)
+            .join('\n');
+        taskSections.push(`【任务 1（必须最先输出）：生成场内行动选项】
+请务必在回复最顶部**首先输出** <sigea_choices>...</sigea_choices> 区块，严格按以下 ${enabledSlots.length} 个倾向槽位逐行输出 \`1.\` 至 \`${enabledSlots.length}.\` 共 ${enabledSlots.length} 条行动选项（直接输出行动正文，不要附带 【策略破局】 等分类前缀）：
+${slotLines}
+${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
+    }
+
     if (wantColorize) {
-        taskSections.push(`【任务 A：场内正文角色对白/心声/人名精确打标】
+        const proseHeading = (wantChoices && enabledSlots.length > 0)
+            ? '【任务 2（紧接在 </sigea_choices> 之后输出）：场内正文角色对白/心声/人名精确打标】'
+            : '【任务 A：场内正文角色对白/心声/人名精确打标】';
+        taskSections.push(`${proseHeading}
 请将下方 <target_prose> 内的正文**一字不改、一标点不改、一换行不改**地原样重吐在 <sigea_annotated_prose>...</sigea_annotated_prose> 内，仅在对应位置套上精确语义标签：
 1. 非主角的有声对白：用 <角色标准名>"台词"</角色标准名>（或对应引号）完整包裹该角色的每句对白；同一自然段内有多截对白或不同说话人时分别准确包裹。
 2. 非主角的未出口念头或行内 *斜体心声*：用 <角色标准名心声>心声文本</角色标准名心声> 包裹（务必保留原文中的星号 * 与全部文字一字不改，以确保坐标 100% 精确投影）。
@@ -333,19 +347,9 @@ export function buildFastChannelPayload({
 5. **原文零篡改硬锁**：剥除你添加的 <角色名> 与 <角色名心声> 标签后，剩余纯文本必须与 <target_prose> 逐字逐标点 100% 一致，禁止删减、润色、补字或改写标点。`);
     }
 
-    if (wantChoices && enabledSlots.length > 0) {
-        const slotLines = enabledSlots
-            .map((s, idx) => `${idx + 1}. 【${s.label}】${substituteMacros(s.prompt, uName)}`)
-            .join('\n');
-        taskSections.push(`【任务 B：生成场内行动选项】
-紧接着在 <sigea_choices>...</sigea_choices> 区块内，严格按以下 ${enabledSlots.length} 个倾向槽位逐行输出 \`1.\` 至 \`${enabledSlots.length}.\` 共 ${enabledSlots.length} 条行动选项（直接输出行动正文，不要附带 【策略破局】 等分类前缀）：
-${slotLines}
-${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
-    }
-
     const rawExtraPrompt = String(userState.fastChannelExtraPrompt || '').trim();
     const extraPromptSection = rawExtraPrompt
-        ? `\n\n【用户自定义附加要求】（以下要求仅调整行动选项风格与角色识别偏好，绝不可违反「任务 A 原文一字不改」的硬锁）：\n${substituteMacros(rawExtraPrompt, uName)}`
+        ? `\n\n【用户自定义附加要求】（以下要求仅调整行动选项风格与角色识别偏好，绝不可违反「正文原文一字不改」的硬锁）：\n${substituteMacros(rawExtraPrompt, uName)}`
         : '';
 
     const systemText = [
@@ -353,7 +357,7 @@ ${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
         KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
         `<fast_channel_spec>
 你是 Sigea world 场内结构化标注与行动选项引擎（纯后台结构化处理通道，无任何角色扮演或第四面墙吐槽人格）。
-严禁输出任何寒暄、解释、代码块围栏、思考过程、情绪标签或吐槽；只按要求输出指定的闭合 XML 区块。
+严禁输出任何寒暄、解释、代码块围栏、思考过程、情绪标签或吐槽；只按要求顺序输出指定的闭合 XML 区块。
 
 ${taskSections.join('\n\n')}${extraPromptSection}
 </fast_channel_spec>`,
@@ -376,11 +380,11 @@ ${taskSections.join('\n\n')}${extraPromptSection}
     ].filter(Boolean).join('\n\n');
 
     const expectedBlocks = [
-        wantColorize ? '<sigea_annotated_prose>...</sigea_annotated_prose>' : '',
         (wantChoices && enabledSlots.length > 0) ? '<sigea_choices>...</sigea_choices>' : '',
+        wantColorize ? '<sigea_annotated_prose>...</sigea_annotated_prose>' : '',
     ].filter(Boolean).join(' 与 ');
 
-    const userTurn2 = `请严格按上方规约直接输出 ${expectedBlocks}，不加任何前缀说明或 Markdown 代码块。\n${rollTail}`;
+    const userTurn2 = `请严格按上方规约顺序直接输出 ${expectedBlocks}，不加任何前缀说明或 Markdown 代码块。\n${rollTail}`;
 
     if (apiConfig.apiType === 'openai') {
         const body = {
@@ -569,14 +573,24 @@ export const FastChannel = {
         const origProse = stripProseForFastChannel(rawMes);
         if (!origProse || (!force && isErrorOrEmptyFloor(rawMes, origProse))) return null;
 
+        const swipeId = getCurrentFloorSwipeId(idx);
+        const proseHash = computeProseHash(origProse);
+        const existing = getFastChannelRecord(idx, swipeId);
+        const floorScopeKey = `${getChatScopeKey()}:${idx}:${swipeId}`;
+
         const colorizerMode = userState.colorizerMode || 'api_with_prepass';
         const wantColorize = (mode === 'both' || mode === 'colorize')
             && userState.enableProseColorizer !== false
             && colorizerMode !== 'local_only';
         const enabledSlots = getOptionSlots().filter(s => s.enabled);
-        const wantChoices = (mode === 'both' || mode === 'choices')
-            && userState.enableActionChoices !== false
-            && enabledSlots.length > 0;
+        const choicesAllowed = userState.enableActionChoices !== false && enabledSlots.length > 0;
+        const missingChoicesOnFloor = !Array.isArray(existing?.choices) || existing.choices.length === 0;
+        // Unified guarantee: even if caller passed mode='colorize', upgrade to include choices whenever choices are enabled & missing or forced!
+        const wantChoices = choicesAllowed && (
+            mode === 'both' ||
+            mode === 'choices' ||
+            (mode === 'colorize' && (force || missingChoicesOnFloor))
+        );
 
         if (!wantColorize && !wantChoices) return null;
 
@@ -585,14 +599,13 @@ export const FastChannel = {
             return null;
         }
 
-        const swipeId = getCurrentFloorSwipeId(idx);
-        const proseHash = computeProseHash(origProse);
-        const existing = getFastChannelRecord(idx, swipeId);
-        const floorScopeKey = `${getChatScopeKey()}:${idx}:${swipeId}`;
-
         // Strict dedupe lock: skip if already completed or in-flight for this chatKey:mesId:swipeId unless forced
         if (!force && this.completedFloorKeys.has(floorScopeKey)) {
-            return existing || null;
+            const hasSpansNow = !wantColorize || Array.isArray(existing?.spans);
+            const hasChoicesNow = !wantChoices || (Array.isArray(existing?.choices) && existing.choices.length > 0);
+            if (hasSpansNow && hasChoicesNow) {
+                return existing || null;
+            }
         }
         if (!force && existing && existing.annotatedHash === proseHash) {
             const hasSpans = !wantColorize || Array.isArray(existing.spans);
@@ -673,6 +686,34 @@ export const FastChannel = {
             if (!reply) return null;
 
             const parsed = parseFastChannelResponse(reply);
+            let finalChoices = Array.isArray(parsed.choices) ? parsed.choices : [];
+
+            // Self-healing fallback: if choices were requested but model omitted them, fire a lightweight tail-context choices rescue immediately
+            if (wantChoices && enabledSlots.length > 0 && finalChoices.length === 0) {
+                try {
+                    const rescuePayload = buildFastChannelPayload({
+                        apiConfig,
+                        origProse: origProse.slice(-3600),
+                        recentFloors: recentFloors.slice(-1),
+                        protagonistName: uName,
+                        rosterHints: [],
+                        enabledSlots,
+                        wantColorize: false,
+                        wantChoices: true,
+                        attempt: 1,
+                    });
+                    const rescueReply = await sendFastChannelHttp(apiConfig, rescuePayload);
+                    if (rescueReply && !isSoftRefusalText(rescueReply)) {
+                        const rescueParsed = parseFastChannelResponse(rescueReply);
+                        if (rescueParsed.choices.length > 0) {
+                            finalChoices = rescueParsed.choices;
+                        }
+                    }
+                } catch (rescueErr) {
+                    console.warn('[Sigea world] FastChannel choices rescue skipped:', rescueErr?.message || rescueErr);
+                }
+            }
+
             const patch = {
                 annotatedHash: proseHash,
                 origProseLength: origProse.length,
@@ -685,9 +726,9 @@ export const FastChannel = {
                 patch.exactMatch = projected.exactMatch;
                 patch.origProseSnapshot = origProse;
             }
-            if (wantChoices && parsed.choices.length > 0) {
-                patch.choices = parsed.choices;
-                patch.choiceMeta = parsed.choices.map((_, i) => {
+            if (wantChoices && finalChoices.length > 0) {
+                patch.choices = finalChoices;
+                patch.choiceMeta = finalChoices.map((_, i) => {
                     const sl = enabledSlots[i] || enabledSlots[i % enabledSlots.length] || {};
                     return {
                         emoji: sl.emoji || OPTION_EMOJI_PALETTE[i % OPTION_EMOJI_PALETTE.length],
