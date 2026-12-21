@@ -377,12 +377,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.2.2 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.2.3 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.2.2', () => {
+await test('1. Version metadata is 4.2.3', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.2.2');
-    assert.equal(EXTENSION_VERSION, '4.2.2');
+    assert.equal(manifest.version, '4.2.3');
+    assert.equal(EXTENSION_VERSION, '4.2.3');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -859,15 +859,26 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
     assert.match(header.innerHTML, /🧠/);
     assert.match(header.innerHTML, /data-vc-tab="choices"/);
     assert.match(header.innerHTML, /data-vc-tab="colorizer"/);
-    assert.match(header.innerHTML, /data-vc-tab="database"/);
-    // v4.2.1: normal-size clear Chinese pills (NO .is-compact icon dots, NO ▾ chevron, NO skin dots)
+    // v4.2.3: without ACU data, database tab is auto-hidden!
+    assert.doesNotMatch(header.innerHTML, /data-vc-tab="database"/, 'Without ACU database tables, database tab must be hidden by default');
+    assert.deepEqual(
+        OptionDock.getVisibleTabs({ legacyActive: false, hasAcuData: false }).map(t => t.id),
+        ['choices', 'colorizer'],
+        'getVisibleTabs must omit database when hasAcuData=false and voidCoreShowDbTabWhenEmpty=false'
+    );
+    assert.deepEqual(
+        OptionDock.getVisibleTabs({ legacyActive: false, hasAcuData: true }).map(t => t.id),
+        ['choices', 'colorizer', 'database'],
+        'getVisibleTabs must automatically include database when hasAcuData=true'
+    );
+    // v4.2.3: Emoji + Chinese pills without numeric suffix, no .is-compact, no chevron, no skin dots
     assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'Top bar must NOT render skin dots');
-    assert.doesNotMatch(header.innerHTML, /is-compact/, 'v4.2.1 top bar must NOT shrink tabs into .is-compact icon dots');
-    assert.doesNotMatch(header.innerHTML, /sw-vc-chevron/, 'v4.2.1 top bar must NOT render redundant chevron');
-    assert.match(header.innerHTML, /选项\(2\)/, 'Choices tab must show clear Chinese label with count');
-    assert.match(header.innerHTML, />着色</, 'Colorizer tab must show clear Chinese label');
-    assert.match(header.innerHTML, /数据<span class="sw-vc-lbl-extra">库<\/span>/, 'Database tab must show 数据库 with responsive extra span');
-    // v4.2.1: 5-item footer bar without ➕自定义
+    assert.doesNotMatch(header.innerHTML, /is-compact/, 'Top bar must NOT shrink tabs into .is-compact icon dots');
+    assert.doesNotMatch(header.innerHTML, /sw-vc-chevron/, 'Top bar must NOT render redundant chevron');
+    assert.doesNotMatch(header.innerHTML, /选项\(\d+\)/, 'v4.2.3 choices pill must NOT append numeric count suffix');
+    assert.match(header.innerHTML, /🎯[\s\S]*?选项/, 'Choices pill must display 🎯 选项');
+    assert.match(header.innerHTML, /🎨[\s\S]*?着色/, 'Colorizer pill must display 🎨 着色');
+    // v4.2.1+: 5-item footer bar without ➕自定义
     const footerBar = dock.querySelector('.acu-opt-footer-bar');
     assert.ok(footerBar, 'Footer bar must exist');
     assert.equal(footerBar.children.length, 5, 'Footer bar must have strictly 5 items (no ➕自定义)');
@@ -1436,16 +1447,18 @@ await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choic
         globalThis.fetch = origFetch;
     }
 
-    // 16d. Verify CSS removes v4.2.0 dark outline, removes broken ::after reflections, & restores native -webkit-box-reflect + borderless thought fold
+    // 16d. Verify v4.2.3 zero-lag CSS (no backdrop-filter on dock/style_3, no dock box-reflect, idle 0 infinite blink, grayscale->color brain state machine)
     const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
     assert.doesNotMatch(cssText, /--vc-bar-bg:\s*#14141a/, 'Must remove #14141a black dock override');
     assert.doesNotMatch(cssText, /outline-offset:\s*-5px/, 'Must remove double crimson inner outline');
-    assert.doesNotMatch(cssText, /\.sw-opt-emoji-wrap::after/, 'v4.2.2 must remove broken scaleY(-0.62) ::after emoji reflection');
-    assert.doesNotMatch(cssText, /\.sw-vc-brain-core::after/, 'v4.2.2 must remove broken scaleY(-0.6) ::after brain reflection');
-    assert.match(cssText, /\.sw-opt-emoji[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'v4.2.2 must use native -webkit-box-reflect on .sw-opt-emoji');
-    assert.match(cssText, /\.sw-vc-brain-glyph[\s\S]*?font-size:\s*24px[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'v4.2.2 must enlarge brain to 24px with native -webkit-box-reflect');
-    assert.match(cssText, /\.sw-void-core-dock\.is-collapsed[\s\S]*?-webkit-box-reflect:\s*below\s+4px/, 'v4.2.2 must restore whole-bar bottom reflection on collapsed dock');
+    assert.doesNotMatch(cssText, /\.sw-opt-emoji-wrap::after/, 'Must remove broken scaleY(-0.62) ::after emoji reflection');
+    assert.doesNotMatch(cssText, /\.sw-vc-brain-core::after/, 'Must remove broken scaleY(-0.6) ::after brain reflection');
+    assert.match(cssText, /\.sw-opt-emoji[\s\S]*?-webkit-box-reflect:\s*below\s+1px/, 'Must use native -webkit-box-reflect on .sw-opt-emoji');
+    assert.match(cssText, /\.sw-void-core-dock\.lilith-embedded-dash[\s\S]*?backdrop-filter:\s*none\s*!important[\s\S]*?-webkit-box-reflect:\s*none\s*!important/, 'v4.2.3 dock must disable backdrop-filter and outer box-reflect for zero scroll jank');
+    assert.match(cssText, /\.sw-vc-cot-rgb::after[\s\S]*?animation:\s*none\s*!important/, 'v4.2.3 idle VOID CORE must disable infinite RGB blink animation');
+    assert.match(cssText, /\.sw-vc-brain-glyph[\s\S]*?filter:\s*grayscale\(100%\)[\s\S]*?-webkit-box-reflect:\s*none\s*!important/, 'v4.2.3 idle brain must be grayscale with no reflection');
+    assert.match(cssText, /\.sw-void-core-dock\.is-busy \.sw-vc-brain-glyph[\s\S]*?filter:\s*grayscale\(0%\)[\s\S]*?-webkit-box-reflect:\s*below\s+1\.5px/, 'v4.2.3 busy brain must light up full color with reflection');
     assert.match(cssText, /@keyframes sw-th-mist/, 'Must include original sw-th-mist thought animation');
 });
 
-console.log(`\nALL ${passed} v4.2.2 REGRESSION TESTS PASSED!`);
+console.log(`\nALL ${passed} v4.2.3 REGRESSION TESTS PASSED!`);

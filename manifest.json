@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.2.2",
-  "description": "Sigea world v4.2.2 — 1:1莉莉丝毛玻璃横条([头像 VOID CORE | 24px绝对居中倒影大脑 | 选项/着色/数据库])与整条底镜面倒影、原生-webkit-box-reflect零重叠选项Emoji倒影、原版无框表里心声、原版行动选项生成设置与着色选项一体化防截断",
+  "version": "4.2.3",
+  "description": "Sigea world v4.2.3 — 零掉帧渲染优化(去展开backdrop-filter/外框倒影/空闲无限动画)、1:1原版去色/上色倒影大脑状态机、大号三层RGB VOID CORE、Emoji+文字无数字胶囊与无数据库自动隐藏、紧贴消息框底边",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

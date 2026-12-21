@@ -1,6 +1,6 @@
-// modules/option_dock.js — Sigea world v4.2.2 Unified Bottom Dock:
-// 虚空核心 (VOID_CORE) 1:1 Original Lilith Frosted Bar ([42px Avatar VOID CORE] | [24px Absolute-Center Reflected 🧠] | [选项/着色/数据库])
-// + Whole-Bar Bottom Reflection + Native -webkit-box-reflect Option Emojis + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
+// modules/option_dock.js — Sigea world v4.2.3 Unified Bottom Dock:
+// 虚空核心 (VOID_CORE) Zero-Lag Frosted-Tone Bar ([42px Avatar + 13px 3-Layer RGB VOID CORE] | [24px Grayscale->Color Reflected 🧠] | [🎯 选项 / 🎨 着色 / auto 📊 数据库])
+// + Flush bottom margin + Native -webkit-box-reflect Option Emojis + 1:1 Original 行动选项生成设置 + Integrated Colorize+Choices
 
 import {
     FALLBACK_AVATAR,
@@ -303,14 +303,14 @@ export const OptionDock = {
 
     getVisibleTabs({ legacyActive, hasAcuData }) {
         const allowChoicesOrColor = !legacyActive && (userState.enableActionChoices !== false || userState.enableProseColorizer !== false);
-        const showDbTab = Boolean(userState.injectDashboard) || hasAcuData || Boolean(userState.voidCoreShowDbTabWhenEmpty);
+        const showDbTab = Boolean(hasAcuData) || Boolean(userState.voidCoreShowDbTabWhenEmpty);
 
         return VOID_CORE_TABS.filter(tab => {
             if (tab.id === 'choices' || tab.id === 'colorizer') {
                 return allowChoicesOrColor;
             }
             if (tab.id === 'database') {
-                return legacyActive ? Boolean(userState.injectDashboard) : (showDbTab || allowChoicesOrColor);
+                return legacyActive ? Boolean(userState.injectDashboard) : showDbTab;
             }
             return !legacyActive;
         });
@@ -393,7 +393,7 @@ export const OptionDock = {
         }
 
         const targetId = legacyActive ? VOID_CORE_DB_DOCK_ID : DOCK_ID;
-        const sig = `v422:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
+        const sig = `v423:${targetId}:${latest.mesId}:${swipeId}:${legacyActive ? 1 : 0}:${styleMode}:${isCollapsed ? 1 : 0}:${activeTab}:${visibleTabs.map(t => t.id).join(',')}:${visibleChoices.length}:${tabSig}`;
 
         const existing = document.querySelector('[data-sw-void-core="1"]');
         if (existing && existing.id === targetId && existing.parentElement === mountHost && existing.getAttribute('data-sw-dock-sig') === sig) {
@@ -411,6 +411,7 @@ export const OptionDock = {
         container.setAttribute('data-sw-dock-sig', sig);
         container.setAttribute('data-mes-id', String(latest.mesId));
         container.setAttribute('data-active-tab', activeTab);
+        container.setAttribute('data-tab-count', String(visibleTabs.length));
         container.setAttribute('style', 'margin-top: 8px; width: 100%; clear: both;');
 
         // Dedicated inline toast line (never crowds the single-line footer toolbar)
@@ -436,14 +437,11 @@ export const OptionDock = {
 
         const tabPillsHtml = visibleTabs.map(tab => {
             const isActive = activeTab === tab.id;
-            const hasCount = tab.id === 'choices' && visibleChoices.length > 0;
-            let labelHtml = esc(tab.label);
-            if (tab.id === 'choices') {
-                labelHtml = hasCount ? `选项(${visibleChoices.length})` : '选项';
-            } else if (tab.id === 'database') {
-                labelHtml = '<span class="sw-vc-pill-txt">数据<span class="sw-vc-lbl-extra">库</span></span>';
-            }
-            return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${labelHtml}</button>`;
+            const iconHtml = `<span class="sw-vc-pill-ico" aria-hidden="true">${esc(tab.icon)}</span>`;
+            const labelHtml = tab.id === 'database'
+                ? '<span class="sw-vc-pill-txt">数据<span class="sw-vc-lbl-extra">库</span></span>'
+                : `<span class="sw-vc-pill-txt">${esc(tab.label)}</span>`;
+            return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${iconHtml}${labelHtml}</button>`;
         }).join('');
 
         // Top 1:1 Original Lilith Frosted Bar: [42px Avatar VOID CORE]  |  [24px Absolute-Center 🧠]  |  [选项(4) 着色 数据库]
