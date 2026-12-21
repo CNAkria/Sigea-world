@@ -3724,12 +3724,12 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     opacity: 0.94;
 }
 
-/* Render Mode 1: Stroke (default — White Core #FFFFFF + 1px Colored Stroke paint-order: stroke fill) */
+/* Render Mode 1: Stroke (default — White Core #FFFFFF + 1.25px Colored Stroke paint-order: stroke fill, high-DPI Luker optimized) */
 .sw-colored-span.sw-mode-stroke,
 .sw-colored-legacy.sw-mode-stroke {
     color: #ffffff;
     -webkit-text-fill-color: #ffffff;
-    -webkit-text-stroke: 1px var(--sw-c1, #38bdf8);
+    -webkit-text-stroke: 1.25px var(--sw-c1, #38bdf8);
     paint-order: stroke fill;
 }
 
@@ -3753,26 +3753,30 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     paint-order: stroke fill;
 }
 
-/* Tiered Glow System (pure text-shadow — 0 GPU filter layers!) */
+/* Tiered Glow System (pure text-shadow with !important to pierce Luker body.noShadows * { text-shadow: none !important; }) */
 .sw-colored-span.sw-tier-t0,
 .sw-colored-legacy.sw-tier-t0 {
-    -webkit-text-stroke: 1px var(--sw-c1, #00aaff);
+    -webkit-text-stroke: 1.25px var(--sw-c1, #00aaff);
+    text-shadow:
+        0 0 1.5px rgba(0, 0, 0, 0.94),
+        0 0 5px var(--sw-c1, #00aaff),
+        0 0 11px color-mix(in srgb, var(--sw-c1, #00aaff) 62%, transparent) !important;
     animation: sw-quinn-breathe 3.6s ease-in-out infinite;
 }
 
 .sw-colored-span.sw-tier-t1,
 .sw-colored-legacy.sw-tier-t1 {
     text-shadow:
-        0 0 1.5px rgba(0, 0, 0, 0.88),
-        0 0 3.5px color-mix(in srgb, var(--sw-c1, #ec2b6e) 58%, transparent),
-        0 0 7px color-mix(in srgb, var(--sw-c1, #ec2b6e) 32%, transparent);
+        0 0 1.5px rgba(0, 0, 0, 0.92),
+        0 0 4.5px color-mix(in srgb, var(--sw-c1, #ec2b6e) 72%, transparent),
+        0 0 8.5px color-mix(in srgb, var(--sw-c1, #ec2b6e) 42%, transparent) !important;
 }
 
 .sw-colored-span.sw-tier-t2,
 .sw-colored-legacy.sw-tier-t2 {
     text-shadow:
-        0 0 1px rgba(0, 0, 0, 0.78),
-        0 0 2.5px color-mix(in srgb, var(--sw-c1, #38bdf8) 38%, transparent);
+        0 0 1.5px rgba(0, 0, 0, 0.92),
+        0 0 4px color-mix(in srgb, var(--sw-c1, #38bdf8) 65%, transparent) !important;
 }
 
 /* ==================== Click-to-Expand Role Inner Thought Fold (1:1 Original Sigea B1 Borderless 🎭角色名) ==================== */
@@ -3846,11 +3850,11 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     font-style: normal;
     color: #ffffff;
     -webkit-text-fill-color: #ffffff;
-    -webkit-text-stroke: 1px var(--sw-c1, #38bdf8);
+    -webkit-text-stroke: 1.25px var(--sw-c1, #38bdf8);
     paint-order: stroke fill;
     text-shadow:
-        0 0 1.5px rgba(0, 0, 0, 0.88),
-        0 0 3.8px color-mix(in srgb, var(--sw-c1, #38bdf8) 45%, transparent);
+        0 0 1.5px rgba(0, 0, 0, 0.92),
+        0 0 4.2px color-mix(in srgb, var(--sw-c1, #38bdf8) 68%, transparent) !important;
 }
 
 .sw-thought-fold.sw-mode-solid .sw-th-nm,
@@ -3896,13 +3900,13 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
 .sw-thought-fold .sw-th-txt {
     color: #ffffff;
     -webkit-text-fill-color: #ffffff;
-    -webkit-text-stroke: 0.9px var(--sw-c1, #38bdf8);
+    -webkit-text-stroke: 1.15px var(--sw-c1, #38bdf8);
     paint-order: stroke fill;
     font-weight: 700;
     font-style: normal;
     text-shadow:
-        0 0 1.2px rgba(0, 0, 0, 0.88),
-        0 0 3px color-mix(in srgb, var(--sw-c1, #38bdf8) 38%, transparent);
+        0 0 1.5px rgba(0, 0, 0, 0.92),
+        0 0 3.8px color-mix(in srgb, var(--sw-c1, #38bdf8) 62%, transparent) !important;
 }
 
 /* Soft Non-Blocking Fast Channel Shimmer Bar */

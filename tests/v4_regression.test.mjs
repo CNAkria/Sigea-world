@@ -333,9 +333,11 @@ const {
 const {
     NON_CHARACTER_ENTITY_SET,
     stripProseForFastChannel,
+    buildIndexedProseForFastChannel,
     parseChoiceLines,
     parseFastChannelResponse,
     parseAnnotatedProse,
+    projectIndexedRolesToSpans,
     projectTagsToSpans,
     projectSpansBetweenTexts,
 } = await import('../modules/tag_projector.js');
@@ -351,6 +353,7 @@ const {
 const {
     ProseColorizer,
     unwrapColoredSpans,
+    unwrapFinishedTextSegments,
     computeSafeLocalPrepassSpans,
     extractLegacyChoicesFromRaw,
     upgradeLegacyArchivedDom,
@@ -385,12 +388,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.3.0 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.3.1 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.3.0', () => {
+await test('1. Version metadata is 4.3.1', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.3.0');
-    assert.equal(EXTENSION_VERSION, '4.3.0');
+    assert.equal(manifest.version, '4.3.1');
+    assert.equal(EXTENSION_VERSION, '4.3.1');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -1385,7 +1388,7 @@ await test('15. v4.2.0 Dynamic 1..20 Option Slots (Emoji/Color auto-fill) + Dedi
 });
 
 await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choices Auto-Upgrade & Rescue + >6 Choices Parsing', async () => {
-    // 16a. <sigea_choices> MUST appear BEFORE <sigea_annotated_prose> in buildFastChannelPayload()
+    // 16a. <sigea_choices> MUST appear BEFORE <sigea_roles> (v4.3.1 default zero-echo) AND before <sigea_annotated_prose> in legacy protocol
     const payload = buildFastChannelPayload({
         apiConfig: { apiType: 'openai', model: 'gemini-2.5-flash', maxTokens: 63999 },
         origProse: '艾薇尔看着他，“想好了吗。”',
@@ -1397,11 +1400,23 @@ await test('16. v4.2.1 Anti-Truncation Choices First + Integrated Colorize+Choic
     const sysPrompt = payload.body.messages[0].content;
     const userPrompt = payload.body.messages[payload.body.messages.length - 1].content;
     const sysChoiceIdx = sysPrompt.indexOf('<sigea_choices>');
-    const sysProseIdx = sysPrompt.indexOf('<sigea_annotated_prose>');
-    assert.ok(sysChoiceIdx > 0 && sysProseIdx > sysChoiceIdx, 'System prompt must place <sigea_choices> BEFORE <sigea_annotated_prose>');
+    const sysRolesIdx = sysPrompt.indexOf('<sigea_roles>');
+    assert.ok(sysChoiceIdx > 0 && sysRolesIdx > sysChoiceIdx, 'System prompt must place <sigea_choices> BEFORE <sigea_roles>');
     const usrChoiceIdx = userPrompt.indexOf('<sigea_choices>');
-    const usrProseIdx = userPrompt.indexOf('<sigea_annotated_prose>');
-    assert.ok(usrChoiceIdx > 0 && usrProseIdx > usrChoiceIdx, 'User prompt expectedBlocks must place <sigea_choices> BEFORE <sigea_annotated_prose>');
+    const usrRolesIdx = userPrompt.indexOf('<sigea_roles>');
+    assert.ok(usrChoiceIdx > 0 && usrRolesIdx > usrChoiceIdx, 'User prompt expectedBlocks must place <sigea_choices> BEFORE <sigea_roles>');
+
+    const legacyPayload = buildFastChannelPayload({
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-flash', maxTokens: 63999 },
+        origProse: '艾薇尔看着他，“想好了吗。”',
+        protagonistName: '希恩',
+        enabledSlots: getOptionSlots().filter(s => s.enabled),
+        wantColorize: true,
+        wantChoices: true,
+        protocol: 'annotated',
+    });
+    const legSys = legacyPayload.body.messages[0].content;
+    assert.ok(legSys.indexOf('<sigea_choices>') > 0 && legSys.indexOf('<sigea_annotated_prose>') > legSys.indexOf('<sigea_choices>'));
 
     // 16b. parseChoiceLines supports >6 items (up to 20) & parseFastChannelResponse extracts un-tagged numbered choices outside prose
     const tenLines = Array.from({ length: 10 }, (_, i) => `${i + 1}. 希恩做出第 ${i + 1} 种具体破局动作。`).join('\n');
@@ -1622,4 +1637,239 @@ await test('17. v4.3.0 Dual Void Core Busy Effects (B2-A / B2-B) + previewBusyEf
     assert.doesNotMatch(settingsHtml, forbiddenRe, 'settings.html must contain ZERO private proxy/model strings');
 });
 
-console.log(`\nALL ${passed} v4.3.0 REGRESSION TESTS PASSED!`);
+await test('18. v4.3.1 Zero-Echo <sigea_roles> Indexer + SAFETY_BLOCK Retry & Error Hint + unwrapFinishedTextSegments + body.noShadows !important', async () => {
+    // 18a. buildIndexedProseForFastChannel + <sigea_roles> (D#, T#, ALIAS, protagonist exclusion, 0-mutation)
+    const origProse = '走廊灯光明亮，田边老师推了推眼镜，“下节课别迟到。”freya则在厨房整理茶杯，*明明昨晚没睡好。*希恩笑了笑，“知道了。”*先把名单核对完。*';
+    const origSnapshot = String(origProse);
+    const { indexedProse, items } = buildIndexedProseForFastChannel(origProse);
+    assert.equal(origProse, origSnapshot, 'buildIndexedProseForFastChannel must NEVER mutate origProse');
+    assert.deepEqual(items.map(i => `${i.id}:${i.kind}`), ['D1:dialogue', 'T1:thought', 'D2:dialogue', 'T2:thought']);
+    assert.ok(indexedProse.includes('⟦D1⟧“下节课别迟到。”'));
+    assert.ok(indexedProse.includes('⟦T1⟧*明明昨晚没睡好。*'));
+    assert.ok(indexedProse.includes('⟦D2⟧“知道了。”'));
+    assert.ok(indexedProse.includes('⟦T2⟧*先把名单核对完。*'));
+
+    const mockRolesReply = `<sigea_choices>
+1. 希恩收起笔记跟上田边老师，“顺路聊两句？”
+2. 希恩绕进厨房接过茶杯，“我来搭把手。”
+</sigea_choices>
+<sigea_roles>
+D1=田边惠子
+T1=芙蕾雅
+D2=希恩
+T2=希恩
+ALIAS:田边老师=田边惠子
+ALIAS:freya=芙蕾雅
+ALIAS:塞拉菲=艾薇尔
+</sigea_roles>`;
+
+    const parsed = parseFastChannelResponse(mockRolesReply);
+    assert.equal(parsed.hasRolesBlock, true);
+    assert.equal(parsed.choices.length, 2);
+    assert.equal(parsed.roleMap.get('D1'), '田边惠子');
+    assert.equal(parsed.roleMap.get('T1'), '芙蕾雅');
+    assert.equal(parsed.aliases.length, 2, 'Non-character entity 塞拉菲 must be filtered out of aliases');
+
+    const proj = projectIndexedRolesToSpans(origProse, items, parsed.roleMap, parsed.aliases, { ctxUserName: '希恩' });
+    assert.equal(proj.exactMatch, true);
+    assert.equal(proj.projectedCount, 4, 'Expected 2 mentions (田边老师, freya) + 1 dialogue (D1) + 1 thought (T1), excluding protagonist D2 & T2');
+    assert.equal(origProse.slice(proj.spans[0].start, proj.spans[0].end), '田边老师');
+    assert.equal(proj.spans[0].kind, 'mention');
+    assert.equal(proj.spans[0].roleName, '田边惠子');
+    assert.equal(origProse.slice(proj.spans[1].start, proj.spans[1].end), '“下节课别迟到。”');
+    assert.equal(proj.spans[1].kind, 'dialogue');
+    assert.equal(proj.spans[1].roleName, '田边惠子');
+    assert.equal(origProse.slice(proj.spans[2].start, proj.spans[2].end), 'freya');
+    assert.equal(proj.spans[2].kind, 'mention');
+    assert.equal(proj.spans[2].roleName, '芙蕾雅');
+    assert.equal(origProse.slice(proj.spans[3].start, proj.spans[3].end), '*明明昨晚没睡好。*');
+    assert.equal(proj.spans[3].kind, 'thought');
+    assert.equal(proj.spans[3].roleName, '芙蕾雅');
+    assert.ok(proj.spans.every(s => s.roleName !== '希恩'), 'Protagonist D2/T2 must be strictly excluded');
+
+    // 18b. FastChannel.runForFloor: default 4-turn <sigea_roles> + SAFETY_BLOCK (content_filter) auto-retry even when autoRetryOnRefusal=false + OptionDock error hint on persistent failure
+    userState.autoRetryOnRefusal = false;
+    userState.fastChannelApiMode = 'preset';
+    userState.fastChannelPresetName = '';
+    userState.fastChannelReasoningEffort = 'low';
+    userState.apiConfig = {
+        apiType: 'openai',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test-v431',
+        model: 'gemini-2.5-flash',
+        temperature: 0.25,
+        maxTokens: 63999,
+    };
+    userState.enableProseColorizer = true;
+    userState.enableActionChoices = true;
+    userState.colorizerMode = 'api_with_prepass';
+
+    stContext.chat = [{
+        name: '芙蕾雅',
+        is_user: false,
+        is_system: false,
+        swipe_id: 0,
+        mes: origProse,
+        extra: {},
+    }];
+
+    const origFetch = globalThis.fetch;
+    const reqBodies = [];
+    globalThis.fetch = async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        reqBodies.push(body);
+        if (reqBodies.length === 1) {
+            // Attempt 1 triggers content_filter -> SAFETY_BLOCK
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: () => 'application/json' },
+                text: async () => JSON.stringify({
+                    choices: [{ finish_reason: 'content_filter', message: { content: '' } }],
+                }),
+            };
+        }
+        // Attempt 2 succeeds with compact <sigea_choices> + <sigea_roles>
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({
+                choices: [{ finish_reason: 'stop', message: { content: mockRolesReply } }],
+            }),
+        };
+    };
+
+    try {
+        const saved = await FastChannel.runForFloor(0, { mode: 'both', force: true });
+        assert.equal(reqBodies.length, 2, 'SAFETY_BLOCK on attempt 1 MUST trigger automatic retry even when autoRetryOnRefusal=false');
+        assert.equal(reqBodies[0].messages.length, 4, 'FastChannel must use full 4-turn Kunlun handshake');
+        assert.match(reqBodies[0].messages[0].content, /<sigea_roles>/, 'Default FastChannel prompt must use zero-echo <sigea_roles>');
+        assert.match(reqBodies[0].messages[1].content, /⟦D1⟧/, 'Turn 2 must carry indexed ⟦D1⟧ anchors');
+        assert.equal(reqBodies[0].reasoning_effort, 'low', 'Attempt 1 respects configured low reasoning_effort');
+        assert.equal(reqBodies[1].reasoning_effort, 'medium', 'Attempt 2 safety retry elevates low -> medium');
+        assert.ok(saved && saved.protocol === 'indexed');
+        assert.equal(saved.spans.length, 4);
+        assert.equal(saved.choices.length, 2);
+        assert.equal(FastChannel.getLastFloorError(0, 0), '', 'Error map must clear on success');
+        assert.equal(stContext.chat[0].mes, origProse, 'chat[0].mes must stay 100% unmodified');
+
+        // Persistent failure -> records error & displays visible hint in OptionDock empty state
+        stContext.chat[0].swipe_id = 1;
+        globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({
+                choices: [{ finish_reason: 'content_filter', message: { content: '' } }],
+            }),
+        });
+        const failRes = await FastChannel.runForFloor(0, { mode: 'both', force: true });
+        assert.equal(failRes, null);
+        const errHintStr = FastChannel.getLastFloorError(0, 1);
+        assert.match(errHintStr, /SAFETY_BLOCK/, 'Persistent SAFETY_BLOCK must be recorded in lastErrorByFloor');
+
+        // Mount OptionDock on swipe 1 (no choices) and verify error hint renders
+        const chatEl = mockDoc.createElement('div');
+        chatEl.id = 'chat';
+        mockDoc.body.appendChild(chatEl);
+        const mesEl = mockDoc.createElement('div');
+        mesEl.className = 'mes';
+        mesEl.setAttribute('mesid', '0');
+        mesEl.setAttribute('is_user', 'false');
+        const mesBlock = mockDoc.createElement('div');
+        mesBlock.className = 'mes_block';
+        mesEl.appendChild(mesBlock);
+        chatEl.appendChild(mesEl);
+        userState.voidCoreCollapsed = false;
+        userState.voidCoreActiveTab = 'choices';
+        OptionDock.init();
+        const dock = mockDoc.getElementById(DOCK_ID);
+        assert.match(dock.querySelector('.acu-opt-empty-hint')?.textContent || '', /本楼快通道未完成（.*SAFETY_BLOCK.*）/, 'OptionDock empty hint must surface FastChannel error reason');
+        OptionDock.destroy();
+        chatEl.remove();
+        stContext.chat[0].swipe_id = 0;
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+
+    // 18c. unwrapFinishedTextSegments: merges Luker streaming <span class="text_segment"> char fragments into single continuous nodes & single .sw-thought-fold
+    const prevFold = userState.enableThoughtFold;
+    userState.enableThoughtFold = true;
+    const chatEl2 = mockDoc.createElement('div');
+    chatEl2.id = 'chat';
+    mockDoc.body.appendChild(chatEl2);
+    const mesEl2 = mockDoc.createElement('div');
+    mesEl2.className = 'mes';
+    mesEl2.setAttribute('mesid', '0');
+    mesEl2.setAttribute('is_user', 'false');
+    const mesBlock2 = mockDoc.createElement('div');
+    mesBlock2.className = 'mes_block';
+    const mesText2 = mockDoc.createElement('div');
+    mesText2.className = 'mes_text';
+    const p2 = mockDoc.createElement('p');
+    const appendCharSegments = (parentEl, text) => {
+        for (const ch of Array.from(text)) {
+            const sp = mockDoc.createElement('span');
+            sp.className = 'text_segment';
+            sp.appendChild(mockDoc.createTextNode(ch));
+            parentEl.appendChild(sp);
+        }
+    };
+    appendCharSegments(p2, '田边惠子停住脚步，');
+    const em2 = mockDoc.createElement('em');
+    appendCharSegments(em2, '明明心里早就慌了。');
+    p2.appendChild(em2);
+    mesText2.appendChild(p2);
+    mesBlock2.appendChild(mesText2);
+    mesEl2.appendChild(mesBlock2);
+    chatEl2.appendChild(mesEl2);
+
+    const segRawProse = '田边惠子停住脚步，*明明心里早就慌了。*';
+    stContext.chat = [{
+        name: '田边惠子',
+        is_user: false,
+        is_system: false,
+        swipe_id: 0,
+        mes: segRawProse,
+        extra: {
+            sigeaWorld: {
+                fastChannel: {
+                    '0': {
+                        spans: [
+                            { roleName: '田边惠子', kind: 'mention', start: 0, end: 4 },
+                            { roleName: '田边惠子', kind: 'thought', start: 9, end: 20 },
+                        ],
+                        origProseSnapshot: segRawProse,
+                        exactMatch: true,
+                    },
+                },
+            },
+        },
+    }];
+
+    assert.ok(mesText2.querySelectorAll('.text_segment').length >= 15, 'Fixture should start with char-by-char text_segment spans');
+    ProseColorizer.renderFloor(0);
+    assert.equal(mesText2.querySelectorAll('.text_segment').length, 0, 'All finished span.text_segment shells must be unwrapped');
+    const mentions = p2.querySelectorAll('.sw-colored-span');
+    assert.equal(mentions.length, 2, 'Should render exactly 1 contiguous mention span + 1 contiguous thought fold (NOT split char-by-char)');
+    assert.equal(mentions[0].textContent, '田边惠子', 'Name must be a single unbroken span');
+    const folds = p2.querySelectorAll('.sw-thought-fold');
+    assert.equal(folds.length, 1, 'Thought must be a single unbroken .sw-thought-fold');
+    assert.equal(folds[0].querySelector('.sw-th-txt')?.textContent, '明明心里早就慌了。');
+    unwrapColoredSpans(mesText2);
+    assert.equal(p2.textContent, '田边惠子停住脚步，明明心里早就慌了。', 'Unwrapping after text_segment merge must stay 100% lossless');
+    userState.enableThoughtFold = prevFold;
+    chatEl2.remove();
+
+    // 18d. style.css penetrates body.noShadows * { text-shadow: none !important; } with !important on T0/T1/T2 & thought fold + 1.25px stroke
+    const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    assert.match(cssText, /\.sw-colored-span\.sw-mode-stroke[\s\S]*?-webkit-text-stroke:\s*1\.25px/, 'Stroke mode must use 1.25px stroke for high-DPI mobile clarity');
+    assert.match(cssText, /\.sw-colored-span\.sw-tier-t0[\s\S]*?text-shadow:[\s\S]*?!important;/, 'T0 text-shadow must carry !important');
+    assert.match(cssText, /\.sw-colored-span\.sw-tier-t1[\s\S]*?text-shadow:[\s\S]*?!important;/, 'T1 text-shadow must carry !important');
+    assert.match(cssText, /\.sw-colored-span\.sw-tier-t2[\s\S]*?text-shadow:[\s\S]*?!important;/, 'T2 text-shadow must carry !important');
+    assert.match(cssText, /\.sw-thought-fold \.sw-th-nm[\s\S]*?text-shadow:[\s\S]*?!important;/, 'Thought fold name text-shadow must carry !important');
+    assert.match(cssText, /\.sw-thought-fold \.sw-th-txt[\s\S]*?text-shadow:[\s\S]*?!important;/, 'Thought fold body text-shadow must carry !important');
+});
+
+console.log(`\nALL ${passed} v4.3.1 REGRESSION TESTS PASSED!`);

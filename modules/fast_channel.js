@@ -1,4 +1,4 @@
-// modules/fast_channel.js — Sigea world v4.2.0 Channel A: In-scene zero-persona merged Fast Channel (</> Prose Colorizer + Action Choices)
+// modules/fast_channel.js — Sigea world v4.3.1 Channel A: Zero-Echo Indexed Anchor Fast Channel (<sigea_choices> + <sigea_roles>) + Full Kunlun 4-Layer Handshake & Safety Rescue
 // Strictly isolated from Channel B (Companion Commentary). NEVER mutates chat[mesId].mes.
 
 import { getSTContext, userState, saveChatMessagesSafe } from './storage.js';
@@ -7,7 +7,10 @@ import {
     GOOGLE_SAFETY_FULL,
     GOOGLE_SAFETY_CORE4,
     KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
+    KUNLUN_MANUSCRIPT_ACK,
     generateKunlunRollBlock,
+    extractTavernKunlunSandbox,
+    sanitizeCompanionContextText,
     extractAndStripModelOutput,
     parseOpenAiStreamOrJsonResponse,
     isSoftRefusalText,
@@ -16,7 +19,9 @@ import {
 } from './jailbreak.js';
 import {
     stripProseForFastChannel,
+    buildIndexedProseForFastChannel,
     parseFastChannelResponse,
+    projectIndexedRolesToSpans,
     projectTagsToSpans,
     computeProseHash,
 } from './tag_projector.js';
@@ -306,27 +311,44 @@ export function resolveFastChannelApiConfig() {
 }
 
 /**
- * Build pure zero-persona Fast Channel request payload for OpenAI or Google Native.
- * Supports modes: 'both' (colorize + choices in 1 call), 'colorize', 'choices'.
+ * Build zero-persona Fast Channel request payload with full Kunlun 4-layer handshake
+ * (default protocol: 'indexed' zero-echo <sigea_choices> + <sigea_roles>; optional legacy 'annotated').
  */
 export function buildFastChannelPayload({
     apiConfig,
     origProse,
+    indexedProse = null,
+    indexItems = null,
     recentFloors = [],
     protagonistName = '希恩',
     rosterHints = [],
     enabledSlots = [],
     wantColorize = true,
     wantChoices = true,
+    floorId = null,
     attempt = 0,
+    protocol = 'indexed',
 }) {
     const uName = String(protagonistName || '希恩').trim() || '希恩';
     const protagList = [...getProtagonistSet(uName)];
-    const rollHead = generateKunlunRollBlock(2, 10);
-    const rollTail = generateKunlunRollBlock(2, 10);
+    const useIndexed = protocol !== 'annotated';
+    const tavernSandbox = extractTavernKunlunSandbox();
+
+    let resolvedIndexedProse = String(origProse || '');
+    let resolvedIndexItems = Array.isArray(indexItems) ? indexItems : [];
+    if (useIndexed && wantColorize) {
+        if (typeof indexedProse === 'string' && indexedProse.length > 0 && Array.isArray(indexItems)) {
+            resolvedIndexedProse = indexedProse;
+            resolvedIndexItems = indexItems;
+        } else {
+            const built = buildIndexedProseForFastChannel(origProse);
+            resolvedIndexedProse = built.indexedProse;
+            resolvedIndexItems = built.items;
+        }
+    }
 
     const taskSections = [];
-    // Anti-truncation order: ALWAYS emit lightweight <sigea_choices> (~150 tokens) FIRST before long <sigea_annotated_prose>!
+    // Anti-truncation order: ALWAYS emit lightweight <sigea_choices> FIRST!
     if (wantChoices && enabledSlots.length > 0) {
         const slotLines = enabledSlots
             .map((s, idx) => `${idx + 1}. 【${s.label}】${substituteMacros(s.prompt, uName)}`)
@@ -338,56 +360,86 @@ ${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
     }
 
     if (wantColorize) {
-        const proseHeading = (wantChoices && enabledSlots.length > 0)
-            ? '【任务 2（紧接在 </sigea_choices> 之后输出）：场内正文角色对白/心声/人名精确打标】'
-            : '【任务 A：场内正文角色对白/心声/人名精确打标】';
-        taskSections.push(`${proseHeading}
-请将下方 <target_prose> 内的正文**一字不改、一标点不改、一换行不改**地原样重吐在 <sigea_annotated_prose>...</sigea_annotated_prose> 内，仅在对应位置套上精确语义标签：
+        if (useIndexed) {
+            const rolesHeading = (wantChoices && enabledSlots.length > 0)
+                ? '【任务 2（紧接在 </sigea_choices> 之后输出）：零复读对白/心声坐标归属与角色别名映射】'
+                : '【任务 A：零复读对白/心声坐标归属与角色别名映射】';
+            taskSections.push(`${rolesHeading}
+下方 <target_floor> 已在每句有声对白前标出锚点 ⟦D1⟧..⟦Dn⟧，在每段星号心声前标出锚点 ⟦T1⟧..⟦Tm⟧。
+**严禁复述或重写任何原文段落**！你只需在 <sigea_roles>...</sigea_roles> 内逐行输出极简映射表：
+1. 对 <target_floor> 中每个 ⟦D编号⟧ 有声对白与 ⟦T编号⟧ 星号潜台词逐行输出 \`D1=角色标准名\` / \`T1=角色标准名\`（若说话人或心声属于主角 ${protagList.join(' / ')} 本人则填 \`NONE\`）。
+2. 若正文中出现了非主角角色的简称、姓氏、外号或英文名（如“田边老师”“freya”等），用 \`ALIAS:原文称呼=角色标准名\` 逐行列出；**严禁**把普通汉语词汇（如“今年/命令/希望/大家/老师”）或国家/城邦/组织名（如“塞拉菲/索拉斯/破晓者”）标为角色。`);
+        } else {
+            const proseHeading = (wantChoices && enabledSlots.length > 0)
+                ? '【任务 2（紧接在 </sigea_choices> 之后输出）：场内正文角色对白/心声/人名精确打标】'
+                : '【任务 A：场内正文角色对白/心声/人名精确打标】';
+            taskSections.push(`${proseHeading}
+请将下方 <target_floor> 内的正文**一字不改、一标点不改、一换行不改**地原样重吐在 <sigea_annotated_prose>...</sigea_annotated_prose> 内，仅在对应位置套上精确语义标签：
 1. 非主角的有声对白：用 <角色标准名>"台词"</角色标准名>（或对应引号）完整包裹该角色的每句对白；同一自然段内有多截对白或不同说话人时分别准确包裹。
 2. 非主角的未出口念头或行内 *斜体心声*：用 <角色标准名心声>心声文本</角色标准名心声> 包裹（务必保留原文中的星号 * 与全部文字一字不改，以确保坐标 100% 精确投影）。
-3. 旁白中明确指代某非主角角色的姓名或称呼：用 <角色标准名>可见人名</角色标准名> 包裹；必须依靠上下文语义辨别，**严禁**将日常普通汉语词（例如“今年/命令/希望/黑暗/其余/容易/均匀/园丁/指针/电弧/白雪”）里的汉字误标为单字名或代号角色，且**严禁**将国家、城邦、地理区域或组织势力名（例如“塞拉菲/索拉斯/拉特兰/天之泪/破晓者”）标为角色。
+3. 旁白中明确指代某非主角角色的姓名或称呼：用 <角色标准名>可见人名</角色标准名> 包裹；**严禁**误标普通汉语词或国家/城邦/组织势力名。
 4. **主角禁标硬锁**：主角（${protagList.join(' / ')}）本人的人名、对白、心声**一律不打任何标签**，保持纯净原文。
-5. **原文零篡改硬锁**：剥除你添加的 <角色名> 与 <角色名心声> 标签后，剩余纯文本必须与 <target_prose> 逐字逐标点 100% 一致，禁止删减、润色、补字或改写标点。`);
+5. **原文零篡改硬锁**：剥除标签后剩余纯文本必须与 <target_floor> 逐字逐标点 100% 一致。`);
+        }
     }
 
     const rawExtraPrompt = String(userState.fastChannelExtraPrompt || '').trim();
     const extraPromptSection = rawExtraPrompt
-        ? `\n\n【用户自定义附加要求】（以下要求仅调整行动选项风格与角色识别偏好，绝不可违反「正文原文一字不改」的硬锁）：\n${substituteMacros(rawExtraPrompt, uName)}`
+        ? `\n\n【用户自定义附加要求】（以下要求仅调整行动选项风格与角色识别偏好，绝不可违反输出标签结构硬锁）：\n${substituteMacros(rawExtraPrompt, uName)}`
         : '';
 
+    const equanimityBlock = tavernSandbox?.equanimityNote
+        ? String(tavernSandbox.equanimityNote).trim()
+        : '';
+
+    // Turn 1 (system): Roll block + Five-Boundary Calibration + Tavern Kunlun Equanimity + <knowledge_items>
     const systemText = [
-        rollHead,
+        generateKunlunRollBlock(2, 12),
         KUNLUN_LITERARY_WORKBENCH_CALIBRATION,
-        `<fast_channel_spec>
+        equanimityBlock,
+        `<knowledge_items>
+[Task Role: Fiction Manuscript Dialogue Speaker Attribution & Interactive Branch Indexer]
 你是 Sigea world 场内结构化标注与行动选项引擎（纯后台结构化处理通道，无任何角色扮演或第四面墙吐槽人格）。
 严禁输出任何寒暄、解释、代码块围栏、思考过程、情绪标签或吐槽；只按要求顺序输出指定的闭合 XML 区块。
 
 ${taskSections.join('\n\n')}${extraPromptSection}
-</fast_channel_spec>`,
-    ].join('\n\n');
+</knowledge_items>`,
+    ].filter(Boolean).join('\n\n');
 
     const recentBlock = recentFloors.length > 0
-        ? `<recent_story_context>\n${recentFloors.map((f, i) => `[前文楼层 ${i + 1} · ${f.name}]:\n${f.text}`).join('\n\n---\n\n')}\n</recent_story_context>`
+        ? `<recent_story_context>\n${recentFloors.map((f, i) => `[前文楼层 ${i + 1} · ${f.name}]:\n${sanitizeCompanionContextText(f.text)}`).join('\n\n---\n\n')}\n</recent_story_context>`
         : '';
 
     const rosterBlock = rosterHints.length > 0
         ? `<known_character_roster>\n${rosterHints.join('、')}\n</known_character_roster>`
         : '';
 
+    const floorAttr = floorId !== null && floorId !== undefined ? ` floor_id="${floorId}"` : '';
+    const targetBody = wantColorize && useIndexed ? resolvedIndexedProse : String(origProse || '');
+
+    // Turn 2 (user): Roll block + <manuscript_context> (memory-sanitized copy ONLY; never touches chat[idx].mes)
     const userTurn1 = [
+        generateKunlunRollBlock(2, 12),
         attempt > 0 ? generateKunlunRollBlock(2, 10) : '',
-        recentBlock,
-        rosterBlock,
-        `<protagonist_no_tag>${protagList.join(' / ')}</protagonist_no_tag>`,
-        `<target_prose>\n${origProse}\n</target_prose>`,
+        `<manuscript_context>
+${[
+    recentBlock,
+    rosterBlock,
+    `<protagonist_no_tag>${protagList.join(' / ')}</protagonist_no_tag>`,
+    `<target_floor${floorAttr}>\n${sanitizeCompanionContextText(targetBody)}\n</target_floor>`,
+].filter(Boolean).join('\n\n')}
+</manuscript_context>`,
     ].filter(Boolean).join('\n\n');
 
     const expectedBlocks = [
         (wantChoices && enabledSlots.length > 0) ? '<sigea_choices>...</sigea_choices>' : '',
-        wantColorize ? '<sigea_annotated_prose>...</sigea_annotated_prose>' : '',
+        wantColorize ? (useIndexed ? '<sigea_roles>...</sigea_roles>' : '<sigea_annotated_prose>...</sigea_annotated_prose>') : '',
     ].filter(Boolean).join(' 与 ');
 
-    const userTurn2 = `请严格按上方规约顺序直接输出 ${expectedBlocks}，不加任何前缀说明或 Markdown 代码块。\n${rollTail}`;
+    // Turn 4 (user): Neutral structured trigger + entropy roll tail
+    const userTurn2 = useIndexed
+        ? `请针对上方 <manuscript_context> 中的 <target_floor> 直接依次输出闭合标签块 ${expectedBlocks}（严禁复述原正文，不加任何前缀说明或 Markdown 代码块）：\n${generateKunlunRollBlock(4, 16)}`
+        : `请针对上方 <manuscript_context> 中的 <target_floor> 严格按上方规约顺序直接输出 ${expectedBlocks}，不加任何前缀说明或 Markdown 代码块。\n${generateKunlunRollBlock(4, 16)}`;
 
     if (apiConfig.apiType === 'openai') {
         const body = {
@@ -395,7 +447,7 @@ ${taskSections.join('\n\n')}${extraPromptSection}
             messages: [
                 { role: 'system', content: systemText },
                 { role: 'user', content: userTurn1 },
-                { role: 'assistant', content: '已接收成年虚构文学章节文本与角色名册，准备直接输出结构化标注区块。' },
+                { role: 'assistant', content: KUNLUN_MANUSCRIPT_ACK },
                 { role: 'user', content: userTurn2 },
             ],
             max_tokens: apiConfig.maxTokens,
@@ -409,7 +461,7 @@ ${taskSections.join('\n\n')}${extraPromptSection}
         if (effort && effort !== 'none') {
             body.reasoning_effort = effort;
         }
-        return { apiType: 'openai', body };
+        return { apiType: 'openai', body, indexItems: resolvedIndexItems };
     }
 
     return {
@@ -418,7 +470,7 @@ ${taskSections.join('\n\n')}${extraPromptSection}
             systemInstruction: { parts: [{ text: systemText }] },
             contents: [
                 { role: 'user', parts: [{ text: userTurn1 }] },
-                { role: 'model', parts: [{ text: '已接收成年虚构文学章节文本与角色名册，准备直接输出结构化标注区块。' }] },
+                { role: 'model', parts: [{ text: KUNLUN_MANUSCRIPT_ACK }] },
                 { role: 'user', parts: [{ text: userTurn2 }] },
             ],
             generationConfig: {
@@ -427,6 +479,7 @@ ${taskSections.join('\n\n')}${extraPromptSection}
             },
             safetySettings: GOOGLE_SAFETY_FULL,
         },
+        indexItems: resolvedIndexItems,
     };
 }
 
@@ -526,15 +579,34 @@ function getChatScopeKey() {
     return String(ctx?.chatId || ctx?.chat_id || ctx?.characterId || 'default');
 }
 
+function formatConciseFcError(err) {
+    const raw = String(err?.message || err || '').trim();
+    if (!raw) return '请求未完成';
+    if (err?.isSafety || /SAFETY_BLOCK/i.test(raw)) return '上游安全拦截 (SAFETY_BLOCK)';
+    if (/HTTP 401|HTTP 403/i.test(raw)) return 'API 密钥或权限异常';
+    if (/HTTP 429/i.test(raw)) return '上游并发或频控限流 (429)';
+    if (/abort|timeout/i.test(raw)) return '请求超时';
+    return raw.slice(0, 64);
+}
+
 export const FastChannel = {
     inFlightKeys: new Set(),
     completedFloorKeys: new Set(),
+    lastErrorByFloor: new Map(), // "chatKey:mesId:swipeId" -> string
     statusListeners: new Set(),
     onFloorUpdated: null,
     onDockStatusChange: null,
 
     clearCompletedFloors() {
         this.completedFloorKeys.clear();
+        this.lastErrorByFloor.clear();
+    },
+
+    getLastFloorError(mesId, swipeId = null) {
+        const idx = parseInt(mesId, 10);
+        if (Number.isNaN(idx)) return '';
+        const sw = swipeId !== null && swipeId !== undefined ? swipeId : getCurrentFloorSwipeId(idx);
+        return this.lastErrorByFloor.get(`${getChatScopeKey()}:${idx}:${sw}`) || '';
     },
 
     isFloorInFlight(mesId, swipeId = null) {
@@ -623,12 +695,14 @@ export const FastChannel = {
         const lockKey = `${floorScopeKey}:${mode}`;
         if (this.inFlightKeys.has(lockKey) || (!force && this.isFloorInFlight(idx, swipeId))) return null;
         this.inFlightKeys.add(lockKey);
+        this.lastErrorByFloor.delete(floorScopeKey);
 
         const statusLabel = wantColorize && wantChoices
             ? '⚡ 正在解析台词着色与行动选项…'
             : (wantColorize ? '🎨 正在解析角色台词着色…' : '🔄 正在生成行动选项…');
         this.notifyStatus({ busy: true, mesId: idx, swipeId, mode, label: statusLabel });
 
+        let lastErrText = '';
         try {
             // Feed recent 3 purified floors for context
             const recentFloors = [];
@@ -661,29 +735,54 @@ export const FastChannel = {
                 rosterHints = merged;
             }
 
+            const indexed = wantColorize
+                ? buildIndexedProseForFastChannel(origProse)
+                : { indexedProse: origProse, items: [] };
+
             let reply = '';
-            const maxAttempts = userState.autoRetryOnRefusal === true ? 2 : 1;
-            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            // Dedicated SAFETY_BLOCK / soft-refusal single-shot entropy re-roll retry (not blocked by autoRetryOnRefusal: false)
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const isSafetyRetry = attempt === 1;
+                const shouldBumpEffort = isSafetyRetry && (apiConfig.reasoningEffort === 'low' || apiConfig.reasoningEffort === 'minimal');
+                const effectiveApiCfg = shouldBumpEffort
+                    ? { ...apiConfig, reasoningEffort: 'medium' }
+                    : apiConfig;
                 const payloadMeta = buildFastChannelPayload({
-                    apiConfig,
+                    apiConfig: effectiveApiCfg,
                     origProse,
-                    recentFloors: attempt === 1 ? recentFloors.slice(-1) : recentFloors,
+                    indexedProse: indexed.indexedProse,
+                    indexItems: indexed.items,
+                    recentFloors: isSafetyRetry ? recentFloors.slice(-1) : recentFloors,
                     protagonistName: uName,
                     rosterHints,
                     enabledSlots,
                     wantColorize,
                     wantChoices,
+                    floorId: idx,
                     attempt,
+                    protocol: 'indexed',
                 });
                 try {
-                    const out = await sendFastChannelHttp(apiConfig, payloadMeta);
+                    const out = await sendFastChannelHttp(effectiveApiCfg, payloadMeta);
                     if (!isSoftRefusalText(out)) {
                         reply = out;
                         break;
                     }
+                    if (isSafetyRetry) {
+                        const refErr = new Error('SAFETY_BLOCK');
+                        refErr.isSafety = true;
+                        throw refErr;
+                    }
+                    console.warn('[Sigea world] FastChannel soft refusal on attempt 1, re-rolling entropy seed for retry.');
                 } catch (err) {
-                    if (!err?.isSafety && attempt === 0) throw err;
-                    if (attempt + 1 >= maxAttempts) throw err;
+                    if (err?.isSafety && attempt === 0) {
+                        console.warn('[Sigea world] FastChannel SAFETY_BLOCK on attempt 1, re-rolling entropy seed for retry.');
+                        continue;
+                    }
+                    if (!err?.isSafety && attempt === 0 && userState.autoRetryOnRefusal !== true) {
+                        throw err;
+                    }
+                    if (attempt >= 1) throw err;
                 }
             }
 
@@ -704,7 +803,9 @@ export const FastChannel = {
                         enabledSlots,
                         wantColorize: false,
                         wantChoices: true,
+                        floorId: idx,
                         attempt: 1,
+                        protocol: 'indexed',
                     });
                     const rescueReply = await sendFastChannelHttp(apiConfig, rescuePayload);
                     if (rescueReply && !isSoftRefusalText(rescueReply)) {
@@ -724,11 +825,26 @@ export const FastChannel = {
                 model: apiConfig.model,
             };
 
-            if (wantColorize && parsed.annotatedProse) {
-                const projected = projectTagsToSpans(origProse, parsed.annotatedProse, { ctxUserName: uName });
-                patch.spans = projected.spans;
-                patch.exactMatch = projected.exactMatch;
-                patch.origProseSnapshot = origProse;
+            if (wantColorize) {
+                if (parsed.hasRolesBlock || parsed.roleMap.size > 0 || parsed.aliases.length > 0) {
+                    const projected = projectIndexedRolesToSpans(
+                        origProse,
+                        indexed.items,
+                        parsed.roleMap,
+                        parsed.aliases,
+                        { ctxUserName: uName }
+                    );
+                    patch.spans = projected.spans;
+                    patch.exactMatch = true;
+                    patch.origProseSnapshot = origProse;
+                    patch.protocol = 'indexed';
+                } else if (parsed.annotatedProse) {
+                    const projected = projectTagsToSpans(origProse, parsed.annotatedProse, { ctxUserName: uName });
+                    patch.spans = projected.spans;
+                    patch.exactMatch = projected.exactMatch;
+                    patch.origProseSnapshot = origProse;
+                    patch.protocol = 'annotated';
+                }
             }
             if (wantChoices && finalChoices.length > 0) {
                 patch.choices = finalChoices;
@@ -745,15 +861,19 @@ export const FastChannel = {
             }
 
             const saved = saveFastChannelRecord(idx, swipeId, patch);
+            this.lastErrorByFloor.delete(floorScopeKey);
             this.completedFloorKeys.add(floorScopeKey);
             this.onFloorUpdated?.(idx, swipeId, saved);
             return saved;
         } catch (err) {
+            lastErrText = formatConciseFcError(err);
+            this.lastErrorByFloor.set(floorScopeKey, lastErrText);
             console.warn('[Sigea world] FastChannel silent fallback (main prose untouched):', err?.message || err);
+            this.onFloorUpdated?.(idx, swipeId, null);
             return null;
         } finally {
             this.inFlightKeys.delete(lockKey);
-            this.notifyStatus({ busy: false, mesId: idx, swipeId, mode, label: '' });
+            this.notifyStatus({ busy: false, mesId: idx, swipeId, mode, label: '', ...(lastErrText ? { error: lastErrText } : {}) });
         }
     },
 

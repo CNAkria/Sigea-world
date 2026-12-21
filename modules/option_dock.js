@@ -337,6 +337,13 @@ export const OptionDock = {
         if (header) header.classList.toggle('is-busy', busy);
         const subTag = dock.querySelector('.sw-vc-sub-tag');
         if (subTag) subTag.textContent = busy ? 'THINKING…' : '(VOID_CORE)';
+        const emptyHint = dock.querySelector('.acu-opt-empty-hint');
+        if (emptyHint && !busy && Number.isFinite(Number(this.statusState?.mesId))) {
+            const errMsg = this.statusState?.error || FastChannel.getLastFloorError(this.statusState.mesId, this.statusState.swipeId);
+            if (errMsg) {
+                emptyHint.textContent = `本楼快通道未完成（${errMsg}），可点击下方「🔄 重抽选项」重试。`;
+            }
+        }
 
         const bar = dock.querySelector('.sw-fc-shimmer-bar');
         if (!bar) return;
@@ -426,9 +433,10 @@ export const OptionDock = {
         const prefs = getColorizerPrefs();
         const appearedRoles = ProseColorizer.getLatestFloorAppearedRoles();
 
+        const floorErr = FastChannel.getLastFloorError(latest.mesId, swipeId);
         let tabSig = '';
         if (activeTab === 'choices') {
-            tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.openVisualSlotIdx}:${enabledSlotCount}:${showChoices ? 1 : 0}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
+            tabSig = `ch:${layout}:${sendMode}:${optionCardStyle}:${this.cfgOpen ? 1 : 0}:${this.openVisualSlotIdx}:${enabledSlotCount}:${showChoices ? 1 : 0}:${floorErr}:${visibleChoices.join('|')}:${slots.map(s => `${s.enabled ? 1 : 0}:${s.emoji}:${s.color}:${s.label}`).join(',')}`;
         } else if (activeTab === 'colorizer') {
             const activePal = resolveRolePalette(this.selectedStyleRole || appearedRoles[0] || '奎茵');
             tabSig = `col:${userState.enableProseColorizer !== false ? 1 : 0}:${enableThoughtFold ? 1 : 0}:${optionCardStyle}:${busyEffect}:${colorizerMode}:${prefs.renderMode}:${prefs.syncBubbleColor ? 1 : 0}:${this.selectedStyleRole}:${this.selectedStyleFaction}:${activePal.c1}:${activePal.c2}:${activePal.tier}:${appearedRoles.join(',')}`;
@@ -580,6 +588,7 @@ export const OptionDock = {
             if (activeTab === 'choices') {
                 wrapper.appendChild(this.buildChoicesTab({
                     latest,
+                    swipeId,
                     visibleChoices,
                     choiceMeta,
                     showChoices,
@@ -635,6 +644,7 @@ export const OptionDock = {
 
     buildChoicesTab({
         latest,
+        swipeId = null,
         visibleChoices,
         choiceMeta,
         showChoices,
@@ -691,9 +701,12 @@ export const OptionDock = {
         } else {
             const hint = document.createElement('div');
             hint.className = 'acu-opt-empty-hint';
+            const floorErr = FastChannel.getLastFloorError(latest.mesId, swipeId);
             hint.textContent = this.statusState?.busy
                 ? '正在解析本楼行动选项…'
-                : '本楼尚未生成行动选项，可点击下方「🔄 重抽选项」立即生成。';
+                : (floorErr
+                    ? `本楼快通道未完成（${floorErr}），可点击下方「🔄 重抽选项」重试。`
+                    : '本楼尚未生成行动选项，可点击下方「🔄 重抽选项」立即生成。');
             panel.appendChild(hint);
         }
         frag.appendChild(panel);

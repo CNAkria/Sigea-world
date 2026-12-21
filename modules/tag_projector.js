@@ -1,7 +1,14 @@
 // modules/tag_projector.js — Hard Lock #1: Lossless </> tag parser, exact-match & block-anchored LCS character coordinate projector
 // Invariant: NEVER mutates or replaces origText; emits ONLY validated [start, end) spans referencing origText.
 
-import { isProtagonistName, NON_CHARACTER_ENTITY_SET } from './palette_registry.js';
+import {
+    isProtagonistName,
+    NON_CHARACTER_ENTITY_SET,
+    SINGLE_CHAR_EXEMPT_NAMES,
+    COMMON_WORD_EXEMPT_NAMES,
+    getSafeLocalPrepassEntries,
+    resolveRolePalette,
+} from './palette_registry.js';
 
 export { NON_CHARACTER_ENTITY_SET };
 
@@ -19,8 +26,18 @@ const STANDARD_HTML_OR_PROTOCOL_TAGS = new Set([
     'textarea', 'tfoot', 'th', 'thead', 'time', 'title', 'tr', 'track', 'u', 'ul', 'var',
     'video', 'wbr', 'content', 'hidden', 'thinking', 'think', 'thought', 'talk', 'sumup',
     'pose', 'choices', '行动选项', 'status', 'system',
-    'sigea_annotated_prose', 'sigea_choices',
+    'sigea_annotated_prose', 'sigea_choices', 'sigea_roles',
 ]);
+
+const GENERIC_NON_ALIAS_WORDS = new Set([
+    '我', '你', '他', '她', '它', '们', '我们', '你们', '他们', '她们', '大家', '众人', '所有人',
+    '有人', '某人', '自己', '这里', '那里', '对方', '声音', '人群', '全场', '周围', '旁人',
+    '少女', '女生', '女孩', '女孩子', '女人', '女子', '男性', '男人', '男生', '少年', '老师',
+    '同学', '学生', '女学生', '学姐', '学妹', '前辈', '后辈', '班长', '众人', '女主', '主角',
+    'none', 'null', 'unknown', 'narrator', 'user', 'protagonist', 'student', 'teacher', 'girl', 'girls',
+]);
+
+const SKIP_ROLE_VALUE_RE = /^(?:none|null|n\/a|主角|玩家|无|旁白|narrator|user|\{\{\s*user\s*\}\}|未知|多人|众人|省略|跳过)$/i;
 
 const VALID_ROLE_TAG_RE = /^[\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9·•\-_.\s]{0,28}$/;
 
@@ -89,16 +106,166 @@ export function stripProseForFastChannel(rawMes) {
 }
 
 /**
- * Parse Fast Channel merged response into { annotatedProse, choices }.
+ * Zero-echo dialogue & thought anchor indexer (v4.3.1):
+ * Scans unmodified `origProse` for all spoken dialogues (`“...”`, `「...」`, `『...』`, `"..."`, span 1..800 chars)
+ * and non-overlapping inline italic thoughts (`*...*`, 2..400 chars), recording exact `[start, end)` offsets
+ * and building an LLM-only reading copy `indexedProse` with `⟦D1⟧` / `⟦T1⟧` prefixes inserted before each span.
+ * NEVER mutates `origProse`.
+ */
+export function buildIndexedProseForFastChannel(origProse) {
+    const src = String(origProse || '');
+    if (!src) return { indexedProse: '', items: [] };
+
+    const occupied = new Uint8Array(src.length);
+    const dialogueItems = [];
+
+    // 1. Scan spoken dialogues across Chinese curly quotes, corner brackets & ASCII double quotes (skipping quotes inside <...> HTML tags)
+    const dialogueRe = /“[^“”\r\n]{1,800}”|「[^「」\r\n]{1,800}」|『[^『』\r\n]{1,800}』|"[^"\r\n]{1,800}"/g;
+    let m;
+    while ((m = dialogueRe.exec(src)) !== null) {
+        const start = m.index;
+        const text = m[0];
+        const end = start + text.length;
+        // Skip empty / whitespace-only quotes
+        if (!text.slice(1, -1).trim()) continue;
+        // Skip ASCII double quotes appearing inside an HTML tag like <div class="foo">
+        if (text.startsWith('"')) {
+            const lineStart = src.lastIndexOf('\n', start - 1) + 1;
+            const beforeOnLine = src.slice(lineStart, start);
+            const lastLt = beforeOnLine.lastIndexOf('<');
+            const lastGt = beforeOnLine.lastIndexOf('>');
+            if (lastLt > lastGt) continue;
+        }
+        let conflict = false;
+        for (let k = start; k < end; k++) {
+            if (occupied[k]) { conflict = true; break; }
+        }
+        if (conflict) continue;
+        for (let k = start; k < end; k++) occupied[k] = 1;
+        dialogueItems.push({ kind: 'dialogue', start, end, text });
+    }
+
+    // 2. Scan italic thoughts (*...*) strictly outside dialogue intervals (ignore bold **...**)
+    const thoughtItems = [];
+    const thoughtRe = /(?<!\*)\*([^*\r\n]{2,400})\*(?!\*)/g;
+    while ((m = thoughtRe.exec(src)) !== null) {
+        const start = m.index;
+        const text = m[0];
+        const end = start + text.length;
+        const inner = String(m[1] || '').trim();
+        if (inner.length < 2) continue;
+        let conflict = false;
+        for (let k = start; k < end; k++) {
+            if (occupied[k]) { conflict = true; break; }
+        }
+        if (conflict) continue;
+        for (let k = start; k < end; k++) occupied[k] = 1;
+        thoughtItems.push({ kind: 'thought', start, end, text });
+    }
+
+    dialogueItems.sort((a, b) => a.start - b.start);
+    thoughtItems.sort((a, b) => a.start - b.start);
+    dialogueItems.forEach((it, idx) => { it.id = `D${idx + 1}`; });
+    thoughtItems.forEach((it, idx) => { it.id = `T${idx + 1}`; });
+
+    const items = [...dialogueItems, ...thoughtItems].sort((a, b) => a.start - b.start);
+    if (items.length === 0) {
+        return { indexedProse: src, items: [] };
+    }
+
+    let indexedProse = '';
+    let cursor = 0;
+    for (const it of items) {
+        if (it.start > cursor) {
+            indexedProse += src.slice(cursor, it.start);
+        }
+        indexedProse += `⟦${it.id}⟧`;
+        indexedProse += src.slice(it.start, it.end);
+        cursor = it.end;
+    }
+    if (cursor < src.length) {
+        indexedProse += src.slice(cursor);
+    }
+
+    return { indexedProse, items };
+}
+
+/**
+ * Parse `<sigea_roles>...</sigea_roles>` lines into `{ roleMap, aliases }`.
+ * Supports `D1=格蕾丝`, `⟦D1⟧=格蕾丝`, `D1: 格蕾丝`, `T2=芙蕾雅`, `ALIAS:田边老师=田边惠子`, etc.
+ */
+export function parseRolesBlock(rawBlock) {
+    const roleMap = new Map();
+    const aliases = [];
+    const seenAlias = new Set();
+    if (!rawBlock || typeof rawBlock !== 'string') {
+        return { roleMap, aliases };
+    }
+
+    const lines = rawBlock.replace(/\r\n/g, '\n').split('\n');
+    for (const rawLine of lines) {
+        let line = rawLine.trim();
+        if (!line || /^```/.test(line) || /^<!--/.test(line)) continue;
+        line = line.replace(/^(?:[-*•]\s*|\d{1,3}[\.。、\)]\s*)/, '').trim();
+        if (!line) continue;
+
+        // 1. ALIAS:alias=roleName (supports =, ->, →, =>, :)
+        const aliasMatch = line.match(/^ALIAS\s*[:：]\s*([^=\r\n:：→]{2,32}?)\s*(?:=|->|→|=>|:|：)\s*(.+)$/i);
+        if (aliasMatch) {
+            const alias = aliasMatch[1].replace(/^[`"'“”「」【】\[\]()（）]+|[`"'“”「」【】\[\]()（）]+$/g, '').trim();
+            const roleName = aliasMatch[2].replace(/^[`"'“”「」【】\[\]()（）]+|[`"'“”「」【】\[\]()（）]+$/g, '').split(/\s*[（(｜|#\/\/]/)[0].trim();
+            if (!alias || !roleName || alias.length < 2 || alias.length > 32) continue;
+            if (SKIP_ROLE_VALUE_RE.test(roleName) || SKIP_ROLE_VALUE_RE.test(alias)) continue;
+            const lowAlias = alias.toLowerCase();
+            const lowRole = roleName.toLowerCase();
+            if (NON_CHARACTER_ENTITY_SET.has(lowAlias) || NON_CHARACTER_ENTITY_SET.has(lowRole)) continue;
+            if (GENERIC_NON_ALIAS_WORDS.has(lowAlias) || COMMON_WORD_EXEMPT_NAMES.has(alias)) continue;
+            if (seenAlias.has(lowAlias)) continue;
+            seenAlias.add(lowAlias);
+            aliases.push({ alias, roleName });
+            continue;
+        }
+
+        // 2. Dialogue / Thought attribution: D1=角色名 / ⟦D1⟧=角色名 / T1: 角色名
+        const attrMatch = line.match(/^[`⟦\[]*\s*([DT]\d{1,4})\s*[`⟧\]]*\s*(?:=|:|：|->|→)\s*(.+)$/i);
+        if (attrMatch) {
+            const id = attrMatch[1].toUpperCase();
+            let val = attrMatch[2].replace(/^[`"'“”「」【】\[\]()（）]+|[`"'“”「」【】\[\]()（）]+$/g, '').trim();
+            val = val.replace(/\s*(?:\/\/|#).*$/, '').trim();
+            if (!val || SKIP_ROLE_VALUE_RE.test(val)) continue;
+            const cleanRole = val.split(/\s*[（(｜|]/)[0].trim();
+            if (!cleanRole || SKIP_ROLE_VALUE_RE.test(cleanRole)) continue;
+            if (NON_CHARACTER_ENTITY_SET.has(cleanRole.toLowerCase())) continue;
+            roleMap.set(id, cleanRole);
+        }
+    }
+
+    return { roleMap, aliases };
+}
+
+/**
+ * Parse Fast Channel merged response into `{ annotatedProse, choices, hasRolesBlock, roleMap, aliases }`.
+ * Backward-compatible with legacy `<sigea_annotated_prose>` while supporting v4.3.1 zero-echo `<sigea_roles>`.
  */
 export function parseFastChannelResponse(rawReply) {
     const raw = String(rawReply || '');
     let annotatedProse = '';
     let choices = [];
+    let roleMap = new Map();
+    let aliases = [];
+    let hasRolesBlock = false;
 
     const proseMatch = raw.match(/<sigea_annotated_prose(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_annotated_prose>|$)/i);
     if (proseMatch && proseMatch[1].trim()) {
         annotatedProse = proseMatch[1].trim();
+    }
+
+    const rolesMatch = raw.match(/<sigea_roles(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_roles>|$)/i);
+    if (rolesMatch && rolesMatch[1].trim()) {
+        hasRolesBlock = true;
+        const parsedRoles = parseRolesBlock(rolesMatch[1]);
+        roleMap = parsedRoles.roleMap;
+        aliases = parsedRoles.aliases;
     }
 
     const choicesMatch = raw.match(/<sigea_choices(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_choices>|$)/i)
@@ -107,17 +274,144 @@ export function parseFastChannelResponse(rawReply) {
         choices = parseChoiceLines(choicesMatch[1]);
     }
 
-    // Fallback: if model omitted <sigea_choices> tags, extract numbered choice lines outside <sigea_annotated_prose>
+    // Fallback: if model omitted <sigea_choices> tags, extract numbered choice lines outside <sigea_annotated_prose> & <sigea_roles>
     if (choices.length === 0) {
-        const outsideProse = raw
+        const outsideStructured = raw
             .replace(/<sigea_annotated_prose(?:\s[^>]*)?>[\s\S]*?(?:<\/sigea_annotated_prose>|$)/gi, '\n')
+            .replace(/<sigea_roles(?:\s[^>]*)?>[\s\S]*?(?:<\/sigea_roles>|$)/gi, '\n')
             .trim();
-        if (outsideProse) {
-            choices = parseChoiceLines(outsideProse, { numberedOnly: true });
+        if (outsideStructured) {
+            choices = parseChoiceLines(outsideStructured, { numberedOnly: true });
         }
     }
 
-    return { annotatedProse, choices };
+    return { annotatedProse, choices, hasRolesBlock, roleMap, aliases };
+}
+
+/**
+ * Project v4.3.1 zero-echo `<sigea_roles>` attribution (`roleMap` + `aliases`) directly onto
+ * exact unmodified `origProse` coordinates (100% lossless, zero text mutation):
+ * 1) Maps attributed non-protagonist `D#` -> dialogue spans and `T#` -> thought spans;
+ * 2) Outside occupied dialogue/thought intervals, merges `getSafeLocalPrepassEntries()` + LLM-confirmed `aliases`
+ *    (longest-first, ASCII word-boundary guarded, skipping single-char/common-word/non-character/protagonist)
+ *    to emit non-overlapping narration `mention` spans.
+ */
+export function projectIndexedRolesToSpans(origProse, indexItems = [], roleMap = null, aliases = [], { ctxUserName = null } = {}) {
+    const src = String(origProse || '');
+    if (!src) return { exactMatch: true, spans: [], projectedCount: 0 };
+
+    const occupied = new Uint8Array(src.length);
+    const spans = [];
+
+    const lookupRole = (id) => {
+        if (!roleMap) return '';
+        if (roleMap instanceof Map) return roleMap.get(id) || '';
+        return typeof roleMap === 'object' ? (roleMap[id] || '') : '';
+    };
+
+    // 1. Apply D# (dialogue) and T# (thought) attributions directly at exact origProse offsets
+    for (const item of Array.isArray(indexItems) ? indexItems : []) {
+        if (!item || !item.id) continue;
+        const start = Number(item.start);
+        const end = Number(item.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > src.length) continue;
+
+        const rawRole = String(lookupRole(item.id) || '').trim();
+        if (!rawRole || SKIP_ROLE_VALUE_RE.test(rawRole)) continue;
+        if (isProtagonistName(rawRole, ctxUserName)) continue;
+        if (NON_CHARACTER_ENTITY_SET.has(rawRole.toLowerCase())) continue;
+
+        const pal = resolveRolePalette(rawRole, { ctxUserName });
+        if (!pal || pal.isProtagonist || pal.tier === 'T3') continue;
+
+        for (let k = start; k < end; k++) occupied[k] = 1;
+        spans.push({
+            roleName: pal.name || rawRole,
+            kind: item.kind === 'thought' ? 'thought' : 'dialogue',
+            start,
+            end,
+        });
+    }
+
+    // 2. Narration mention pass (strictly outside occupied dialogue & thought intervals)
+    const matcherByLower = new Map();
+    const baseEntries = getSafeLocalPrepassEntries();
+    for (const entry of baseEntries) {
+        if (!entry || !entry.text || !entry.roleName) continue;
+        if (isProtagonistName(entry.roleName, ctxUserName) || isProtagonistName(entry.text, ctxUserName)) continue;
+        matcherByLower.set(entry.text.toLowerCase(), {
+            text: entry.text,
+            roleName: entry.roleName,
+            isAscii: Boolean(entry.isAscii),
+        });
+    }
+
+    for (const pair of Array.isArray(aliases) ? aliases : []) {
+        if (!pair) continue;
+        const rawAlias = String(pair.alias ?? pair.rawAlias ?? '').trim();
+        const rawTarget = String(pair.roleName || '').trim();
+        if (!rawAlias || !rawTarget || rawAlias.length < 2) continue;
+        if (isProtagonistName(rawAlias, ctxUserName) || isProtagonistName(rawTarget, ctxUserName)) continue;
+        const lowAlias = rawAlias.toLowerCase();
+        const lowTarget = rawTarget.toLowerCase();
+        if (NON_CHARACTER_ENTITY_SET.has(lowAlias) || NON_CHARACTER_ENTITY_SET.has(lowTarget)) continue;
+        if (GENERIC_NON_ALIAS_WORDS.has(lowAlias) || COMMON_WORD_EXEMPT_NAMES.has(rawAlias)) continue;
+        if (SINGLE_CHAR_EXEMPT_NAMES.has(rawAlias)) continue;
+
+        const isAscii = /^[\x00-\x7F]+$/.test(rawAlias);
+        const pal = resolveRolePalette(rawTarget, { ctxUserName });
+        if (!pal || pal.isProtagonist || pal.tier === 'T3') continue;
+
+        // Explicit floor-confirmed alias overrides or enriches static prepass table
+        matcherByLower.set(lowAlias, {
+            text: rawAlias,
+            roleName: pal.name || rawTarget,
+            isAscii,
+        });
+    }
+
+    const matchers = [...matcherByLower.values()].sort((a, b) => b.text.length - a.text.length);
+    const lowerSrc = src.toLowerCase();
+
+    for (const m of matchers) {
+        const needle = m.text;
+        const needleLower = needle.toLowerCase();
+        const len = needle.length;
+        let searchFrom = 0;
+
+        while (searchFrom <= src.length - len) {
+            const idx = m.isAscii
+                ? lowerSrc.indexOf(needleLower, searchFrom)
+                : src.indexOf(needle, searchFrom);
+            if (idx === -1) break;
+            searchFrom = idx + len;
+
+            if (m.isAscii) {
+                const prev = idx > 0 ? src[idx - 1] : '';
+                const next = idx + len < src.length ? src[idx + len] : '';
+                if ((prev && /[A-Za-z0-9_]/.test(prev)) || (next && /[A-Za-z0-9_]/.test(next))) {
+                    continue;
+                }
+            }
+
+            let conflict = false;
+            for (let k = idx; k < idx + len; k++) {
+                if (occupied[k]) { conflict = true; break; }
+            }
+            if (conflict) continue;
+
+            for (let k = idx; k < idx + len; k++) occupied[k] = 1;
+            spans.push({
+                roleName: m.roleName,
+                kind: 'mention',
+                start: idx,
+                end: idx + len,
+            });
+        }
+    }
+
+    spans.sort((a, b) => a.start - b.start);
+    return { exactMatch: true, spans, projectedCount: spans.length };
 }
 
 /**

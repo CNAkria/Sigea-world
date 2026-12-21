@@ -70,6 +70,40 @@ function shouldSkipElement(el) {
 }
 
 /**
+ * Idempotently unwrap Luker streaming typewriter residue (`<span class="text_segment">单字</span>`)
+ * inside `mesTextEl` after main-model streaming finishes, lifting children in-place and calling `normalize()`
+ * so multi-char role names, dialogues & `.sw-thought-fold` thoughts remain single continuous DOM nodes.
+ */
+export function unwrapFinishedTextSegments(mesTextEl) {
+    if (!mesTextEl || typeof mesTextEl.querySelectorAll !== 'function') return 0;
+    const candidates = Array.from(mesTextEl.querySelectorAll('.text_segment'));
+    if (candidates.length === 0) return 0;
+    let count = 0;
+    for (const el of candidates) {
+        if (String(el.tagName || '').toUpperCase() !== 'SPAN') continue;
+        const parent = el.parentNode;
+        if (!parent) continue;
+        // Skip anything nested inside protected cards/widgets
+        let p = parent;
+        let insideProtected = false;
+        while (p && p !== mesTextEl) {
+            if (shouldSkipElement(p)) { insideProtected = true; break; }
+            p = p.parentNode;
+        }
+        if (insideProtected) continue;
+        while (el.firstChild) {
+            parent.insertBefore(el.firstChild, el);
+        }
+        parent.removeChild(el);
+        count++;
+    }
+    if (count > 0 && typeof mesTextEl.normalize === 'function') {
+        mesTextEl.normalize();
+    }
+    return count;
+}
+
+/**
  * Idempotently unwrap all `.sw-colored-span` & `.sw-thought-fold` nodes inside `root`,
  * stripping decorative `.sw-th-surface` badges first and restoring original clean TextNodes 100% losslessly.
  */
@@ -690,6 +724,9 @@ export const ProseColorizer = {
 
         // Step 1: Always unwrap previous `.sw-colored-span` cleanly (100% idempotent)
         unwrapColoredSpans(mesText);
+
+        // Step 1b: Unwrap finished Luker streaming `<span class="text_segment">` character fragments losslessly
+        unwrapFinishedTextSegments(mesText);
 
         if (userState.enableProseColorizer === false) {
             return { mode: 'disabled', wrappedCount: 0, appearedRoles: [] };

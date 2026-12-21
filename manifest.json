@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.3.0",
-  "description": "Sigea world v4.3.0 — 虚空核心双思考动效自选(B2-A整条上浮水平倒影 / B2-B大脑固定水平轴局部倒影 + 左→右顶边流光 + 原版四拍摇动与红青色散)、Luker扩展设置页双通道完整API与核心选项双向同步、实机偏好默认值对齐与零私人API内置",
+  "version": "4.3.1",
+  "description": "Sigea world v4.3.1 — 快通道零正文复读坐标锚点索引协议(<sigea_roles>)+完整昆仑四层握手与SAFETY_BLOCK脱敏救援、穿透Luker body.noShadows染色辉光、自动解包流式text_segment碎片与重Roll/Swipe自动重染",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

@@ -1,12 +1,12 @@
 // modules/events.js — SillyTavern & Luker lifecycle hooks, Swipe sync, MutationObserver & visibilitychange power-saving
 
 import { getSTContext, userState } from './storage.js';
-import { CommentRenderer } from './comment_renderer.js';
+import { CommentRenderer, getCurrentFloorSwipeId } from './comment_renderer.js';
 import { assistantManager } from './assistant_manager.js';
 import { EntityManager } from './entity_manager.js';
 import { InnerWorldManager } from './inner_world_manager.js';
 import { clearWorldbookCache } from './worldbook_bridge.js';
-import { FastChannel } from './fast_channel.js';
+import { FastChannel, getFastChannelRecord } from './fast_channel.js';
 import { ProseColorizer } from './prose_colorizer.js';
 import { OptionDock } from './option_dock.js';
 import { detectLegacyPresetRendererActive } from './legacy_guard.js';
@@ -133,7 +133,7 @@ export const EventManager = {
             scheduleFloorRender(messageId, 120);
         });
 
-        // 1b. MESSAGE_SWIPED: 0ms immediate swipe cache render for colorizer, dock & sidecar comments
+        // 1b. MESSAGE_SWIPED: 0ms immediate swipe cache render + auto-trigger FastChannel on latest AI floor when uncached
         bindSTEvent(eventTypes.MESSAGE_SWIPED || 'message_swiped', (messageId) => {
             const parsedId = typeof messageId === 'object' && messageId !== null
                 ? (messageId.messageId ?? messageId.mesId ?? messageId.id)
@@ -142,6 +142,27 @@ export const EventManager = {
             if (Number.isFinite(numId)) {
                 ProseColorizer.renderFloor(numId);
                 OptionDock.mountOrUpdate();
+
+                // If swiped to an unparsed branch on the latest AI floor (e.g., Re-Roll / new swipe), trigger FastChannel automatically
+                if (userState.enableProseColorizer !== false || userState.enableActionChoices !== false) {
+                    const curChat = getSTContext()?.chat || [];
+                    let latestAiIdx = -1;
+                    for (let i = curChat.length - 1; i >= 0; i--) {
+                        if (curChat[i] && !curChat[i].is_user && !curChat[i].is_system) {
+                            latestAiIdx = i;
+                            break;
+                        }
+                    }
+                    if (numId === latestAiIdx) {
+                        setTimeout(() => {
+                            if (this.isMainModelStreaming()) return;
+                            const sw = getCurrentFloorSwipeId(numId);
+                            if (getFastChannelRecord(numId, sw)) return;
+                            if (FastChannel.isFloorInFlight(numId, sw)) return;
+                            FastChannel.runForFloor(numId, { mode: 'both', force: false }).catch(() => {});
+                        }, 220);
+                    }
+                }
             }
             scheduleFloorRender(messageId, 70);
         });
@@ -195,9 +216,14 @@ export const EventManager = {
             this.ui?.injectEmbeddedDashboard?.();
 
             if (!lastMsg.is_user && !lastMsg.is_system && lastMsg.mes) {
-                // Channel A (In-Scene Fast Channel): immediate 0ms local prepass + single merged secondary API call for </> colorizing & action choices
+                // Channel A (In-Scene Fast Channel): immediate 0ms local prepass + 260ms idempotent re-render (guards against Luker late DOM repaint) + single merged secondary API call
                 ProseColorizer.renderFloor(lastIdx);
                 OptionDock.mountOrUpdate();
+                setTimeout(() => {
+                    if (this.isMainModelStreaming()) return;
+                    ProseColorizer.renderFloor(lastIdx);
+                    OptionDock.mountOrUpdate();
+                }, 280);
                 if (userState.enableProseColorizer !== false || userState.enableActionChoices !== false) {
                     setTimeout(() => {
                         FastChannel.runForFloor(lastIdx, { mode: 'both', force: false }).catch(() => {});
