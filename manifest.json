@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.3.1",
-  "description": "Sigea world v4.3.1 — 快通道零正文复读坐标锚点索引协议(<sigea_roles>)+完整昆仑四层握手与SAFETY_BLOCK脱敏救援、穿透Luker body.noShadows染色辉光、自动解包流式text_segment碎片与重Roll/Swipe自动重染",
+  "version": "4.3.2",
+  "description": "Sigea world v4.3.2 — 新增虚空核心底部横条独立显示总开关(四处设置实时同步、关闭不影响着色与吐槽)、恢复横条右侧▾/▴折叠展开开关按钮、修复0字空AI楼层吸走上一楼横条问题",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

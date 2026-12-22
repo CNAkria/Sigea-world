@@ -136,19 +136,64 @@ export function cleanupLegacyPresetRenderer() {
     return cleaned;
 }
 
+function hasNonEmptyAiFloorContent(mesEl, rawMes) {
+    if (String(rawMes || '').trim().length > 0) return true;
+    const mesText = mesEl?.querySelector?.('.mes_text');
+    if (!mesText) return false;
+    if (mesText.querySelector?.('img, video, canvas')) return true;
+    // Measure visible text excluding our own plugin widgets
+    const ignoreCls = new Set([
+        'sigea-world-comment-card',
+        'sw-summon-bar',
+        'sigea-embedded-dashboard-container',
+        'acu-embedded-options-container',
+        'sw-void-core-dock',
+    ]);
+    let textLen = 0;
+    const walk = (n) => {
+        if (!n || textLen > 0) return;
+        if (n.nodeType === 3) {
+            if (String(n.nodeValue ?? n.textContent ?? '').trim().length > 0) {
+                textLen = 1;
+            }
+            return;
+        }
+        if (n.nodeType === 1) {
+            const tag = String(n.tagName || '').toUpperCase();
+            if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'NOSCRIPT') return;
+            if (n.classList) {
+                for (const c of ignoreCls) {
+                    if (n.classList.contains(c)) return;
+                }
+            }
+            for (const child of Array.from(n.childNodes || [])) {
+                walk(child);
+                if (textLen > 0) return;
+            }
+        }
+    };
+    walk(mesText);
+    return textLen > 0;
+}
+
 function getLatestAiFloorInfo() {
     if (typeof document === 'undefined') return null;
     const ctx = getSTContext();
     const chat = ctx?.chat || [];
     const mesNodes = Array.from(document.querySelectorAll('#chat .mes'));
+    let fallbackCandidate = null;
     for (let i = mesNodes.length - 1; i >= 0; i--) {
         const el = mesNodes[i];
         if (el.getAttribute('is_user') === 'true' || el.getAttribute('is_system') === 'true') continue;
         const mesId = parseInt(el.getAttribute('mesid'), 10);
         const rawMes = Number.isFinite(mesId) && chat[mesId] ? String(chat[mesId].mes || '') : '';
-        return { el, mesId, rawMes };
+        const candidate = { el, mesId, rawMes };
+        if (!fallbackCandidate) fallbackCandidate = candidate;
+        if (hasNonEmptyAiFloorContent(el, rawMes)) {
+            return candidate;
+        }
     }
-    return null;
+    return fallbackCandidate;
 }
 
 function getEffectiveChoicesForFloor(mesId, rawMes) {
@@ -377,6 +422,12 @@ export const OptionDock = {
         // Always remove obsolete separate ACU embedded bar so there is strictly ONE unified Void Core dock
         document.querySelectorAll('.sigea-embedded-dashboard-container').forEach(n => n.remove());
 
+        // Independent master toggle for bottom Void Core dock bar (OFF hides bar only; keeps colorizer & comments intact)
+        if (userState.showVoidCoreDock === false) {
+            removeOwnVoidCoreNodes();
+            return;
+        }
+
         const legacyActive = detectLegacyPresetRendererActive();
         const externalData = InnerWorldManager.getExternalDB();
         const acuTableIds = getValidAcuTableIds(externalData);
@@ -507,7 +558,7 @@ export const OptionDock = {
             return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${iconHtml}${labelHtml}</button>`;
         }).join('');
 
-        // 1:1 Original Lilith Dual-Row Bar + In-Place Zero-Ring Morphing Brain (B2-A / B2-B)
+        // 1:1 Original Lilith Dual-Row Bar + In-Place Zero-Ring Morphing Brain (B2-A / B2-B) + Right Fold Chevron Button
         headerBar.innerHTML = `
             <div class="sw-vc-morph-slot" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}">
                 <div class="dash-avatar-circle sw-vc-avatar" style="background-image: url('${esc(avatarUrl)}'), url('${esc(fallbackUrl)}');"></div>
@@ -524,6 +575,9 @@ export const OptionDock = {
                 </div>
                 <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
             </div>
+            <button type="button" class="sw-vc-fold-btn" aria-label="${isCollapsed ? '展开虚空核心' : '收起虚空核心'}" aria-expanded="${isCollapsed ? 'false' : 'true'}" title="${isCollapsed ? '点击展开虚空核心' : '点击收起虚空核心'}">
+                <span class="sw-vc-fold-chevron" aria-hidden="true">${isCollapsed ? '▾' : '▴'}</span>
+            </button>
         `;
 
         const toggleCollapse = () => {
@@ -535,12 +589,17 @@ export const OptionDock = {
             userState.voidCoreCollapsed = nextCollapsed;
             userState.optionDockCollapsed = nextCollapsed;
             saveState();
+            ['cfg-vc-collapsed', 'sw-st-vc-collapsed'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.checked = nextCollapsed;
+            });
             this.mountOrUpdate();
         };
 
-        // Clicking morph slot, title row, or blank header toggles collapse/expand
+        // Explicit fold button & header click handler (delegated on headerBar so both real DOM and single-click fold button toggle strictly once)
         headerBar.addEventListener('click', (e) => {
             if (e.target.closest('.sw-vc-tab-pill')) return;
+            e.preventDefault?.();
             e.stopPropagation();
             toggleCollapse();
         });

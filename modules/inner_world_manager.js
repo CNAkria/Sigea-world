@@ -231,6 +231,10 @@ export const InnerWorldManager = {
                         <h3 style="margin:0; color:var(--l-main); font-size:16px; text-transform:uppercase; letter-spacing:1px;">LILITH · 虚空最核心 (THE_CORE)</h3>
                         <div class="toggle-container" style="display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:4px;">
                             <small style="color:var(--l-cyan); opacity:0.8; font-family: 'Share Tech Mono', monospace;">链路状态: ${externalData ? '同步稳定' : '离线状态'}</small>
+                            <div class="toggle-item" title="控制聊天最新楼底部是否显示「虚空核心」横条（关闭仅隐藏横条，不影响着色与吐槽）" style="display:flex; align-items:center; border:1px solid rgba(56,189,248,0.35); border-radius:3px; padding:1px 6px; background:rgba(56,189,248,0.08); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-show-void-core'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
+                                <input type="checkbox" id="cfg-inner-show-void-core" ${userState.showVoidCoreDock !== false ? 'checked' : ''} style="width:10px; height:10px; margin:0 4px 0 0; cursor:pointer;" onclick="event.stopPropagation();"> 
+                                <span style="font-size:9px; color:#38bdf8; font-weight:bold; white-space:nowrap; letter-spacing:0.5px;">显示底部横条</span>
+                            </div>
                             <div class="toggle-item" title="检测到 AutoCardUpdaterAPI 时，后台将数据库摘要喂给伴生 AI 防穿帮" style="display:flex; align-items:center; border:1px solid rgba(52,211,153,0.3); border-radius:3px; padding:1px 6px; background:rgba(52,211,153,0.08); cursor:pointer;" onclick="const cb = document.getElementById('cfg-inner-feed-ai'); if(cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }">
                                 <input type="checkbox" id="cfg-inner-feed-ai" ${userState.feedAcuSummaryToAi !== false ? 'checked' : ''} style="width:10px; height:10px; margin:0 4px 0 0; cursor:pointer;" onclick="event.stopPropagation();"> 
                                 <span style="font-size:9px; color:#34d399; font-weight:bold; white-space:nowrap; letter-spacing:0.5px;">伴生读库摘要</span>
@@ -619,6 +623,26 @@ export const InnerWorldManager = {
                     this.isDashCollapsed = !this.isDashCollapsed;
                     this.renderDashboardOnly(container, showBubbleMethod, showStatusMethod);
                 });
+            });
+        }
+
+        // 2.0a 显示底部「虚空核心」横条独立总开关
+        const innerShowVoidCore = container.querySelector('#cfg-inner-show-void-core');
+        if (innerShowVoidCore) {
+            innerShowVoidCore.addEventListener('change', () => {
+                const ui = getUI();
+                if (ui && typeof ui.setVoidCoreDockVisible === 'function') {
+                    ui.setVoidCoreDockVisible(innerShowVoidCore.checked);
+                } else {
+                    userState.showVoidCoreDock = innerShowVoidCore.checked;
+                    saveState();
+                    ui?.injectEmbeddedDashboard?.();
+                    ui?.syncSettingsDrawerValues?.();
+                }
+                showStatusMethod?.(
+                    userState.showVoidCoreDock !== false ? '已显示底部虚空核心横条' : '已隐藏底部虚空核心横条',
+                    userState.showVoidCoreDock !== false ? '#38bdf8' : '#888'
+                );
             });
         }
 

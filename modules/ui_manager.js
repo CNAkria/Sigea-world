@@ -520,6 +520,9 @@ export const UIManager = {
             setDrawerFcMsg(res.ok ? `✅ 快通道连接成功：${res.reply}` : `❌ ${res.error}`);
         });
 
+        node.querySelector('#sw-st-show-void-core')?.addEventListener('change', (e) => {
+            this.setVoidCoreDockVisible(e.target.checked);
+        });
         node.querySelector('#sw-st-enable-colorizer')?.addEventListener('change', (e) => {
             userState.enableProseColorizer = e.target.checked;
             saveState();
@@ -602,6 +605,7 @@ export const UIManager = {
             userState.voidCoreCollapsed = e.target.checked;
             userState.optionDockCollapsed = e.target.checked;
             saveState();
+            const c = $id('cfg-vc-collapsed'); if (c) c.checked = userState.voidCoreCollapsed;
             OptionDock.mountOrUpdate();
         });
         node.querySelector('#sw-st-feed-acu-ai')?.addEventListener('change', (e) => {
@@ -724,6 +728,17 @@ export const UIManager = {
         });
 
         this.syncSettingsDrawerValues();
+    },
+
+    setVoidCoreDockVisible(visible) {
+        const next = Boolean(visible);
+        userState.showVoidCoreDock = next;
+        saveState();
+        ['cfg-show-void-core', 'cfg-pref-show-void-core', 'cfg-inner-show-void-core', 'sw-st-show-void-core'].forEach(id => {
+            const el = $id(id);
+            if (el) el.checked = next;
+        });
+        OptionDock.mountOrUpdate();
     },
 
     setVoidCoreBusyEffect(effect) {
@@ -854,6 +869,8 @@ export const UIManager = {
         const fcExtra = root.querySelector('#sw-st-fc-extra');
         if (fcExtra && document.activeElement !== fcExtra) fcExtra.value = userState.fastChannelExtraPrompt || '';
 
+        const showVc = root.querySelector('#sw-st-show-void-core');
+        if (showVc) showVc.checked = userState.showVoidCoreDock !== false;
         const enCol = root.querySelector('#sw-st-enable-colorizer');
         if (enCol) enCol.checked = userState.enableProseColorizer !== false;
         const enCh = root.querySelector('#sw-st-enable-choices');
@@ -1253,6 +1270,14 @@ export const UIManager = {
                 <div style="font-size:10px; color:#94a3b8; margin-bottom:6px;">
                     通道 A（无莉莉丝场外人格）：每楼合并 1 次请求完成台词着色与行动选项，严格旁路存入 .jsonl extra，底层正文一字不改。
                 </div>
+                <label style="display:flex; align-items:center; font-size:12px; color:#7dd3fc; font-weight:600; margin-bottom:4px;">
+                    <input type="checkbox" id="cfg-show-void-core" ${userState.showVoidCoreDock !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    🪧 在最新楼层底部显示「虚空核心」横条（总开关 · 关闭仅隐藏横条，不影响着色与吐槽）
+                </label>
+                <label style="display:flex; align-items:center; font-size:11.5px; color:#cbd5e1; margin-bottom:5px;">
+                    <input type="checkbox" id="cfg-vc-collapsed" ${userState.voidCoreCollapsed !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    虚空核心横条默认保持折叠
+                </label>
                 <label style="display:flex; align-items:center; font-size:12px; color:#e2e8f0; margin-bottom:4px;">
                     <input type="checkbox" id="cfg-enable-colorizer" ${userState.enableProseColorizer !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
                     启用场内正文角色打标着色（B1 28人 + 西吉亚 423人）
@@ -1641,6 +1666,10 @@ export const UIManager = {
                     <label style="display:flex; align-items:center; margin:0; font-size:12px; color:#ccc;"><input type="checkbox" id="cfg-auto-send" ${userState.autoSend ? 'checked' : ''} style="width:auto; margin-right:5px;">自动发送</label>
                 </div>
                 <div style="margin-bottom:8px;">
+                    <label style="display:flex; align-items:center; font-size:12px; color:#7dd3fc; font-weight:600; margin-bottom:5px;">
+                        <input type="checkbox" id="cfg-pref-show-void-core" ${userState.showVoidCoreDock !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                        🪧 在聊天最新楼底部显示「虚空核心」横条
+                    </label>
                     <label style="display:flex; align-items:center; font-size:11.5px; color:#6ee7b7; margin-bottom:6px;">
                         <input type="checkbox" id="cfg-feed-acu-ai" ${userState.feedAcuSummaryToAi !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
                         后台向伴生 AI 注入 ACU 数据库摘要（防穿帮）
@@ -2904,7 +2933,17 @@ export const UIManager = {
 
     bindStaticConfigEvents() {
         const on = (id, evt, fn) => $id(id)?.addEventListener(evt, fn);
-        // v4.0.0 ~ v4.2.0 Fast Channel (Prose Colorizer, Thought Fold, Option Styles & Dedicated Fast Channel API)
+        // v4.0.0 ~ v4.3.2 Fast Channel & Void Core Dock
+        on('cfg-show-void-core', 'change', (e) => {
+            this.setVoidCoreDockVisible(e.target.checked);
+        });
+        on('cfg-vc-collapsed', 'change', (e) => {
+            userState.voidCoreCollapsed = e.target.checked;
+            userState.optionDockCollapsed = e.target.checked;
+            saveState();
+            this.syncSettingsDrawerValues();
+            OptionDock.mountOrUpdate();
+        });
         on('cfg-enable-colorizer', 'change', (e) => {
             userState.enableProseColorizer = e.target.checked;
             saveState();
@@ -3327,6 +3366,7 @@ export const UIManager = {
         });
 
         // Appearance
+        on('cfg-pref-show-void-core', 'change', (e) => { this.setVoidCoreDockVisible(e.target.checked); });
         on('cfg-hide-avatar', 'change', (e) => { userState.hideAvatar = e.target.checked; this.updateAvatarStyle(); saveState(); this.syncSettingsDrawerValues(); });
         on('cfg-auto-send', 'change', (e) => { userState.autoSend = e.target.checked; saveState(); });
         on('cfg-feed-acu-ai', 'change', (e) => {

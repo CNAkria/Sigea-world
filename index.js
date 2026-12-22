@@ -1,4 +1,4 @@
-// index.js — Sigea world v4.3.1 native ES module entry point (SillyTavern PC & Luker Android)
+// index.js — Sigea world v4.3.2 native ES module entry point (SillyTavern PC & Luker Android)
 
 import { validateState, getSTContext } from './modules/storage.js';
 import { loadSigeaSeed } from './modules/persona.js';

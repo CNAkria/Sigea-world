@@ -327,6 +327,7 @@ export function validateState() {
     }
     g.optionDockLayout = g.optionDockLayout === 'horizontal' ? 'horizontal' : 'vertical';
     g.optionDockSendMode = g.optionDockSendMode === 'send' ? 'send' : 'fill';
+    g.showVoidCoreDock = g.showVoidCoreDock !== false;
     g.optionDockCollapsed = Boolean(g.optionDockCollapsed);
     g.voidCoreCollapsed = Boolean(g.voidCoreCollapsed);
     if (!['choices', 'colorizer', 'database'].includes(g.voidCoreActiveTab)) {

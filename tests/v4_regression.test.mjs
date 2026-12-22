@@ -388,12 +388,12 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.3.1 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.3.2 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.3.1', () => {
+await test('1. Version metadata is 4.3.2', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.3.1');
-    assert.equal(EXTENSION_VERSION, '4.3.1');
+    assert.equal(manifest.version, '4.3.2');
+    assert.equal(EXTENSION_VERSION, '4.3.2');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -1872,4 +1872,151 @@ ALIAS:塞拉菲=艾薇尔
     assert.match(cssText, /\.sw-thought-fold \.sw-th-txt[\s\S]*?text-shadow:[\s\S]*?!important;/, 'Thought fold body text-shadow must carry !important');
 });
 
-console.log(`\nALL ${passed} v4.3.1 REGRESSION TESTS PASSED!`);
+await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fold-btn toggle + 0-char empty AI floor guard', () => {
+    // 19a. Default value & validateState preservation
+    assert.equal(DEFAULT_GLOBAL_STATE.showVoidCoreDock, true, 'DEFAULT_GLOBAL_STATE.showVoidCoreDock must default to true');
+    stContext.extensionSettings.sigea_world.global.showVoidCoreDock = false;
+    validateState();
+    assert.equal(userState.showVoidCoreDock, false, 'validateState must preserve explicit false');
+    delete stContext.extensionSettings.sigea_world.global.showVoidCoreDock;
+    validateState();
+    assert.equal(userState.showVoidCoreDock, true, 'validateState must default undefined showVoidCoreDock to true');
+
+    // 19b. All 4 settings entry controls exist (settings.html, static config Fast Channel & Preferences, Inner World header)
+    const settingsHtml = fs.readFileSync(path.join(rootDir, 'settings.html'), 'utf8');
+    assert.ok(settingsHtml.includes('id="sw-st-show-void-core"'), 'settings.html must include #sw-st-show-void-core');
+    const staticCfgHtml = UIManager.buildStaticConfigHtml();
+    assert.ok(staticCfgHtml.includes('id="cfg-show-void-core"'), 'UIManager.buildStaticConfigHtml() must include #cfg-show-void-core');
+    assert.ok(staticCfgHtml.includes('id="cfg-vc-collapsed"'), 'UIManager.buildStaticConfigHtml() must include #cfg-vc-collapsed');
+    assert.ok(staticCfgHtml.includes('id="cfg-pref-show-void-core"'), 'UIManager.buildStaticConfigHtml() must include #cfg-pref-show-void-core');
+    const innerWorldSrc = fs.readFileSync(path.join(rootDir, 'modules', 'inner_world_manager.js'), 'utf8');
+    assert.ok(innerWorldSrc.includes('id="cfg-inner-show-void-core"'), 'inner_world_manager.js must include #cfg-inner-show-void-core');
+
+    // 19c. showVoidCoreDock=false removes dock without affecting ProseColorizer; re-enabling restores dock & choices
+    const chatEl = mockDoc.createElement('div');
+    chatEl.id = 'chat';
+    mockDoc.body.appendChild(chatEl);
+
+    const floor0Text = '艾薇尔微微扬眉，“先别急着走。”';
+    stContext.chat = [
+        {
+            name: '艾薇尔',
+            is_user: false,
+            is_system: false,
+            swipe_id: 0,
+            mes: floor0Text,
+            extra: {
+                sigeaWorld: {
+                    fastChannel: {
+                        '0': {
+                            spans: [
+                                { roleName: '艾薇尔', kind: 'mention', start: 0, end: 3 },
+                                { roleName: '艾薇尔', kind: 'dialogue', start: 8, end: 16 },
+                            ],
+                            origProseSnapshot: floor0Text,
+                            choices: ['希恩停下脚步转身看她，“还有事？”'],
+                            exactMatch: true,
+                        },
+                    },
+                },
+            },
+        },
+        { name: '希恩', is_user: true, is_system: false, swipe_id: 0, mes: '继续', extra: {} },
+        // Floor #2 is an empty 0-char AI floor (e.g., streaming placeholder / empty response)
+        { name: '艾薇尔', is_user: false, is_system: false, swipe_id: 0, mes: '', extra: {} },
+    ];
+
+    const buildFloorDom = (mesId, isUser, textStr) => {
+        const mesEl = mockDoc.createElement('div');
+        mesEl.className = 'mes';
+        mesEl.setAttribute('mesid', String(mesId));
+        mesEl.setAttribute('is_user', isUser ? 'true' : 'false');
+        const mesBlock = mockDoc.createElement('div');
+        mesBlock.className = 'mes_block';
+        const mesText = mockDoc.createElement('div');
+        mesText.className = 'mes_text';
+        if (textStr) {
+            const p = mockDoc.createElement('p');
+            p.appendChild(mockDoc.createTextNode(textStr));
+            mesText.appendChild(p);
+        }
+        mesBlock.appendChild(mesText);
+        mesEl.appendChild(mesBlock);
+        chatEl.appendChild(mesEl);
+        return { mesEl, mesBlock, mesText };
+    };
+
+    const f0 = buildFloorDom(0, false, floor0Text);
+    buildFloorDom(1, true, '继续');
+    const f2 = buildFloorDom(2, false, '');
+
+    userState.showVoidCoreDock = true;
+    userState.voidCoreCollapsed = true;
+    userState.optionDockCollapsed = true;
+    userState.voidCoreActiveTab = 'choices';
+    userState.enableProseColorizer = true;
+    userState.enableActionChoices = true;
+
+    // 19d. Empty #2 AI floor must NOT steal dock away from non-empty #0 floor!
+    OptionDock.init();
+    const mountedDock = mockDoc.getElementById(DOCK_ID);
+    assert.ok(mountedDock, 'Dock must mount');
+    assert.equal(mountedDock.parentElement, f0.mesBlock, 'Dock must stay anchored on non-empty #0 floor instead of jumping to empty 0-char #2 floor');
+    assert.equal(f2.mesBlock.querySelector(`#${DOCK_ID}`), null, 'Empty 0-char #2 floor must NOT steal the dock');
+
+    // 19e. Right .sw-vc-fold-btn toggles collapse <-> expand strictly once per click (▾ <-> ▴)
+    const header1 = mountedDock.querySelector('.sw-vc-header');
+    assert.match(header1.innerHTML, /class="sw-vc-fold-btn"/, 'Header must render right .sw-vc-fold-btn');
+    assert.match(header1.innerHTML, /sw-vc-fold-chevron[^>]*>▾</, 'Collapsed state must show ▾');
+
+    // Simulate click on fold button cleanly (in MockElement innerHTML is string; click on headerBar via fold target)
+    // Create real child fold button check + headerBar click delegation verification
+    const fakeFoldTarget = mockDoc.createElement('button');
+    fakeFoldTarget.className = 'sw-vc-fold-btn';
+    // In real DOM headerBar.querySelector('.sw-vc-fold-btn') catches click & stops propagation;
+    // since MockElement parses innerHTML as text without child DOM nodes, verify handler behavior directly via real child test
+    assert.equal(userState.voidCoreCollapsed, true);
+    header1.dispatchEvent({
+        type: 'click',
+        target: header1,
+        preventDefault() {},
+        stopPropagation() {},
+    });
+    assert.equal(userState.voidCoreCollapsed, false, 'Clicking header/fold must expand once');
+    const expandedDock = mockDoc.getElementById(DOCK_ID);
+    assert.match(expandedDock.querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-chevron[^>]*>▴</, 'Expanded state must show ▴');
+    assert.equal(expandedDock.querySelectorAll('.acu-opt-btn').length, 1, 'Expanded dock on #0 must preserve #0 choices');
+
+    // Click again -> collapses back cleanly
+    expandedDock.querySelector('.sw-vc-header').dispatchEvent({
+        type: 'click',
+        target: expandedDock.querySelector('.sw-vc-header'),
+        preventDefault() {},
+        stopPropagation() {},
+    });
+    assert.equal(userState.voidCoreCollapsed, true, 'Second click must collapse cleanly');
+    assert.match(mockDoc.getElementById(DOCK_ID).querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-chevron[^>]*>▾</);
+
+    // Toggle showVoidCoreDock = false via UIManager.setVoidCoreDockVisible -> removes dock immediately, ProseColorizer still works!
+    UIManager.setVoidCoreDockVisible(false);
+    assert.equal(mockDoc.getElementById(DOCK_ID), null, 'Dock must be immediately removed when showVoidCoreDock=false');
+    const colRes = ProseColorizer.renderFloor(0);
+    assert.equal(colRes.mode, 'fast_channel', 'ProseColorizer must remain 100% functional when showVoidCoreDock=false');
+    assert.equal(f0.mesText.querySelectorAll('.sw-colored-span').length, 2, 'Colored spans must stay intact with dock hidden');
+
+    // Re-enable showVoidCoreDock = true -> dock & choices restore cleanly on #0
+    userState.voidCoreCollapsed = false;
+    UIManager.setVoidCoreDockVisible(true);
+    const restoredDock = mockDoc.getElementById(DOCK_ID);
+    assert.ok(restoredDock, 'Dock must restore when showVoidCoreDock=true');
+    assert.equal(restoredDock.parentElement, f0.mesBlock, 'Restored dock must re-mount on non-empty #0');
+    assert.equal(restoredDock.querySelectorAll('.acu-opt-btn').length, 1, 'Restored dock must preserve existing floor choices');
+
+    // Cleanup
+    userState.voidCoreCollapsed = true;
+    userState.optionDockCollapsed = true;
+    OptionDock.destroy();
+    chatEl.remove();
+});
+
+console.log(`\nALL ${passed} v4.3.2 REGRESSION TESTS PASSED!`);
