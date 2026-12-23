@@ -5126,46 +5126,6 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
     box-shadow: 0 0 10px rgba(255, 0, 85, 0.28);
 }
 
-.sw-vc-fold-btn {
-    appearance: none;
-    width: 26px;
-    height: 26px;
-    min-width: 26px;
-    margin-left: auto;
-    flex-shrink: 0;
-    padding: 0;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(0, 0, 0, 0.32);
-    color: #f1f5f9;
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    touch-action: manipulation;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
-}
-
-.sw-vc-fold-btn:active {
-    transform: scale(0.92);
-}
-
-.sw-void-core-dock.dash-style-parchment .sw-vc-fold-btn,
-.sw-void-core-dock.dash-style-ink .sw-vc-fold-btn {
-    border-color: rgba(41, 37, 36, 0.28);
-    background: rgba(41, 37, 36, 0.08);
-    color: #292524;
-}
-
-.sw-vc-fold-chevron {
-    display: inline-block;
-    line-height: 1;
-    pointer-events: none;
-}
-
 .sw-vc-legacy-notice {
     font-size: 10.5px;
     padding: 3px 8px;
@@ -5211,12 +5171,6 @@ div.lilith-chat-ui.sw-layout-20.sw-av-side-right {
         padding: 0 7px;
         gap: 3px;
         font-size: 11px;
-    }
-    .sw-vc-fold-btn {
-        width: 24px;
-        height: 24px;
-        min-width: 24px;
-        font-size: 12px;
     }
     .sw-void-core-dock[data-tab-count="3"] .sw-vc-lbl-extra,
     .sw-foot-extra {

@@ -558,7 +558,7 @@ export const OptionDock = {
             return `<button type="button" class="sw-vc-tab-pill${isActive ? ' is-active' : ''}" data-vc-tab="${esc(tab.id)}" title="${esc(tab.title)}">${iconHtml}${labelHtml}</button>`;
         }).join('');
 
-        // 1:1 Original Lilith Dual-Row Bar + In-Place Zero-Ring Morphing Brain (B2-A / B2-B) + Right Fold Chevron Button
+        // 1:1 Original Lilith Dual-Row Bar + In-Place Zero-Ring Morphing Brain (B2-A / B2-B) (zero chevron)
         headerBar.innerHTML = `
             <div class="sw-vc-morph-slot" role="button" tabindex="0" title="${isCollapsed ? '点击展开虚空核心' : '点击折叠虚空核心'}">
                 <div class="dash-avatar-circle sw-vc-avatar" style="background-image: url('${esc(avatarUrl)}'), url('${esc(fallbackUrl)}');"></div>
@@ -575,9 +575,6 @@ export const OptionDock = {
                 </div>
                 <div class="sw-vc-tab-bar">${tabPillsHtml}</div>
             </div>
-            <button type="button" class="sw-vc-fold-btn" aria-label="${isCollapsed ? '展开虚空核心' : '收起虚空核心'}" aria-expanded="${isCollapsed ? 'false' : 'true'}" title="${isCollapsed ? '点击展开虚空核心' : '点击收起虚空核心'}">
-                <span class="sw-vc-fold-chevron" aria-hidden="true">${isCollapsed ? '▾' : '▴'}</span>
-            </button>
         `;
 
         const toggleCollapse = () => {
@@ -596,7 +593,7 @@ export const OptionDock = {
             this.mountOrUpdate();
         };
 
-        // Explicit fold button & header click handler (delegated on headerBar so both real DOM and single-click fold button toggle strictly once)
+        // Header click handler (delegated on headerBar outside tab pills so clicking non-tab area toggles strictly once)
         headerBar.addEventListener('click', (e) => {
             if (e.target.closest('.sw-vc-tab-pill')) return;
             e.preventDefault?.();

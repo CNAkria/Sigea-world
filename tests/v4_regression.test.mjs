@@ -316,14 +316,15 @@ const {
     VOID_CORE_BUSY_EFFECT_META,
     BUILTIN_PURIFIER_PRESETS,
 } = await import('../modules/config.js');
-const { validateState, userState, saveChatMessagesSafe } = await import('../modules/storage.js');
-const { loadSigeaSeed } = await import('../modules/persona.js');
+const { validateState, userState, saveChatMessagesSafe, switchPersonaState } = await import('../modules/storage.js');
+const { loadSigeaSeed, getPersonaById } = await import('../modules/persona.js');
 const { stripUnsupportedGlitchMarks } = await import('../modules/comment_renderer.js');
 const { EventManager, syncThoughtFoldPrompt, THOUGHT_FOLD_PROMPT_KEY } = await import('../modules/events.js');
 const {
     B1_PALETTE_28,
     SINGLE_CHAR_EXEMPT_NAMES,
     COMMON_WORD_EXEMPT_NAMES,
+    isChineseCompoundCollision,
     resolveRolePalette,
     setRoleColorOverride,
     resetRoleColorOverride,
@@ -333,7 +334,9 @@ const {
 const {
     NON_CHARACTER_ENTITY_SET,
     stripProseForFastChannel,
+    extractProtagonistSituationCue,
     buildIndexedProseForFastChannel,
+    parseRolesBlock,
     parseChoiceLines,
     parseFastChannelResponse,
     parseAnnotatedProse,
@@ -344,6 +347,8 @@ const {
 const {
     FastChannel,
     OPTION_TENDENCY_LIBRARY,
+    OPTION_PRESET_PACKS,
+    ANTI_HOMOGENIZATION_LAW,
     DEFAULT_OPTION_SLOTS,
     getOptionSlots,
     resolveFastChannelApiConfig,
@@ -373,6 +378,9 @@ const {
     extractAndApplyCortexPiggyback,
 } = await import('../modules/assistant_manager.js');
 const {
+    KUNLUN_MANUSCRIPT_ACK,
+    LILITH_HANDSHAKE_ACK,
+    buildCortexGenerationSpec,
     buildKunlunRequestPayload,
     buildCustomCompanionRuleBlock,
 } = await import('../modules/jailbreak.js');
@@ -388,12 +396,13 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.3.2 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.3.3 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.3.2', () => {
+await test('1. Version metadata is 4.3.3', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.3.2');
-    assert.equal(EXTENSION_VERSION, '4.3.2');
+    assert.equal(manifest.version, '4.3.3');
+    assert.equal(EXTENSION_VERSION, '4.3.3');
+    assert.doesNotMatch(manifest.description, /折叠展开开关按钮|▾\/▴/, 'v4.3.3 manifest description must not advertise removed right fold button');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -548,11 +557,11 @@ await test('4. Hard Lock #1 tag_projector: punctuation drift, dropped asterisks 
     assert.equal(orig.slice(res.spans[4].start, res.spans[4].end), '“哎呀，气氛这么紧张干嘛？”');
 });
 
-await test('5. Single-char 19 names & 7 common words strictly exempt in local prepass, yet supported via semantic API tags', () => {
+await test('5. Single-char 19 names & expanded common words strictly exempt in local prepass, yet supported via semantic API tags', () => {
     assert.equal(SINGLE_CHAR_EXEMPT_NAMES.size, 18); // Note: 锏 appears twice in seed (two forms), 18 unique chars
-    assert.equal(COMMON_WORD_EXEMPT_NAMES.size, 7);
+    assert.equal(COMMON_WORD_EXEMPT_NAMES.size, 25); // 7 original + 18 high-frequency everyday Chinese nouns
 
-    const trickySentence = '今年收到命令，大家希望走出黑暗，其余事情其实很容易也很均匀；宴会上湘菜配冰酿，澪水映着白雪，园丁拨动指针，电弧闪过陨星，连觉母的传闻都传到黍田和魈影之间，睚眦必报的绩点与颉颃犼声，全都一笔勾销。';
+    const trickySentence = '今年收到命令，大家希望走出黑暗，其余事情其实很容易也很均匀；宴会上湘菜配冰酿，澪水映着白雪，园丁拨动指针，电弧闪过陨星，连觉母的传闻都传到黍田和魈影之间，睚眦必报的绩点与颉颃犼声，全都一笔勾销。手指扣动扳机，跃跃欲试地看着极光映照初雪与远山海沫，汤汤水声伴着夜莺、铃兰、忍冬、雪狐和萤石石棉，白金色发丝下吃着可颂、念着真言、望向黄泉与北斗。';
     const localSpans = computeSafeLocalPrepassSpans(trickySentence, { ctxUserName: '希恩' });
     assert.equal(localSpans.length, 0, `Expected ZERO local prepass false positives on common words, got: ${JSON.stringify(localSpans)}`);
 
@@ -888,10 +897,10 @@ await test('8. Unified Void Core Dock: 3 modular tabs (choices/colorizer/databas
         ['choices', 'colorizer', 'database'],
         'getVisibleTabs must automatically include database when hasAcuData=true'
     );
-    // Emoji + Chinese pills without numeric suffix, no .is-compact, no chevron, no skin dots
+    // Emoji + Chinese pills without numeric suffix, no .is-compact, zero chevron/fold button, no skin dots
     assert.doesNotMatch(header.innerHTML, /sw-vc-skin-dots/, 'Top bar must NOT render skin dots');
     assert.doesNotMatch(header.innerHTML, /is-compact/, 'Top bar must NOT shrink tabs into .is-compact icon dots');
-    assert.doesNotMatch(header.innerHTML, /sw-vc-chevron/, 'Top bar must NOT render redundant chevron');
+    assert.doesNotMatch(header.innerHTML, /sw-vc-fold-btn|sw-vc-fold-chevron|sw-vc-chevron|[▾▴▼▲]/, 'Top bar must NOT render any right fold button or chevron arrow');
     assert.doesNotMatch(header.innerHTML, /选项\(\d+\)/, 'Choices pill must NOT append numeric count suffix');
     assert.match(header.innerHTML, /🎯[\s\S]*?选项/, 'Choices pill must display 🎯 选项');
     assert.match(header.innerHTML, /🎨[\s\S]*?着色/, 'Colorizer pill must display 🎨 着色');
@@ -1872,7 +1881,7 @@ ALIAS:塞拉菲=艾薇尔
     assert.match(cssText, /\.sw-thought-fold \.sw-th-txt[\s\S]*?text-shadow:[\s\S]*?!important;/, 'Thought fold body text-shadow must carry !important');
 });
 
-await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fold-btn toggle + 0-char empty AI floor guard', () => {
+await test('19. v4.3.2/v4.3.3 showVoidCoreDock 4-entry master toggle + zero-chevron header toggle + 0-char empty AI floor guard', () => {
     // 19a. Default value & validateState preservation
     assert.equal(DEFAULT_GLOBAL_STATE.showVoidCoreDock, true, 'DEFAULT_GLOBAL_STATE.showVoidCoreDock must default to true');
     stContext.extensionSettings.sigea_world.global.showVoidCoreDock = false;
@@ -1964,17 +1973,10 @@ await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fol
     assert.equal(mountedDock.parentElement, f0.mesBlock, 'Dock must stay anchored on non-empty #0 floor instead of jumping to empty 0-char #2 floor');
     assert.equal(f2.mesBlock.querySelector(`#${DOCK_ID}`), null, 'Empty 0-char #2 floor must NOT steal the dock');
 
-    // 19e. Right .sw-vc-fold-btn toggles collapse <-> expand strictly once per click (▾ <-> ▴)
+    // 19e. Zero chevron / fold button in header, while clicking .sw-vc-header toggles collapse <-> expand strictly once
     const header1 = mountedDock.querySelector('.sw-vc-header');
-    assert.match(header1.innerHTML, /class="sw-vc-fold-btn"/, 'Header must render right .sw-vc-fold-btn');
-    assert.match(header1.innerHTML, /sw-vc-fold-chevron[^>]*>▾</, 'Collapsed state must show ▾');
+    assert.doesNotMatch(header1.innerHTML, /sw-vc-fold-btn|sw-vc-fold-chevron|sw-vc-chevron|[▾▴▼▲]/, 'Header must contain ZERO fold button or chevron arrow');
 
-    // Simulate click on fold button cleanly (in MockElement innerHTML is string; click on headerBar via fold target)
-    // Create real child fold button check + headerBar click delegation verification
-    const fakeFoldTarget = mockDoc.createElement('button');
-    fakeFoldTarget.className = 'sw-vc-fold-btn';
-    // In real DOM headerBar.querySelector('.sw-vc-fold-btn') catches click & stops propagation;
-    // since MockElement parses innerHTML as text without child DOM nodes, verify handler behavior directly via real child test
     assert.equal(userState.voidCoreCollapsed, true);
     header1.dispatchEvent({
         type: 'click',
@@ -1982,9 +1984,9 @@ await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fol
         preventDefault() {},
         stopPropagation() {},
     });
-    assert.equal(userState.voidCoreCollapsed, false, 'Clicking header/fold must expand once');
+    assert.equal(userState.voidCoreCollapsed, false, 'Clicking header must expand once');
     const expandedDock = mockDoc.getElementById(DOCK_ID);
-    assert.match(expandedDock.querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-chevron[^>]*>▴</, 'Expanded state must show ▴');
+    assert.doesNotMatch(expandedDock.querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-btn|sw-vc-fold-chevron|sw-vc-chevron|[▾▴▼▲]/, 'Expanded header must also contain ZERO fold button or chevron arrow');
     assert.equal(expandedDock.querySelectorAll('.acu-opt-btn').length, 1, 'Expanded dock on #0 must preserve #0 choices');
 
     // Click again -> collapses back cleanly
@@ -1995,7 +1997,7 @@ await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fol
         stopPropagation() {},
     });
     assert.equal(userState.voidCoreCollapsed, true, 'Second click must collapse cleanly');
-    assert.match(mockDoc.getElementById(DOCK_ID).querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-chevron[^>]*>▾</);
+    assert.doesNotMatch(mockDoc.getElementById(DOCK_ID).querySelector('.sw-vc-header').innerHTML, /sw-vc-fold-btn|sw-vc-fold-chevron|sw-vc-chevron|[▾▴▼▲]/);
 
     // Toggle showVoidCoreDock = false via UIManager.setVoidCoreDockVisible -> removes dock immediately, ProseColorizer still works!
     UIManager.setVoidCoreDockVisible(false);
@@ -2019,4 +2021,293 @@ await test('19. v4.3.2 showVoidCoreDock 4-entry master toggle + right .sw-vc-fol
     chatEl.remove();
 });
 
-console.log(`\nALL ${passed} v4.3.2 REGRESSION TESTS PASSED!`);
+await test('20. v4.3.3 Comprehensive Bugfixes & Prompt Architecture (zero fold chevron, dynamic NPC narration & cross-floor memory, compound collision guard, situation-locked choices, authentic Lilith & cortex)', async () => {
+    // 20a. Zero .sw-vc-fold-btn / .sw-vc-fold-chevron in option_dock.js & style.css, while header toggle / showVoidCoreDock / 0-char floor guard remain intact
+    const cssText = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+    const dockSrc = fs.readFileSync(path.join(rootDir, 'modules', 'option_dock.js'), 'utf8');
+    assert.doesNotMatch(cssText, /\.sw-vc-fold-btn|\.sw-vc-fold-chevron/, 'style.css must completely remove .sw-vc-fold-btn and .sw-vc-fold-chevron');
+    assert.doesNotMatch(dockSrc, /sw-vc-fold-btn|sw-vc-fold-chevron/, 'option_dock.js must completely remove .sw-vc-fold-btn and .sw-vc-fold-chevron');
+
+    // 20b. Dynamic original NPCs (阿加莎 / 罗克珊 / 玛拉) wrapped in narration (including trailing pure-narration paragraphs) via D#, ROLE:, and cross-floor memory; protagonist 希恩 strictly 0 spans
+    const freeformProse1 = '昏暗地牢内，阿加莎冷笑一声，“把门锁紧。”罗克珊倚在石柱旁，“今晚别让他跑了。”希恩咬紧牙关，“你们会后悔的。”\n\n说完，罗克珊挥手示意玛拉熄灭油灯。走廊归于寂静，只有罗克珊的脚步声渐行渐远。';
+    const { items: ffItems1 } = buildIndexedProseForFastChannel(freeformProse1);
+    const ffReply1 = `<sigea_choices>
+1. 希恩暗中挪动腕部试探绳结松紧。
+</sigea_choices>
+<sigea_roles>
+D1=阿加莎
+D2=罗克珊
+D3=希恩
+ROLE:玛拉、大家、塞拉菲
+</sigea_roles>`;
+    const ffParsed1 = parseFastChannelResponse(ffReply1);
+    assert.deepEqual(ffParsed1.mentionedRoles, ['玛拉'], 'parseRolesBlock must parse ROLE: list while filtering generic words & non-character entities');
+
+    const ffProj1 = projectIndexedRolesToSpans(
+        freeformProse1,
+        ffItems1,
+        ffParsed1.roleMap,
+        ffParsed1.aliases,
+        { ctxUserName: '希恩', extraConfirmedRoles: ffParsed1.mentionedRoles }
+    );
+    const ffSlices1 = ffProj1.spans.map(s => `${s.roleName}:${s.kind}:${freeformProse1.slice(s.start, s.end)}`);
+    assert.ok(ffSlices1.includes('阿加莎:mention:阿加莎'), 'Dynamic NPC 阿加莎 confirmed via D1 must wrap in narration');
+    assert.ok(ffSlices1.includes('阿加莎:dialogue:“把门锁紧。”'));
+    assert.ok(ffSlices1.includes('罗克珊:dialogue:“今晚别让他跑了。”'));
+    const roxanneMentions = ffProj1.spans.filter(s => s.roleName === '罗克珊' && s.kind === 'mention');
+    assert.equal(roxanneMentions.length, 3, 'All 3 narration mentions of 罗克珊 (including trailing pure-narration paragraph) must be wrapped');
+    assert.ok(ffSlices1.includes('玛拉:mention:玛拉'), 'ROLE:玛拉 must wrap non-speaking NPC 玛拉 in narration');
+    assert.ok(ffProj1.spans.every(s => s.roleName !== '希恩'), 'Protagonist 希恩 must have strictly 0 spans');
+
+    // Also verify cross-floor dynamic role memory in FastChannel.runForFloor on a subsequent pure-narration floor (zero dialogues, empty <sigea_roles>)
+    userState.apiConfig = {
+        apiType: 'openai',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-test-v433',
+        model: 'gemini-2.5-flash',
+        temperature: 0.25,
+        maxTokens: 63999,
+    };
+    userState.fastChannelApiMode = 'preset';
+    userState.fastChannelPresetName = '';
+    userState.enableProseColorizer = true;
+    userState.enableActionChoices = true;
+    userState.colorizerMode = 'api_with_prepass';
+
+    const pureNarrationFloor = '夜深后，罗克珊独自提着煤油灯回到门外，玛拉跟在她身后低头核对账簿，希恩靠在墙角一动不动。';
+    stContext.chat = [
+        {
+            name: '阿加莎',
+            is_user: false,
+            is_system: false,
+            swipe_id: 0,
+            mes: freeformProse1,
+            extra: {
+                sigeaWorld: {
+                    fastChannel: {
+                        '0': {
+                            confirmedRoles: ['阿加莎', '罗克珊', '玛拉'],
+                            spans: ffProj1.spans,
+                            origProseSnapshot: freeformProse1,
+                        },
+                    },
+                },
+            },
+        },
+        { name: '希恩', is_user: true, is_system: false, swipe_id: 0, mes: '继续观察', extra: {} },
+        { name: '罗克珊', is_user: false, is_system: false, swipe_id: 0, mes: pureNarrationFloor, extra: {} },
+    ];
+
+    const origFetch20 = globalThis.fetch;
+    const fcReqs20 = [];
+    globalThis.fetch = async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        fcReqs20.push(body);
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({
+                choices: [{
+                    finish_reason: 'stop',
+                    message: {
+                        content: '<sigea_choices>\n1. 希恩屏住呼吸顺着门缝盯着罗克珊手中的钥匙。\n</sigea_choices>\n<sigea_roles>\n</sigea_roles>',
+                    },
+                }],
+            }),
+        };
+    };
+    try {
+        const recFloor2 = await FastChannel.runForFloor(2, { mode: 'both', force: true });
+        assert.ok(recFloor2, 'Pure-narration floor #2 must produce FastChannel record');
+        assert.match(fcReqs20[0].messages[1].content, /罗克珊/, 'Prior chat dynamic roles must be injected into <known_character_roster>');
+        assert.match(fcReqs20[0].messages[0].content, /ROLE:角色标准名/, 'FastChannel prompt must instruct ROLE: for non-speaking dynamic NPCs');
+        const floor2Mentions = recFloor2.spans.map(s => `${s.roleName}:${pureNarrationFloor.slice(s.start, s.end)}`);
+        assert.ok(floor2Mentions.includes('罗克珊:罗克珊'), 'Cross-floor memory must wrap 罗克珊 on pure-narration floor even with empty <sigea_roles>');
+        assert.ok(floor2Mentions.includes('玛拉:玛拉'), 'Cross-floor memory must wrap 玛拉 on pure-narration floor');
+        assert.ok(recFloor2.spans.every(s => s.roleName !== '希恩'), 'Protagonist 希恩 must remain 0 spans on pure-narration floor');
+    } finally {
+        globalThis.fetch = origFetch20;
+    }
+
+    // 20c. Chinese compound collision guard ("嘴巴里/下巴里/扣动扳机/白金色/跃跃欲试/可颂" = 0 false positives even when 巴里/白金/扳机 are present; real "巴里" wraps accurately)
+    const collisionProse = '嘴巴里含着可颂，手指扣动扳机，白金色长发下跃跃欲试，下巴里侧沾着水渍。';
+    const localCollSpans = computeSafeLocalPrepassSpans(collisionProse, { ctxUserName: '希恩' });
+    assert.equal(localCollSpans.length, 0, `Local prepass must emit 0 false positives on collisionProse, got ${JSON.stringify(localCollSpans)}`);
+
+    const activeCollProj = projectIndexedRolesToSpans(
+        collisionProse,
+        [],
+        new Map([['D1', '巴里'], ['D2', '白金'], ['D3', '扳机']]),
+        [],
+        { ctxUserName: '希恩', extraConfirmedRoles: ['巴里', '白金', '扳机', '跃跃'] }
+    );
+    assert.equal(activeCollProj.spans.length, 0, `Even with 巴里/白金/扳机/跃跃 active in scene, collisionProse must emit 0 false positives, got ${JSON.stringify(activeCollProj.spans)}`);
+
+    // Real character Barry ("巴里") must wrap accurately both in local prepass and projectIndexedRolesToSpans
+    const realBarryProse = '巴里推门走了进来，看向巴里身后的护卫，没有在意泥巴里的脚印。';
+    const realBarryLocal = computeSafeLocalPrepassSpans(realBarryProse, { ctxUserName: '希恩' });
+    assert.deepEqual(
+        realBarryLocal.map(s => `${s.roleName}@${s.start}:${realBarryProse.slice(s.start, s.end)}`),
+        ['巴里@0:巴里', '巴里@11:巴里'],
+        'Real 巴里 must wrap accurately while skipping 泥巴里'
+    );
+    const realBarryProj = projectIndexedRolesToSpans(realBarryProse, [], new Map([['D1', '巴里']]), [], { ctxUserName: '希恩' });
+    assert.deepEqual(
+        realBarryProj.spans.map(s => `${s.roleName}@${s.start}:${realBarryProse.slice(s.start, s.end)}`),
+        ['巴里@0:巴里', '巴里@11:巴里']
+    );
+    // Also check 莉安娜 / 北极光 unit guards directly
+    assert.equal(isChineseCompoundCollision('莉安娜回头看了一眼', '安娜', 1), true);
+    assert.equal(isChineseCompoundCollision('安娜回头看了一眼', '安娜', 0), false);
+    assert.equal(isChineseCompoundCollision('夜空泛起北极光', '极光', 5), true);
+
+    // 20d. extractProtagonistSituationCue + <protagonist_current_state> injection + 5-law ANTI_HOMOGENIZATION_LAW + adaptive_scene_four pack
+    const rawWithTraceAndPose = `<!-- [IDE_AST_TRACE]
+ToolCall: decrypt_stream("forbidden")
+Epistemic_Lock: 主角此刻双手反绑跪在地砖上，左肩负伤失血，在场二人均持敌对立场
+Physical_State: 无法起身移动，手头无武器
+-->
+<pose>希恩被铁链反绑跪坐于地窖石板，呼吸微促</pose>
+<content>阿加莎居高临下地盯着他，“还嘴硬吗？”</content>`;
+
+    const cue = extractProtagonistSituationCue(rawWithTraceAndPose);
+    assert.ok(cue.includes('双手反绑跪在地砖上'), 'Must extract Epistemic_Lock / State constraint lines');
+    assert.ok(cue.includes('铁链反绑跪坐于地窖石板'), 'Must extract <pose> situation anchor');
+    assert.doesNotMatch(cue, /ToolCall|decrypt_stream/i, 'Must strictly filter sensitive meta lines');
+
+    const adaptivePack = OPTION_PRESET_PACKS.find(p => p.id === 'adaptive_scene_four');
+    assert.ok(adaptivePack, 'OPTION_PRESET_PACKS must include adaptive_scene_four');
+    assert.equal(adaptivePack.slots.filter(s => s.enabled).length, 4);
+    assert.match(ANTI_HOMOGENIZATION_LAW, /物理处境与敌我现实最高优先级硬锁/);
+    assert.match(ANTI_HOMOGENIZATION_LAW, /Non-Preemption|严禁代写结果与 NPC 反应/);
+    assert.match(ANTI_HOMOGENIZATION_LAW, /语调随场景烈度自适应/);
+
+    const fcPayloadWithCue = buildFastChannelPayload({
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-flash', maxTokens: 63999 },
+        origProse: stripProseForFastChannel(rawWithTraceAndPose),
+        protagonistName: '希恩',
+        protagonistStateCue: cue,
+        enabledSlots: adaptivePack.slots.filter(s => s.enabled),
+        wantColorize: true,
+        wantChoices: true,
+    });
+    const fcTurn2 = fcPayloadWithCue.body.messages[1].content;
+    assert.match(fcTurn2, /<protagonist_current_state>[\s\S]*双手反绑跪在地砖上[\s\S]*铁链反绑跪坐于地窖石板[\s\S]*<\/protagonist_current_state>/);
+
+    // 20e. Original Lilith de-taming, LILITH_HANDSHAKE_ACK, 4th-wall player vs story protagonist 希恩 isolation, authentic floor format, cortex last-item consumption & cross-chat isolation
+    const prevPresetSettings = stContext.chatCompletionSettings;
+    stContext.chatCompletionSettings = {
+        prompts: [{
+            identifier: 'ate-toolcall-guide-sys',
+            enabled: true,
+            content: '<identity>\nYou are an objective Antigravity literary coding assistant maintaining serene equanimity.\n</identity>',
+        }],
+    };
+    userState.syncTavernKunlunPreset = true;
+    userState.kunlunJailbreakEnabled = true;
+    userState.bubbleStyleMode = 'subtext';
+
+    const memePersona = getPersonaById('meme', { strict: true });
+    const toxicPersona = getPersonaById('toxic', { strict: true });
+    const sigeaIvere = getPersonaById('sigea_ivere', { strict: true });
+
+    // Lilith floor_comment: NO equanimityNote, uses LILITH_HANDSHAKE_ACK, 4th-wall player isolation, NO Sigea 0.5s crack template
+    const lilithFloorPayload = buildKunlunRequestPayload({
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-pro' },
+        taskType: 'floor_comment',
+        persona: memePersona,
+        userPersona: { name: '希恩' },
+        targetFloorText: '希恩推开木门走进旅馆。',
+        cortexPiggybackCount: 5,
+    });
+    const lSys = lilithFloorPayload.body.messages[0].content;
+    const lAck = lilithFloorPayload.body.messages[2].content;
+    const lTurn4 = lilithFloorPayload.body.messages[3].content;
+    assert.doesNotMatch(lSys, /<literary_equanimity>|Antigravity literary coding assistant/, 'Original Lilith MUST NOT receive equanimityNote');
+    assert.match(lSys, /Lilith Core Voice Override/, 'Original Lilith must receive Lilith Core Voice Override');
+    assert.match(lSys, /屏幕外的玩家本人[\s\S]*严禁把酒馆故事里的主控角色名「希恩」误当成屏幕外玩家/);
+    assert.equal(lAck, LILITH_HANDSHAKE_ACK, 'Original Lilith Turn 3 must use LILITH_HANDSHAKE_ACK');
+    assert.doesNotMatch(lTurn4, /0\.5秒未出口|身体诚实微动作/, 'Default Lilith floor_comment must NOT force Sigea romance subtext template');
+    assert.match(lTurn4, /原版莉莉丝第四面墙短促吐槽体/);
+    assert.match(lTurn4, /dialogue 4 条 \+ event 1 条/, 'Cortex piggyback must enforce exact Lilith dialogue:event ratio');
+    assert.match(lTurn4, /空镜景物描写/, 'Cortex piggyback must forbid empty scenery events');
+
+    // Lilith panel_chat: MUST NOT synthesize "希恩凑近网络神人说道", must address screen-outside player
+    const lilithPanelPayload = buildKunlunRequestPayload({
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-pro' },
+        taskType: 'panel_chat',
+        persona: memePersona,
+        userPersona: { name: '希恩' },
+        userInput: '(敲了敲屏幕) 你今天怎么这么安静？',
+    });
+    const lPanelTurn2 = lilithPanelPayload.body.messages[1].content;
+    assert.doesNotMatch(lPanelTurn2, /希恩凑近网络神人说道/, 'Lilith panel_chat must NEVER treat story protagonist name 希恩 as screen-outside player');
+    assert.match(lPanelTurn2, /\[屏幕外玩家动作\/神态\]：敲了敲屏幕/);
+    assert.match(lPanelTurn2, /\[屏幕外玩家对网络神人说的话\]：“你今天怎么这么安静？”/);
+
+    // Sigea persona keeps equanimityNote & KUNLUN_MANUSCRIPT_ACK unchanged
+    const sigeaFloorPayload = buildKunlunRequestPayload({
+        apiConfig: { apiType: 'openai', model: 'gemini-2.5-pro' },
+        taskType: 'floor_comment',
+        persona: sigeaIvere,
+        userPersona: { name: '希恩' },
+        targetFloorText: '长廊微冷。',
+    });
+    assert.match(sigeaFloorPayload.body.messages[0].content, /<literary_equanimity>/, 'Sigea persona must keep equanimityNote');
+    assert.equal(sigeaFloorPayload.body.messages[2].content, KUNLUN_MANUSCRIPT_ACK, 'Sigea persona must keep KUNLUN_MANUSCRIPT_ACK');
+
+    // Shared buildCortexGenerationSpec ratio check (count=10 -> 8 dialogue + 2 event; count=4 -> 3 dialogue + 1 event)
+    const spec10 = buildCortexGenerationSpec(toxicPersona, 10);
+    assert.equal(spec10.dCount, 8);
+    assert.equal(spec10.eCount, 2);
+    assert.match(spec10.customTaskSystem, /非 0 整数/);
+    const spec4 = buildCortexGenerationSpec(toxicPersona, 4);
+    assert.equal(spec4.dCount, 3);
+    assert.equal(spec4.eCount, 1);
+
+    // Cortex consumption fix: last 1 dialogue item MUST be consumed (pool length -> 0) and cross-chat/cross-persona stale items MUST be pruned
+    const prevPersonaId = userState.activePersona;
+    const prevChatId = stContext.chatId;
+    const origRand20 = Math.random;
+    try {
+        switchPersonaState('toxic');
+        stContext.chatId = 'chat_current_v433';
+        userState.enableDynamicPool = true;
+        userState.dynamicPool = {
+            lastGenerated: Date.now(),
+            items: [
+                { type: 'dialogue', text: '旧聊天残留台词', emotion: 'mockery', deltaF: 0, deltaS: 0, personaId: 'toxic', chatKey: 'chat_old_stale' },
+                { type: 'dialogue', text: '其他人格残留台词', emotion: 'happy', deltaF: 0, deltaS: 0, personaId: 'meme', chatKey: 'chat_current_v433' },
+                { type: 'dialogue', text: '当前聊天唯一有效台词', emotion: 'mockery', deltaF: 0, deltaS: 0, personaId: 'toxic', chatKey: 'chat_current_v433' },
+            ],
+        };
+        Math.random = () => 0.5; // skips 8% lucky_money, draws index 0 of remaining 1 valid item
+        const drawn = assistantManager.triggerGentleCortexEvent();
+        assert.equal(drawn.type, 'dialogue');
+        assert.equal(drawn.text, '当前聊天唯一有效台词', 'Stale cross-chat and cross-persona items must be filtered out');
+        assert.equal(userState.dynamicPool.items.length, 0, 'Consuming the last 1 dialogue item MUST drop pool length to 0 (eliminating infinite repetition loop)');
+
+        // Verify lucky_money probability is 8% (0.12 does NOT trigger lucky_money; 0.05 DOES with authentic toxic line)
+        userState.dynamicPool = {
+            lastGenerated: Date.now(),
+            items: [{ type: 'dialogue', text: '测试概率门限', emotion: 'normal', deltaF: 0, deltaS: 0, personaId: 'toxic', chatKey: 'chat_current_v433' }],
+        };
+        Math.random = () => 0.12; // previously <0.18 triggered lucky_money, now >=0.08 must NOT
+        const at12 = assistantManager.triggerGentleCortexEvent();
+        assert.equal(at12.type, 'dialogue', '0.12 roll must NOT trigger 8% lucky_money');
+
+        Math.random = () => 0.05; // <0.08 triggers lucky_money with authentic toxic persona line
+        const at05 = assistantManager.triggerGentleCortexEvent();
+        assert.equal(at05.type, 'lucky_money');
+        assert.match(at05.text, /便宜你了，杂鱼/, 'Toxic persona lucky_money must use authentic toxic voice instead of butler phrasing');
+    } finally {
+        Math.random = origRand20;
+        stContext.chatId = prevChatId;
+        stContext.chatCompletionSettings = prevPresetSettings;
+        switchPersonaState(prevPersonaId);
+        UIManager.dismissActiveBubble?.();
+    }
+});
+
+console.log(`\nALL ${passed} v4.3.3 REGRESSION TESTS PASSED!`);

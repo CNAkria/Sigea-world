@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.3.2 core constants, Void Core dock toggle & B2-A/B2-B busy effects, indexed Fast Channel colorizer, companion override & user defaults
+// modules/config.js — Sigea world v4.3.3 core constants, Void Core dock toggle & B2-A/B2-B busy effects, indexed Fast Channel colorizer, adaptive choices & original Lilith fidelity
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.3.2';
+export const EXTENSION_VERSION = '4.3.3';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';
@@ -643,7 +643,7 @@ export const DEFAULT_GLOBAL_STATE = {
     // User-added personas
     importedPersonas: [],
     customPersonas: [],
-    // v4.0.0 ~ v4.3.2 In-Scene Channel A Fast Channel + Unified Void Core Dock
+    // v4.0.0 ~ v4.3.3 In-Scene Channel A Fast Channel + Unified Void Core Dock
     showVoidCoreDock: true,            // Independent master switch for bottom Void Core dock bar (OFF hides bar only; keeps prose colorizer & comments active)
     enableProseColorizer: true,
     enableActionChoices: true,

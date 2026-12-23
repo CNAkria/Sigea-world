@@ -1,4 +1,4 @@
-// modules/fast_channel.js — Sigea world v4.3.1 Channel A: Zero-Echo Indexed Anchor Fast Channel (<sigea_choices> + <sigea_roles>) + Full Kunlun 4-Layer Handshake & Safety Rescue
+// modules/fast_channel.js — Sigea world v4.3.3 Channel A: Zero-Echo Indexed Anchor Fast Channel (<sigea_choices> + <sigea_roles> + ROLE: + Cross-Floor Memory + Adaptive Situation-Locked Options)
 // Strictly isolated from Channel B (Companion Commentary). NEVER mutates chat[mesId].mes.
 
 import { getSTContext, userState, saveChatMessagesSafe } from './storage.js';
@@ -19,18 +19,26 @@ import {
 } from './jailbreak.js';
 import {
     stripProseForFastChannel,
+    extractProtagonistSituationCue,
     buildIndexedProseForFastChannel,
     parseFastChannelResponse,
     projectIndexedRolesToSpans,
     projectTagsToSpans,
     computeProseHash,
 } from './tag_projector.js';
-import { getRosterPromptHints, getProtagonistSet } from './palette_registry.js';
+import {
+    getRosterPromptHints,
+    getProtagonistSet,
+    isProtagonistName,
+    NON_CHARACTER_ENTITY_SET,
+    SINGLE_CHAR_EXEMPT_NAMES,
+    resolveRolePalette,
+} from './palette_registry.js';
 import { collectActiveWorldbookRosterHints } from './worldbook_bridge.js';
 import { purifyMessage } from './purifier.js';
 import { detectLegacyPresetRendererActive } from './legacy_guard.js';
 
-// ==================== Shared Option Tendency Library & Preset Packs (inherited 1:1 from sgb1_renderer v7.1.1) ====================
+// ==================== Shared Option Tendency Library & Preset Packs (inherited 1:1 from sgb1_renderer v7.1.1 + v4.3.3 scene-adaptive upgrade) ====================
 
 export const OPTION_EMOJI_PALETTE = Object.freeze([
     '🗡️', '⚡', '👁️', '🛡️', '🥂', '🔍', '🎭', '🔥', '🚪', '💗', '💋', '👑', '🌙', '🧭', '🗝️', '✨', '🕯️', '🎯',
@@ -41,16 +49,16 @@ export const OPTION_COLOR_SWATCHES = Object.freeze([
 ]);
 
 export const OPTION_TENDENCY_LIBRARY = Object.freeze([
-    { id: 'strategy_probe',      emoji: '🗡️', color: '#ff3b6b', short: '试探', label: '策略破局试探', prompt: '以第三人称写 {{user}} 针对当前焦点人物或矛盾做出试探举动、反制动作或抛出条件，可自然附带半句直指要害或顺水推舟的口语话头。' },
+    { id: 'strategy_probe',      emoji: '🗡️', color: '#ff3b6b', short: '试探', label: '策略破局试探', prompt: '以第三人称写 {{user}} 贴合当前身体自由度与处境，针对焦点人物或核心矛盾做出试探、反制、设饵或抛出条件的具体动作，可附半句与当下场景温度一致的锋利或周旋话头。' },
     { id: 'sharp_rebuttal',      emoji: '⚡',  color: '#f43f5e', short: '拆台', label: '犀利拆台反问', prompt: '以第三人称写 {{user}} 当场抓住对方说辞或安排中的漏洞，以冷硬动作打断节奏并迫使对方直面关键事实，公开瓦解对方的体面伪装。' },
-    { id: 'calm_observer',       emoji: '👁️', color: '#00e5ff', short: '观察', label: '冷眼旁观留后手', prompt: '以第三人称写 {{user}} 暂不急于表态站队，借调整站位、随手打量器物或留心暗处细节静观在场人物反应。' },
-    { id: 'shield_comfort',      emoji: '🛡️', color: '#10b981', short: '护短', label: '护短解围安抚', prompt: '以第三人称写 {{user}} 站到受压或紧绷的同伴一侧，借递物、挡开视线或随口打岔替对方解围安抚，可附半句松弛护短的日常话头。' },
+    { id: 'calm_observer',       emoji: '👁️', color: '#00e5ff', short: '观察', label: '冷眼旁观留后手', prompt: '以第三人称写 {{user}} 暂不急于表态摊牌，在当前姿态与空间条件允许范围内借目光扫视、稳住呼吸、留心在场人物微表情或环境细节暗中盘算留后手（纯观察隐忍可不开口）。' },
+    { id: 'shield_comfort',      emoji: '🛡️', color: '#10b981', short: '护短', label: '护短解围安抚', prompt: '以第三人称写 {{user}} 依据现场敌我立场做出护短、解围或立场切割的真实动作：日常或同伴受压时替其分担挡架与安抚；若身处受制、背叛或敌对高压场面，则转为冷眼切割背叛者、替真正受迫者引开注意或稳住己方阵脚。' },
     { id: 'casual_banter',       emoji: '🥂', color: '#38bdf8', short: '打趣', label: '日常松弛打趣', prompt: '以第三人称写 {{user}} 借手边饮食、物件或轻松小动作故意卸掉僵硬气氛，把话题切向日常玩笑与松弛互动。' },
     { id: 'investigate_detail',  emoji: '🔍', color: '#22d3ee', short: '搜证', label: '搜证查探细节', prompt: '以第三人称写 {{user}} 趁众人注意力分散之际，贴近查看现场纸面清单、随身物品、门窗痕迹或异常细节，搜集新的实证信息。' },
     { id: 'trap_elicit',         emoji: '🎭', color: '#a855f7', short: '套话', label: '设局套话摸底', prompt: '以第三人称写 {{user}} 顺着对方的话头故意示弱或抛出半真半假的饵料，诱导对方放松警惕并自行泄露隐藏安排或私下关系。' },
     { id: 'leverage_pressure',   emoji: '🔥', color: '#f59e0b', short: '施压', label: '利益筹码施压', prompt: '以第三人称写 {{user}} 亮出手中的关键信息、人脉背书或现实利益筹码，直接向在场核心人物施压，迫使其修改原本的分配或决定。' },
     { id: 'private_split',       emoji: '🚪', color: '#818cf8', short: '约谈', label: '单独约谈切分', prompt: '以第三人称写 {{user}} 避开人群耳目，以递纸条、轻拉袖口或眼神示意的方式将某位关键角色单独叫到角落或走廊外私聊。' },
-    { id: 'intimate_tension',    emoji: '💗', color: '#e879f9', short: '亲密', label: '肢体越界与亲密张力', prompt: '以第三人称写 {{user}} 贴合当前距离与关系尺度，做出亲密触碰、拉近体温或暧昧压迫的具体肢体动作，可附半句贴耳低语或调侃。' },
+    { id: 'intimate_tension',    emoji: '💗', color: '#e879f9', short: '亲密', label: '肢体越界与亲密张力', prompt: '以第三人称写 {{user}} 紧贴当前空间距离、体位自由度与敌我关系温度做出匹配的近身或情绪张力反应：亲密主动时拉近体温、触碰试探并附低沉话头；若身处受制、逼视或敌对近身压迫下，则转为迎受触碰时的生理紧绷、眼神顶撞、咬牙克制或隐忍顺从。' },
     { id: 'playful_tease',       emoji: '💋', color: '#fb7185', short: '逗弄', label: '恶趣味捉弄逗弄', prompt: '以第三人称写 {{user}} 故意戳中某位角色的傲娇软肋、小秘密或口是心非处，用轻佻欠揍的小动作把对方逗到脸红炸毛或失态。' },
     { id: 'assertive_takeover',  emoji: '👑', color: '#eab308', short: '接管', label: '强势接管局面', prompt: '以第三人称写 {{user}} 径直越过原有主导者接管清单、工具或话语权，以果断利落的肢体压场直接定下新规矩与执行顺序。' },
     { id: 'tactical_exit',       emoji: '🌙', color: '#64748b', short: '脱身', label: '战术脱身转移', prompt: '以第三人称写 {{user}} 找准空档果断抽身离开当前僵持现场，或带走同行之人迅速转往下一处更有利的地点。' },
@@ -150,13 +158,28 @@ export const OPTION_PRESET_PACKS = Object.freeze([
             { enabled: false, ...pickTpl('breakloop_introduce') },
         ],
     },
+    {
+        id: 'adaptive_scene_four',
+        name: '情境自适应四维包 (浮岛/分支融合4项)',
+        shortLabel: '情境自适应(4)',
+        slots: [
+            { enabled: true,  ...pickTpl('strategy_probe', '正面破局博弈', '以第三人称写 {{user}} 在当前身体条件与处境允许范围内直面核心矛盾，做出强硬反制、抢占先机或正面摊牌的具体动作，可附半句匹配场景烈度的冷硬或果断话头。') },
+            { enabled: true,  ...pickTpl('trap_elicit', '顺势话术试探', '以第三人称写 {{user}} 顺着当前对话或局势走势抛出半真半假的饵料、试探追问或克制周旋，套出对方真实底牌与意图（严禁代写对方反应）。') },
+            { enabled: true,  ...pickTpl('calm_observer', '隐忍观察留后手', '以第三人称写 {{user}} 稳住呼吸暂不硬碰，在当前体态限制内通过目光扫视、留意器物痕迹、时间空档或旁人神色暗中蓄势留后手（纯观察隐忍可不开口）。') },
+            { enabled: true,  ...pickTpl('intimate_tension', '情绪与近身张力自适应', '以第三人称写 {{user}} 紧贴此刻空间距离、敌我立场与关系温度做出情绪或近身互动反应：温情暧昧时拉近距离主动升温，高压逼视或受制时则展现眼神顶撞、呼吸紧绷或屈辱隐忍。') },
+            { enabled: false, ...pickTpl('mainline_advance') },
+            { enabled: false, ...pickTpl('breakloop_introduce') },
+        ],
+    },
 ]);
 
 export const ANTI_HOMOGENIZATION_LAW = [
-    '硬性约束（反同质化、鲜活口语与反摆拍铁律）：',
-    '1. 正交差异与动词去重：各条选项必须在「互动对象、切入动作、态度极性、场面走向」上显著拉开，每条以具体可感的第三人称肢体动作直接起手，严禁多条复用相同主谓句式或同义起手动词（如连续以“{{user}}看向…”“{{user}}走近…”开头）。',
-    '2. 允许带半句鲜活口语台词：除纯暗中观察或纯肢体接触的选项外，鼓励在具体动作后自然附带半句简短、有活人语气的口语台词（以双引号括起，贴合 {{user}} 平实松弛或促狭直白的说话习惯，不写长篇说教），避免主角全程失语。',
-    '3. 禁场外导演腔与禁正文摆拍：单条精悍直给（约 20–48 字），严禁在选项中出现“将剧情自然推向下一阶段”“试探其顺从极限”“拉满情绪张力”“正式开启日常”等场外导演总结词；仅从当前正文现场自然衍生。',
+    '硬性约束（物理处境最高优先级、禁代写结果、正交去重、语调自适应与禁导演腔五条铁律）：',
+    '1. 物理处境与敌我现实最高优先级硬锁（覆盖槽位字面套话）：动笔前必须先核对 <target_floor> 结尾（及 <protagonist_current_state>）中 {{user}} 此刻真实的身体自由度（是否受缚/负伤/失能/跪坐/赤裸/潜伏）、手头器物、空间距离与在场人物敌友立场。若某槽位预设倾向与当前物理限制或敌对处境冲突，严禁违背物理常识硬写“站起身走过去”“顺手递物”“松弛打趣”或“强势暧昧调情”，必须自动将该槽位就地转译为当前身体条件下真实可执行的同维度微动作、视线交锋、呼吸紧绷、冷硬反唇、隐忍周旋或顺从麻痹（例如受制受辱场景下，“护短/安抚”转为冷眼切割背叛者或替真正受迫者引开注意；“亲密/肢体张力”转为迎受近身逼视或触碰时的生理紧绷、眼神顶撞或屈辱隐忍）。',
+    '2. 只写玩家输入动作与话头，严禁代写结果与 NPC 反应（Non-Preemption）：选项模拟的是玩家下一轮发出的行动指令——只写 {{user}} 自身做出的具体动作与说出的半句话，绝不替对手/NPC 预设反应，绝不写“令她羞愧低头”“成功震住全场”等自嗨结果。',
+    '3. 正交意图与起手动词去重：各条选项必须在「应对极性（强硬反制 / 话术设饵 / 隐忍观察 / 情绪或近身张力 / 破局转移）、互动对象、切入动作」上显著拉开，以 {{user}} 此刻真实可做的肢体/视线/微动作直接起手，严禁多条复用相同主谓句式或同义起手动词（如连续以“{{user}}看向…”“{{user}}走近…”开头）。',
+    '4. 语调随场景烈度自适应（废除固定松弛腔）：动作后可按需附带半句双引号口语台词（纯静默观察或纯生理隐忍选项可不说话）；台词语气必须严格匹配当下场景温度——日常闲适时自然松弛，权谋对峙时克制锋利，绝境受制时嘶哑冷硬、咬牙隐忍或试探周旋，亲密升温时低沉炽热；严禁在生死/受虐/背叛高压场面硬塞轻浮玩笑。',
+    '5. 精悍直给与禁导演腔：单条约 20–48 字，仅使用 <target_floor> 现场已真实存在的人物与器物，严禁出现“将剧情推向下一阶段”“试探其顺从极限”“拉满情绪张力”等场外导演词，严禁在输出中带 【…】 分类标签前缀。',
 ].join('\n');
 
 export function cloneDefaultOptionSlots() {
@@ -321,6 +344,7 @@ export function buildFastChannelPayload({
     indexItems = null,
     recentFloors = [],
     protagonistName = '希恩',
+    protagonistStateCue = '',
     rosterHints = [],
     enabledSlots = [],
     wantColorize = true,
@@ -368,7 +392,8 @@ ${substituteMacros(ANTI_HOMOGENIZATION_LAW, uName)}`);
 下方 <target_floor> 已在每句有声对白前标出锚点 ⟦D1⟧..⟦Dn⟧，在每段星号心声前标出锚点 ⟦T1⟧..⟦Tm⟧。
 **严禁复述或重写任何原文段落**！你只需在 <sigea_roles>...</sigea_roles> 内逐行输出极简映射表：
 1. 对 <target_floor> 中每个 ⟦D编号⟧ 有声对白与 ⟦T编号⟧ 星号潜台词逐行输出 \`D1=角色标准名\` / \`T1=角色标准名\`（若说话人或心声属于主角 ${protagList.join(' / ')} 本人则填 \`NONE\`）。
-2. 若正文中出现了非主角角色的简称、姓氏、外号或英文名（如“田边老师”“freya”等），用 \`ALIAS:原文称呼=角色标准名\` 逐行列出；**严禁**把普通汉语词汇（如“今年/命令/希望/大家/老师”）或国家/城邦/组织名（如“塞拉菲/索拉斯/破晓者”）标为角色。`);
+2. 若正文中出现了非主角角色的简称、姓氏、外号或英文名（如“田边老师”“freya”等），用 \`ALIAS:原文称呼=角色标准名\` 逐行列出；**严禁**把普通汉语词汇（如“今年/命令/希望/大家/老师”）或国家/城邦/组织名（如“塞拉菲/索拉斯/破晓者”）标为角色。
+3. 若旁白中出场或被提及了未开口说话的非主角具体人物（尤其是未在 <known_character_roster> 列出的原创/自由开局角色，如旁白提到某位具体姓名），请用 \`ROLE:角色标准名\` 补充列出（可多行或以顿号分隔如 \`ROLE:角色A、角色B\`），确保旁白人名零漏标；严禁把普通名词、称谓泛词或地名组织名列入 ROLE。`);
         } else {
             const proseHeading = (wantChoices && enabledSlots.length > 0)
                 ? '【任务 2（紧接在 </sigea_choices> 之后输出）：场内正文角色对白/心声/人名精确打标】'
@@ -414,6 +439,11 @@ ${taskSections.join('\n\n')}${extraPromptSection}
         ? `<known_character_roster>\n${rosterHints.join('、')}\n</known_character_roster>`
         : '';
 
+    const cleanStateCue = String(protagonistStateCue || '').trim();
+    const stateCueBlock = cleanStateCue
+        ? `<protagonist_current_state>\n${sanitizeCompanionContextText(cleanStateCue)}\n</protagonist_current_state>`
+        : '';
+
     const floorAttr = floorId !== null && floorId !== undefined ? ` floor_id="${floorId}"` : '';
     const targetBody = wantColorize && useIndexed ? resolvedIndexedProse : String(origProse || '');
 
@@ -426,6 +456,7 @@ ${[
     recentBlock,
     rosterBlock,
     `<protagonist_no_tag>${protagList.join(' / ')}</protagonist_no_tag>`,
+    stateCueBlock,
     `<target_floor${floorAttr}>\n${sanitizeCompanionContextText(targetBody)}\n</target_floor>`,
 ].filter(Boolean).join('\n\n')}
 </manuscript_context>`,
@@ -589,6 +620,47 @@ function formatConciseFcError(err) {
     return raw.slice(0, 64);
 }
 
+/**
+ * Collect confirmed non-protagonist dynamic roles from prior floors (0 .. upToIdx - 1) of the current chat
+ * so freeform/original NPCs (e.g. 罗克珊 / 阿加莎 / 玛拉) carry over seamlessly into later narration floors.
+ */
+function collectPriorChatDynamicRoles(chat, upToIdx, ctxUserName, maxRoles = 48) {
+    if (!Array.isArray(chat) || upToIdx <= 0) return [];
+    const roles = [];
+    const seen = new Set();
+    const pushRole = (raw) => {
+        const name = String(raw || '').trim();
+        if (!name || name.length < 2 || name.length > 32) return;
+        if (/[（()）、，,\/]/.test(name)) return;
+        if (isProtagonistName(name, ctxUserName)) return;
+        const low = name.toLowerCase();
+        if (NON_CHARACTER_ENTITY_SET.has(low) || SINGLE_CHAR_EXEMPT_NAMES.has(name)) return;
+        if (seen.has(low)) return;
+        seen.add(low);
+        roles.push(name);
+    };
+    for (let i = upToIdx - 1; i >= 0 && roles.length < maxRoles; i--) {
+        const m = chat[i];
+        if (!m || m.is_user || m.is_system) continue;
+        const sw = String(getCurrentFloorSwipeId(i));
+        const fc = m?.extra?.sigeaWorld?.fastChannel?.[sw];
+        if (!fc || typeof fc !== 'object') continue;
+        if (Array.isArray(fc.confirmedRoles)) {
+            for (const r of fc.confirmedRoles) {
+                pushRole(r);
+                if (roles.length >= maxRoles) break;
+            }
+        }
+        if (roles.length < maxRoles && Array.isArray(fc.spans)) {
+            for (const sp of fc.spans) {
+                pushRole(sp?.roleName);
+                if (roles.length >= maxRoles) break;
+            }
+        }
+    }
+    return roles;
+}
+
 export const FastChannel = {
     inFlightKeys: new Set(),
     completedFloorKeys: new Set(),
@@ -718,6 +790,8 @@ export const FastChannel = {
             }
 
             const uName = ctx.name1 || '希恩';
+            const protagonistStateCue = extractProtagonistSituationCue(rawMes);
+            const priorChatRoles = collectPriorChatDynamicRoles(chat, idx, uName, 48);
             let rosterHints = [];
             if (wantColorize) {
                 const recentTexts = recentFloors.map(f => f.text);
@@ -725,12 +799,12 @@ export const FastChannel = {
                 const wbHints = await collectActiveWorldbookRosterHints([origProse, ...recentTexts].join('\n'), 14).catch(() => []);
                 const merged = [];
                 const seenBase = new Set();
-                for (const h of [...wbHints, ...staticHints]) {
+                for (const h of [...priorChatRoles, ...wbHints, ...staticHints]) {
                     const base = String(h).split('（')[0].trim().toLowerCase();
                     if (!base || seenBase.has(base)) continue;
                     seenBase.add(base);
                     merged.push(h);
-                    if (merged.length >= 48) break;
+                    if (merged.length >= 52) break;
                 }
                 rosterHints = merged;
             }
@@ -754,6 +828,7 @@ export const FastChannel = {
                     indexItems: indexed.items,
                     recentFloors: isSafetyRetry ? recentFloors.slice(-1) : recentFloors,
                     protagonistName: uName,
+                    protagonistStateCue,
                     rosterHints,
                     enabledSlots,
                     wantColorize,
@@ -799,6 +874,7 @@ export const FastChannel = {
                         origProse: origProse.slice(-3600),
                         recentFloors: recentFloors.slice(-1),
                         protagonistName: uName,
+                        protagonistStateCue,
                         rosterHints: [],
                         enabledSlots,
                         wantColorize: false,
@@ -826,13 +902,41 @@ export const FastChannel = {
             };
 
             if (wantColorize) {
-                if (parsed.hasRolesBlock || parsed.roleMap.size > 0 || parsed.aliases.length > 0) {
+                const confirmedSet = new Set();
+                const addConfirmed = (rawRole) => {
+                    const r = String(rawRole || '').trim();
+                    if (!r || r.length < 2 || r.length > 32) return;
+                    if (/[（()）、，,\/]/.test(r)) return;
+                    if (isProtagonistName(r, uName)) return;
+                    const low = r.toLowerCase();
+                    if (NON_CHARACTER_ENTITY_SET.has(low) || SINGLE_CHAR_EXEMPT_NAMES.has(r)) return;
+                    const pal = resolveRolePalette(r, { ctxUserName: uName });
+                    if (!pal || pal.isProtagonist || pal.tier === 'T3') return;
+                    const canon = String(pal.name || r).trim();
+                    if (canon && canon.length >= 2 && !isProtagonistName(canon, uName)) {
+                        confirmedSet.add(canon);
+                    }
+                };
+                for (const v of parsed.roleMap.values()) addConfirmed(v);
+                for (const a of parsed.aliases) addConfirmed(a?.roleName);
+                for (const m of (parsed.mentionedRoles || [])) addConfirmed(m);
+
+                const useIndexedProjection = parsed.hasRolesBlock
+                    || parsed.roleMap.size > 0
+                    || parsed.aliases.length > 0
+                    || (Array.isArray(parsed.mentionedRoles) && parsed.mentionedRoles.length > 0)
+                    || (!parsed.annotatedProse && priorChatRoles.length > 0);
+
+                if (useIndexedProjection) {
                     const projected = projectIndexedRolesToSpans(
                         origProse,
                         indexed.items,
                         parsed.roleMap,
                         parsed.aliases,
-                        { ctxUserName: uName }
+                        {
+                            ctxUserName: uName,
+                            extraConfirmedRoles: [...(parsed.mentionedRoles || []), ...priorChatRoles],
+                        }
                     );
                     patch.spans = projected.spans;
                     patch.exactMatch = true;
@@ -844,7 +948,9 @@ export const FastChannel = {
                     patch.exactMatch = projected.exactMatch;
                     patch.origProseSnapshot = origProse;
                     patch.protocol = 'annotated';
+                    for (const sp of projected.spans) addConfirmed(sp?.roleName);
                 }
+                patch.confirmedRoles = [...confirmedSet];
             }
             if (wantChoices && finalChoices.length > 0) {
                 patch.choices = finalChoices;

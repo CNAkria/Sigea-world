@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.3.2",
-  "description": "Sigea world v4.3.2 — 新增虚空核心底部横条独立显示总开关(四处设置实时同步、关闭不影响着色与吐槽)、恢复横条右侧▾/▴折叠展开开关按钮、修复0字空AI楼层吸走上一楼横条问题",
+  "version": "4.3.3",
+  "description": "Sigea world v4.3.3 — 移除虚空核心横条右侧折叠箭头按钮(保留showVoidCoreDock总开关与0字空楼防吸走)、修复原创NPC动态角色名旁白漏标与跨楼记忆、修复“嘴巴里→巴里”等中文构词碰撞误标、重构浮岛/分支融合情境自适应行动选项与主角处境感知、还原原版莉莉丝去驯化吐槽风格与大脑皮层消费/跨聊天隔离",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }

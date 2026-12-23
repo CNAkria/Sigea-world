@@ -7,6 +7,7 @@ import {
     resolveRolePalette,
     getSafeLocalPrepassEntries,
     isProtagonistName,
+    isChineseCompoundCollision,
 } from './palette_registry.js';
 import {
     stripProseForFastChannel,
@@ -433,23 +434,33 @@ export function computeSafeLocalPrepassSpans(domText, { ctxUserName = null } = {
                 ? lowerText.indexOf(needleLower, searchFrom)
                 : domText.indexOf(needle, searchFrom);
             if (idx === -1) break;
-            searchFrom = idx + len;
 
             // Word-boundary check for ASCII names
             if (item.isAscii) {
                 const prev = idx > 0 ? domText[idx - 1] : '';
                 const next = idx + len < domText.length ? domText[idx + len] : '';
                 if ((prev && /[A-Za-z0-9_]/.test(prev)) || (next && /[A-Za-z0-9_]/.test(next))) {
+                    searchFrom = idx + 1;
                     continue;
                 }
+            }
+
+            // Cross-morpheme Chinese compound collision guard (e.g., "嘴巴里" -> "嘴 + 巴里")
+            if (isChineseCompoundCollision(domText, needle, idx)) {
+                searchFrom = idx + 1;
+                continue;
             }
 
             let conflict = false;
             for (let k = idx; k < idx + len; k++) {
                 if (occupied[k]) { conflict = true; break; }
             }
-            if (conflict) continue;
+            if (conflict) {
+                searchFrom = idx + 1;
+                continue;
+            }
 
+            searchFrom = idx + len;
             for (let k = idx; k < idx + len; k++) occupied[k] = 1;
             spans.push({
                 roleName: item.roleName,

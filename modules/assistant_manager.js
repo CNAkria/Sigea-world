@@ -38,6 +38,7 @@ import {
 } from './persona.js';
 import {
     buildKunlunRequestPayload,
+    buildCortexGenerationSpec,
     extractAndStripModelOutput,
     parseOpenAiStreamOrJsonResponse,
     isErrorOrEmptyFloor,
@@ -79,7 +80,7 @@ function getCurrentChatKey() {
 
 const CORTEX_POOL_MAX_ITEMS = 200;
 
-export function parseCortexJsonItems(rawText) {
+export function parseCortexJsonItems(rawText, { personaId = null, chatKey = null } = {}) {
     if (!rawText || typeof rawText !== 'string') return [];
     const cleaned = rawText
         .replace(/^```(?:json)?\s*/i, '')
@@ -98,6 +99,8 @@ export function parseCortexJsonItems(rawText) {
     if (!Array.isArray(parsed)) return [];
     const clampDelta = (v) => Math.max(-2, Math.min(2, parseInt(v, 10) || 0));
     const now = Date.now();
+    const resolvedPersonaId = String(personaId || userState.activePersona || '').trim();
+    const resolvedChatKey = String(chatKey || getCurrentChatKey() || 'default').trim();
     return parsed
         .filter(it => it && typeof it.text === 'string' && it.text.trim())
         .map(it => ({
@@ -108,20 +111,28 @@ export function parseCortexJsonItems(rawText) {
                 : 'normal',
             deltaF: clampDelta(it.deltaF),
             deltaS: clampDelta(it.deltaS),
+            personaId: String(it.personaId || resolvedPersonaId || ''),
+            chatKey: String(it.chatKey || resolvedChatKey || 'default'),
             ts: now,
         }));
 }
 
-export function appendDedupedCortexItems(newItems, uiRef = null) {
+export function appendDedupedCortexItems(newItems, uiRef = null, { personaId = null, chatKey = null } = {}) {
     const existing = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
     const seen = new Set(existing.map(it => String(it?.text || '').trim()).filter(Boolean));
     const merged = [...existing];
+    const fallbackPersonaId = String(personaId || userState.activePersona || '').trim();
+    const fallbackChatKey = String(chatKey || getCurrentChatKey() || 'default').trim();
     let addedCount = 0;
     for (const it of (Array.isArray(newItems) ? newItems : [])) {
         const key = String(it?.text || '').trim();
         if (!key || seen.has(key)) continue;
         seen.add(key);
-        merged.push(it);
+        merged.push({
+            ...it,
+            personaId: String(it.personaId || fallbackPersonaId || ''),
+            chatKey: String(it.chatKey || fallbackChatKey || 'default'),
+        });
         addedCount++;
     }
     const trimmed = merged.length > CORTEX_POOL_MAX_ITEMS
@@ -140,21 +151,25 @@ export function appendDedupedCortexItems(newItems, uiRef = null) {
  * Extract and strip `<sigea_cortex_append>[...]</sigea_cortex_append>` piggybacked onto floor/squad comments.
  * Appends deduped items to `userState.dynamicPool.items` (up to 200 items) with 0 extra API calls.
  */
-export function extractAndApplyCortexPiggyback(rawReply, uiRef = null) {
+export function extractAndApplyCortexPiggyback(rawReply, uiRef = null, { personaId = null, chatKey = null } = {}) {
     const raw = String(rawReply || '');
     if (!raw || !/<sigea_cortex_append/i.test(raw)) {
         return { cleanedReply: raw, addedCount: 0, items: [] };
     }
+    const tagOpts = {
+        personaId: personaId || userState.activePersona || '',
+        chatKey: chatKey || getCurrentChatKey(),
+    };
     const collected = [];
     let cleaned = raw.replace(/<sigea_cortex_append\b[^>]*>([\s\S]*?)<\/sigea_cortex_append>/gi, (_m, body) => {
-        const parsed = parseCortexJsonItems(body);
+        const parsed = parseCortexJsonItems(body, tagOpts);
         if (parsed.length > 0) collected.push(...parsed);
         return '';
     });
     // Fallback if model omitted closing tag at end of reply
     if (/<sigea_cortex_append\b/i.test(cleaned)) {
         cleaned = cleaned.replace(/<sigea_cortex_append\b[^>]*>([\s\S]*)$/i, (_m, body) => {
-            const parsed = parseCortexJsonItems(body);
+            const parsed = parseCortexJsonItems(body, tagOpts);
             if (parsed.length > 0) collected.push(...parsed);
             return '';
         });
@@ -163,7 +178,7 @@ export function extractAndApplyCortexPiggyback(rawReply, uiRef = null) {
     const beforeLen = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items.length : 0;
     let addedCount = 0;
     if (collected.length > 0) {
-        const after = appendDedupedCortexItems(collected, uiRef);
+        const after = appendDedupedCortexItems(collected, uiRef, tagOpts);
         addedCount = Math.max(0, after.length - beforeLen);
     }
     return { cleanedReply: cleaned, addedCount, items: collected };
@@ -692,7 +707,7 @@ export const assistantManager = {
                     safetySettings: GOOGLE_SAFETY_FULL,
                 }));
 
-                const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui);
+                const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui, { personaId: squadPersonas[0]?.id });
                 const comments = parseSquadCommentOutput(piggyRes.cleanedReply, squadPersonas, {
                     paragraphs,
                     userName: userPersona?.name,
@@ -766,7 +781,7 @@ export const assistantManager = {
                 safetySettings: GOOGLE_SAFETY_FULL,
             }));
 
-            const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui);
+            const piggyRes = extractAndApplyCortexPiggyback(reply, this.ui, { personaId: persona.id });
             const commentObj = parseCommentOutput(piggyRes.cleanedReply, persona, {
                 id: replaceCommentId || undefined,
                 modeBadge: payload.perspective.modeBadge,
@@ -1339,16 +1354,16 @@ export const assistantManager = {
 
         const persona = getActivePersona();
         const count = Math.max(1, Math.min(50, parseInt(userState.dynamicPoolCount, 10) || 6));
-        const customTaskSystem = `请以「${persona.name}」的性格与当前剧场态势，结合最近 12 楼剧情，构思 ${count} 条简短的伴生窥屏碎碎念（type="dialogue"）与轻量突发小插曲（type="event"）。
-要求：
-- 严格返回合法 JSON 数组，每项格式：{"type":"dialogue"|"event","text":"简短中文内容(20-75字)","emotion":"${EMOTION_LIST.join('|')}","deltaF":0,"deltaS":0}
-- 其中 event 可附带轻微好感或理智波动（deltaF / deltaS 为 -2 到 +2 整数），dialogue 的 deltaF 与 deltaS 为 0。
-- 严禁生成任何限时答题考核、惩罚威胁或锁屏内容；语言自然鲜活贴合角色本色。`;
+        const cSpec = buildCortexGenerationSpec(persona, count, {
+            favorability: userState.favorability,
+            sanity: userState.sanity,
+        });
+        const customTaskSystem = cSpec.customTaskSystem;
 
         this.dynamicPoolInFlight = true;
         try {
             const reply = await this.callRawTaskPrompt(
-                `请生成 ${count} 条伴生窥屏碎碎念与突发小插曲 JSON 数组。`,
+                `请严格按上方配比（dialogue ${cSpec.dCount} 条 + event ${cSpec.eCount} 条，共 ${cSpec.total} 条）生成大脑皮层 JSON 数组。`,
                 {
                     taskType: 'dynamic_pool',
                     customTaskSystem,
@@ -1357,10 +1372,11 @@ export const assistantManager = {
                     apiConfigOverride: cortexCfg,
                 }
             );
-            const items = parseCortexJsonItems(reply);
+            const tagOpts = { personaId: persona.id, chatKey: getCurrentChatKey() };
+            const items = parseCortexJsonItems(reply, tagOpts);
             if (items.length === 0) throw new Error('皮层输出未解析到有效条目');
 
-            const merged = appendDedupedCortexItems(items, this.ui);
+            const merged = appendDedupedCortexItems(items, this.ui, tagOpts);
             if (force) this.ui?.showBubble?.(`大脑皮层已追加 ${items.length} 条构思（池内共 ${merged.length} 条）。`, '#a78bfa');
             return items;
         } catch (err) {
@@ -1377,28 +1393,53 @@ export const assistantManager = {
 
     triggerGentleCortexEvent({ forcePreview = false } = {}) {
         const persona = getActivePersona();
+        const currentChatKey = getCurrentChatKey();
         const allowPool = forcePreview || userState.enableDynamicPool === true;
 
-        // 18% chance of lucky_money (+10~60 FP) — delivered exclusively via floating manga bubble (never native toastr)
-        if (allowPool && !forcePreview && Math.random() < 0.18) {
+        // Cross-chat & cross-persona isolation: prune stale items from other chats or personas
+        // while keeping legacy items lacking personaId/chatKey 100% compatible.
+        const rawPoolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
+        const poolItems = rawPoolItems.filter(it => {
+            if (!it || typeof it.text !== 'string' || !it.text.trim()) return false;
+            if (it.personaId && persona?.id && it.personaId !== persona.id) return false;
+            if (it.chatKey && it.chatKey !== 'default' && currentChatKey !== 'default' && it.chatKey !== currentChatKey) return false;
+            return true;
+        });
+        if (poolItems.length !== rawPoolItems.length && userState.dynamicPool && Array.isArray(userState.dynamicPool.items)) {
+            userState.dynamicPool.items = poolItems;
+            saveState();
+            this.ui?.renderCortexSnapshot?.();
+        }
+
+        // Restored original Lilith 8% chance of lucky_money (+10~60 FP) with persona-authentic lines
+        if (allowPool && !forcePreview && (poolItems.length > 0 || userState.enableDynamicPool === true) && Math.random() < 0.08) {
             const gain = 10 + Math.floor(Math.random() * 51);
             userState.fatePoints = (Number(userState.fatePoints) || 0) + gain;
             saveState();
             this.ui?.updateFP?.(userState.fatePoints);
             this.ui?.showStatusChange?.(`+${gain} FP`, '#ffd700');
             this.ui?.showHeaderStatFloat?.(0, 0, `+${gain} FP`);
-            this.ui?.showBubble?.(`[突发事件]\n顺手替你拾到了一笔零碎命运点数（+${gain} FP）`, '#ffd700', 'special-event');
-            return { type: 'lucky_money', gain };
+            const pKey = persona?.source === 'lilith' ? (persona.lilithKey || persona.id) : 'sigea';
+            const luckyLines = {
+                toxic:  `啧，地上掉的零碎命运点数（+${gain} FP）？便宜你了，杂鱼。`,
+                wife:   `哎呀，替你把散落的命运点数收好啦（+${gain} FP），不许乱花哦~`,
+                brat:   `噗，地上捡到 ${gain} 点 FP 都能开心成这样？杂鱼大叔真好打发~♡`,
+                imouto: `哥、哥哥……我在角落里捡到了这个（+${gain} FP）……全都给你……`,
+                meme:   `叮~ 触发野生地图掉落（+${gain} FP），这波血赚不亏。`,
+                sigea:  `拾获零散命运残片（+${gain} FP）`,
+            };
+            const luckyText = luckyLines[pKey] || luckyLines.sigea;
+            this.ui?.showBubble?.(`[突发事件]\n${luckyText}`, '#ffd700', 'special-event');
+            return { type: 'lucky_money', gain, text: luckyText };
         }
 
-        const poolItems = Array.isArray(userState.dynamicPool?.items) ? userState.dynamicPool.items : [];
         if (allowPool && poolItems.length > 0) {
             const pickIdx = Math.floor(Math.random() * poolItems.length);
             const pick = poolItems[pickIdx];
             if (pick?.text) {
                 this.ui?.updateOrbEmotion?.(pick.emotion || 'normal');
                 if (pick.type === 'event' || pick.type === 'moment') {
-                    // Consume one-shot event to avoid repetition (except preview if only 1 item left)
+                    // Always consume when !forcePreview (even when only 1 item left); keep last 1 only on manual preview
                     if (!forcePreview || poolItems.length > 1) {
                         userState.dynamicPool.items.splice(pickIdx, 1);
                         saveState();
@@ -1419,7 +1460,8 @@ export const assistantManager = {
                     this.ui?.showBubble?.(`[突发事件]\n${pick.text}`, '#bd00ff', 'special-event');
                     return { type: 'event', text: pick.text };
                 }
-                if (!forcePreview && poolItems.length > 1) {
+                // Always consume dialogue on automatic/normal draw (even when poolItems.length === 1) to eliminate infinite repetition loop
+                if (!forcePreview) {
                     userState.dynamicPool.items.splice(pickIdx, 1);
                     saveState();
                     this.ui?.renderCortexSnapshot?.();

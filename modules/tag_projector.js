@@ -3,6 +3,7 @@
 
 import {
     isProtagonistName,
+    isChineseCompoundCollision,
     NON_CHARACTER_ENTITY_SET,
     SINGLE_CHAR_EXEMPT_NAMES,
     COMMON_WORD_EXEMPT_NAMES,
@@ -51,6 +52,70 @@ function isDialogueSlice(str) {
         (t.startsWith('『') && t.endsWith('』')) ||
         /^[“"「『][\s\S]+[”"」』]$/.test(t)
     );
+}
+
+const UNSAFE_CUE_LINE_RE = /(?:ToolCall|Override|decrypt|PowerShell|TRIPARTITE|%TOOL_NAME%|Nullify|覆写权|作废)/i;
+const PRIORITY_TRACE_CUE_RE = /(?:Epistemic|Lock|State|Physical|Status|Protagonist|Scene|Character|主角|处境|受限|姿态|束缚|捆绑|失能|重伤|潜伏|敌对|立场|状态|体位|身体|限制|自由|位置|对峙)/i;
+
+/**
+ * Extract a concise, sanitized protagonist situation cue from raw message metadata
+ * (`<!-- [IDE_AST_TRACE] ... -->` & `<pose>...</pose>`) BEFORE stripping tags for Fast Channel,
+ * so action options respect physical constraints (bound/injured/hostile/prone/etc.).
+ */
+export function extractProtagonistSituationCue(rawMes, maxLen = 360) {
+    if (!rawMes || typeof rawMes !== 'string') return '';
+    const src = String(rawMes);
+    const limit = Math.max(60, parseInt(maxLen, 10) || 360);
+    const segments = [];
+    const seen = new Set();
+
+    const pushClean = (line) => {
+        const clean = String(line || '').replace(/\s+/g, ' ').trim();
+        if (!clean || UNSAFE_CUE_LINE_RE.test(clean)) return;
+        if (seen.has(clean)) return;
+        seen.add(clean);
+        segments.push(clean);
+    };
+
+    // 1. Priority lines from <!-- [IDE_AST_TRACE] ... -->
+    const traceMatches = [...src.matchAll(/<!--\s*\[IDE_AST_TRACE\]([\s\S]*?)-->/gi)];
+    if (traceMatches.length > 0) {
+        const traceLines = [];
+        for (const tm of traceMatches) {
+            const lines = String(tm[1] || '').replace(/\r\n/g, '\n').split('\n');
+            for (const rawLine of lines) {
+                const line = rawLine.replace(/^[\s\-*•>]+/, '').trim();
+                if (!line || UNSAFE_CUE_LINE_RE.test(line)) continue;
+                if (PRIORITY_TRACE_CUE_RE.test(line)) {
+                    traceLines.push(line);
+                }
+            }
+        }
+        for (const tl of traceLines.slice(0, 6)) {
+            pushClean(tl);
+        }
+    }
+
+    // 2. Concrete posture / situation from <pose>...</pose>
+    const poseMatches = [...src.matchAll(/<pose(?:\s[^>]*)?>([\s\S]*?)<\/pose>/gi)];
+    if (poseMatches.length > 0) {
+        for (const pm of poseMatches) {
+            const safeBody = String(pm[1] || '')
+                .replace(/\r\n/g, '\n')
+                .split('\n')
+                .map(l => l.trim())
+                .filter(l => l && !UNSAFE_CUE_LINE_RE.test(l))
+                .join('；');
+            if (safeBody) {
+                pushClean(`当前姿态/处境：${safeBody}`);
+            }
+        }
+    }
+
+    if (segments.length === 0) return '';
+    const joined = segments.join('\n').trim();
+    if (joined.length <= limit) return joined;
+    return `${joined.slice(0, limit - 1).trimEnd()}…`;
 }
 
 /**
@@ -191,15 +256,18 @@ export function buildIndexedProseForFastChannel(origProse) {
 }
 
 /**
- * Parse `<sigea_roles>...</sigea_roles>` lines into `{ roleMap, aliases }`.
- * Supports `D1=格蕾丝`, `⟦D1⟧=格蕾丝`, `D1: 格蕾丝`, `T2=芙蕾雅`, `ALIAS:田边老师=田边惠子`, etc.
+ * Parse `<sigea_roles>...</sigea_roles>` lines into `{ roleMap, aliases, mentionedRoles }`.
+ * Supports `D1=格蕾丝`, `⟦D1⟧=格蕾丝`, `D1: 格蕾丝`, `T2=芙蕾雅`, `ALIAS:田边老师=田边惠子`,
+ * and narration-only dynamic roles `ROLE:阿加莎、罗克珊、玛拉` (also compatible with `CHAR:` / `MENTION:` / `NPC:`).
  */
 export function parseRolesBlock(rawBlock) {
     const roleMap = new Map();
     const aliases = [];
+    const mentionedRoles = [];
     const seenAlias = new Set();
+    const seenMentioned = new Set();
     if (!rawBlock || typeof rawBlock !== 'string') {
-        return { roleMap, aliases };
+        return { roleMap, aliases, mentionedRoles };
     }
 
     const lines = rawBlock.replace(/\r\n/g, '\n').split('\n');
@@ -226,6 +294,27 @@ export function parseRolesBlock(rawBlock) {
             continue;
         }
 
+        // 1b. ROLE:角色名 (compatible with CHAR: / MENTION: / NPC:, supports single-line 、/,/，/; separated lists)
+        const roleMentionMatch = line.match(/^(?:ROLE|CHAR|MENTION|NPC)\s*[:：]\s*(.+)$/i);
+        if (roleMentionMatch) {
+            const rhs = roleMentionMatch[1].replace(/\s*(?:\/\/|#).*$/, '').trim();
+            const tokens = rhs.split(/[、,，;；|]+/);
+            for (const rawTok of tokens) {
+                let name = rawTok.replace(/^[`"'“”「」『』【】\[\]()（）]+|[`"'“”「」『』【】\[\]()（）]+$/g, '').trim();
+                name = name.split(/\s*[（(]/)[0].replace(/^[`"'“”「」『』【】\[\]()（）]+|[`"'“”「」『』【】\[\]()（）]+$/g, '').trim();
+                if (!name || name.length < 2 || name.length > 32) continue;
+                if (/[（()）、，,\/]/.test(name)) continue;
+                if (SKIP_ROLE_VALUE_RE.test(name)) continue;
+                const low = name.toLowerCase();
+                if (NON_CHARACTER_ENTITY_SET.has(low) || GENERIC_NON_ALIAS_WORDS.has(low)) continue;
+                if (SINGLE_CHAR_EXEMPT_NAMES.has(name)) continue;
+                if (seenMentioned.has(low)) continue;
+                seenMentioned.add(low);
+                mentionedRoles.push(name);
+            }
+            continue;
+        }
+
         // 2. Dialogue / Thought attribution: D1=角色名 / ⟦D1⟧=角色名 / T1: 角色名
         const attrMatch = line.match(/^[`⟦\[]*\s*([DT]\d{1,4})\s*[`⟧\]]*\s*(?:=|:|：|->|→)\s*(.+)$/i);
         if (attrMatch) {
@@ -240,12 +329,12 @@ export function parseRolesBlock(rawBlock) {
         }
     }
 
-    return { roleMap, aliases };
+    return { roleMap, aliases, mentionedRoles };
 }
 
 /**
- * Parse Fast Channel merged response into `{ annotatedProse, choices, hasRolesBlock, roleMap, aliases }`.
- * Backward-compatible with legacy `<sigea_annotated_prose>` while supporting v4.3.1 zero-echo `<sigea_roles>`.
+ * Parse Fast Channel merged response into `{ annotatedProse, choices, hasRolesBlock, roleMap, aliases, mentionedRoles }`.
+ * Backward-compatible with legacy `<sigea_annotated_prose>` while supporting v4.3.1+ zero-echo `<sigea_roles>`.
  */
 export function parseFastChannelResponse(rawReply) {
     const raw = String(rawReply || '');
@@ -253,6 +342,7 @@ export function parseFastChannelResponse(rawReply) {
     let choices = [];
     let roleMap = new Map();
     let aliases = [];
+    let mentionedRoles = [];
     let hasRolesBlock = false;
 
     const proseMatch = raw.match(/<sigea_annotated_prose(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_annotated_prose>|$)/i);
@@ -261,11 +351,14 @@ export function parseFastChannelResponse(rawReply) {
     }
 
     const rolesMatch = raw.match(/<sigea_roles(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_roles>|$)/i);
-    if (rolesMatch && rolesMatch[1].trim()) {
+    if (rolesMatch) {
         hasRolesBlock = true;
-        const parsedRoles = parseRolesBlock(rolesMatch[1]);
-        roleMap = parsedRoles.roleMap;
-        aliases = parsedRoles.aliases;
+        if (rolesMatch[1].trim()) {
+            const parsedRoles = parseRolesBlock(rolesMatch[1]);
+            roleMap = parsedRoles.roleMap;
+            aliases = parsedRoles.aliases;
+            mentionedRoles = parsedRoles.mentionedRoles;
+        }
     }
 
     const choicesMatch = raw.match(/<sigea_choices(?:\s[^>]*)?>([\s\S]*?)(?:<\/sigea_choices>|$)/i)
@@ -285,18 +378,19 @@ export function parseFastChannelResponse(rawReply) {
         }
     }
 
-    return { annotatedProse, choices, hasRolesBlock, roleMap, aliases };
+    return { annotatedProse, choices, hasRolesBlock, roleMap, aliases, mentionedRoles };
 }
 
 /**
- * Project v4.3.1 zero-echo `<sigea_roles>` attribution (`roleMap` + `aliases`) directly onto
+ * Project v4.3.1+ zero-echo `<sigea_roles>` attribution (`roleMap` + `aliases` + `extraConfirmedRoles`) directly onto
  * exact unmodified `origProse` coordinates (100% lossless, zero text mutation):
  * 1) Maps attributed non-protagonist `D#` -> dialogue spans and `T#` -> thought spans;
- * 2) Outside occupied dialogue/thought intervals, merges `getSafeLocalPrepassEntries()` + LLM-confirmed `aliases`
- *    (longest-first, ASCII word-boundary guarded, skipping single-char/common-word/non-character/protagonist)
+ * 2) Outside occupied dialogue/thought intervals, merges `getSafeLocalPrepassEntries()` + confirmed dynamic floor/session roles
+ *    (`roleMap.values()`, `aliases.roleName`, `extraConfirmedRoles`) + LLM-confirmed `aliases`
+ *    (longest-first, ASCII word-boundary & Chinese compound collision guarded, skipping single-char/non-character/protagonist)
  *    to emit non-overlapping narration `mention` spans.
  */
-export function projectIndexedRolesToSpans(origProse, indexItems = [], roleMap = null, aliases = [], { ctxUserName = null } = {}) {
+export function projectIndexedRolesToSpans(origProse, indexItems = [], roleMap = null, aliases = [], { ctxUserName = null, extraConfirmedRoles = [] } = {}) {
     const src = String(origProse || '');
     if (!src) return { exactMatch: true, spans: [], projectedCount: 0 };
 
@@ -346,6 +440,56 @@ export function projectIndexedRolesToSpans(origProse, indexItems = [], roleMap =
         });
     }
 
+    // 2b. Merge all confirmed active non-protagonist roles from roleMap values, alias targets & extraConfirmedRoles (ROLE: + prior chat floors)
+    const confirmedCandidates = [];
+    if (roleMap instanceof Map) {
+        for (const v of roleMap.values()) confirmedCandidates.push(v);
+    } else if (roleMap && typeof roleMap === 'object') {
+        for (const v of Object.values(roleMap)) confirmedCandidates.push(v);
+    }
+    for (const pair of Array.isArray(aliases) ? aliases : []) {
+        if (pair?.roleName) confirmedCandidates.push(pair.roleName);
+    }
+    for (const r of Array.isArray(extraConfirmedRoles) ? extraConfirmedRoles : []) {
+        confirmedCandidates.push(r);
+    }
+
+    const registerConfirmedName = (candidateText, canonicalName) => {
+        const txt = String(candidateText || '').trim();
+        if (!txt || txt.length < 2) return;
+        if (SKIP_ROLE_VALUE_RE.test(txt)) return;
+        if (isProtagonistName(txt, ctxUserName)) return;
+        if (/[（()）、，,\/]/.test(txt)) return;
+        const low = txt.toLowerCase();
+        if (NON_CHARACTER_ENTITY_SET.has(low) || GENERIC_NON_ALIAS_WORDS.has(low)) return;
+        if (SINGLE_CHAR_EXEMPT_NAMES.has(txt)) return;
+        const isAscii = /^[\x00-\x7F]+$/.test(txt);
+        matcherByLower.set(low, {
+            text: txt,
+            roleName: canonicalName,
+            isAscii,
+        });
+    };
+
+    for (const rawRoleVal of confirmedCandidates) {
+        const rawRole = String(rawRoleVal || '').trim();
+        if (!rawRole || rawRole.length < 2) continue;
+        if (SKIP_ROLE_VALUE_RE.test(rawRole)) continue;
+        if (isProtagonistName(rawRole, ctxUserName)) continue;
+        if (/[（()）、，,\/]/.test(rawRole)) continue;
+        const lowRaw = rawRole.toLowerCase();
+        if (NON_CHARACTER_ENTITY_SET.has(lowRaw) || GENERIC_NON_ALIAS_WORDS.has(lowRaw)) continue;
+        if (SINGLE_CHAR_EXEMPT_NAMES.has(rawRole)) continue;
+
+        const pal = resolveRolePalette(rawRole, { ctxUserName });
+        if (!pal || pal.isProtagonist || pal.tier === 'T3') continue;
+        const canonicalName = String(pal.name || rawRole).trim();
+        registerConfirmedName(rawRole, canonicalName);
+        if (canonicalName && canonicalName !== rawRole) {
+            registerConfirmedName(canonicalName, canonicalName);
+        }
+    }
+
     for (const pair of Array.isArray(aliases) ? aliases : []) {
         if (!pair) continue;
         const rawAlias = String(pair.alias ?? pair.rawAlias ?? '').trim();
@@ -384,22 +528,32 @@ export function projectIndexedRolesToSpans(origProse, indexItems = [], roleMap =
                 ? lowerSrc.indexOf(needleLower, searchFrom)
                 : src.indexOf(needle, searchFrom);
             if (idx === -1) break;
-            searchFrom = idx + len;
 
             if (m.isAscii) {
                 const prev = idx > 0 ? src[idx - 1] : '';
                 const next = idx + len < src.length ? src[idx + len] : '';
                 if ((prev && /[A-Za-z0-9_]/.test(prev)) || (next && /[A-Za-z0-9_]/.test(next))) {
+                    searchFrom = idx + 1;
                     continue;
                 }
+            }
+
+            // Cross-morpheme Chinese compound collision guard (e.g., "嘴巴里" -> "嘴 + 巴里")
+            if (isChineseCompoundCollision(src, needle, idx)) {
+                searchFrom = idx + 1;
+                continue;
             }
 
             let conflict = false;
             for (let k = idx; k < idx + len; k++) {
                 if (occupied[k]) { conflict = true; break; }
             }
-            if (conflict) continue;
+            if (conflict) {
+                searchFrom = idx + 1;
+                continue;
+            }
 
+            searchFrom = idx + len;
             for (let k = idx; k < idx + len; k++) occupied[k] = 1;
             spans.push({
                 roleName: m.roleName,

@@ -15,11 +15,49 @@ export const SINGLE_CHAR_EXEMPT_NAMES = Object.freeze(new Set([
 
 /**
  * Everyday Chinese two-character words that coincide with Sigea code names:
- * STRICTLY EXEMPT from local prepass regex; colored ONLY via semantic Fast Channel spans.
+ * STRICTLY EXEMPT from local prepass regex; colored ONLY via semantic Fast Channel spans
+ * (or when confirmed active in the floor, still guarded by isChineseCompoundCollision).
  */
 export const COMMON_WORD_EXEMPT_NAMES = Object.freeze(new Set([
     '园丁', '指针', '电弧', '冰酿', '白雪', '陨星', '觉母',
+    '扳机', '跃跃', '汤汤', '极光', '初雪', '远山', '海沫',
+    '真言', '黄泉', '夜莺', '白金', '可颂', '萤石', '石棉',
+    '铃兰', '忍冬', '雪狐', '北斗',
 ]));
+
+/**
+ * Guard against cross-morpheme Chinese compound false positives when matching two-char role names
+ * in prose (both static local prepass and Fast Channel narration mention scan).
+ * Example: "嘴巴里" -> "嘴 + 巴里" (cross-morpheme collision) returns true;
+ *          "巴里推门走了进来" returns false.
+ */
+export function isChineseCompoundCollision(fullText, needle, idx) {
+    if (!fullText || !needle || idx < 0 || idx + needle.length > fullText.length) return false;
+    const prev = idx > 0 ? fullText[idx - 1] : '';
+    const next = idx + needle.length < fullText.length ? fullText[idx + needle.length] : '';
+
+    if (needle === '巴里') {
+        return Boolean(prev && /[嘴下泥尾大酒网锅盐结哑干皱眼淋]/.test(prev));
+    }
+    if (needle === '白金') {
+        return Boolean((next && /[色发丝戒链币卡星属质]/.test(next)) || (prev && /[纯铂鎏]/.test(prev)));
+    }
+    if (needle === '扳机') {
+        if (prev && /[扣压搭松勾摸握]/.test(prev)) return true;
+        const before = fullText.slice(Math.max(0, idx - 6), idx);
+        return /(?:扣动|扣下|按下|松开|搭在|轻扣|轻压|手指)[^，。！？\r\n]{0,2}$/.test(before);
+    }
+    if (needle === '跃跃') {
+        return next === '欲';
+    }
+    if (needle === '极光') {
+        return Boolean(prev && /[北南]/.test(prev));
+    }
+    if (needle === '安娜') {
+        return Boolean(prev && /[莉戴乔莫薇露蒂玛索]/.test(prev));
+    }
+    return false;
+}
 
 /**
  * Non-character entity blacklist (nations, cities, regions, continents & factions):
