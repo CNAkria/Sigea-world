@@ -57,6 +57,7 @@ import {
     addCommentReply,
 } from './comment_renderer.js';
 import { InnerWorldManager } from './inner_world_manager.js';
+import { setTopStatusSlot, clearTopStatusSlot } from './top_status_bus.js';
 
 export class SoftRefusalError extends Error {
     constructor(message = '伴生通道触发上游安全过滤，已自动拦截废稿未写入聊天') {
@@ -194,8 +195,27 @@ export const assistantManager = {
     isIdleTriggered: false,
     activityAbortController: null,
     floorInFlight: new Set(),
+    replyInFlightCount: 0,
     autoEvaluatedSwipes: new Set(),
     dynamicPoolInFlight: false,
+
+    syncTopStatusPopup() {
+        const hasComment = (this.floorInFlight && this.floorInFlight.size > 0) || Number(this.replyInFlightCount || 0) > 0;
+        const hasCortex = this.dynamicPoolInFlight === true;
+        if (userState.enableTopStatusPopup === false || (!hasComment && !hasCortex)) {
+            clearTopStatusSlot('cortex_comment');
+            return;
+        }
+        const badge = hasComment && hasCortex ? '双轨' : (hasCortex ? '皮层' : '吐槽');
+        setTopStatusSlot('cortex_comment', {
+            order: 3,
+            theme: 'matrix',
+            fullText: '正在生成吐槽和皮层',
+            mediumText: '生成吐槽和皮层',
+            compactText: '生成吐槽和皮层',
+            badge,
+        });
+    },
 
     bindUI(uiRef) {
         this.ui = uiRef;
@@ -662,6 +682,7 @@ export const assistantManager = {
             : [];
 
         this.floorInFlight.add(lockKey);
+        this.syncTopStatusPopup();
         this.setBusy(true);
         CommentRenderer.setFloorLoading(targetIndex, true);
 
@@ -826,6 +847,7 @@ export const assistantManager = {
             return null;
         } finally {
             this.floorInFlight.delete(lockKey);
+            this.syncTopStatusPopup();
             this.setBusy(false);
             CommentRenderer.setFloorLoading(targetIndex, false);
         }
@@ -870,6 +892,8 @@ export const assistantManager = {
             : [];
         const sceneAnchors = extractSceneAnchors(contextSlice);
 
+        this.replyInFlightCount = Number(this.replyInFlightCount || 0) + 1;
+        this.syncTopStatusPopup();
         this.setBusy(true);
         try {
             const { reply } = await this.callWithRefusalWatchdog((attempt) => buildKunlunRequestPayload({
@@ -940,6 +964,8 @@ export const assistantManager = {
             this.notify(`追评回复失败：${err.message}`, 'error');
             return null;
         } finally {
+            this.replyInFlightCount = Math.max(0, Number(this.replyInFlightCount || 1) - 1);
+            this.syncTopStatusPopup();
             this.setBusy(false);
         }
     },
@@ -1361,6 +1387,7 @@ export const assistantManager = {
         const customTaskSystem = cSpec.customTaskSystem;
 
         this.dynamicPoolInFlight = true;
+        this.syncTopStatusPopup();
         try {
             const reply = await this.callRawTaskPrompt(
                 `请严格按上方配比（dialogue ${cSpec.dCount} 条 + event ${cSpec.eCount} 条，共 ${cSpec.total} 条）生成大脑皮层 JSON 数组。`,
@@ -1388,6 +1415,7 @@ export const assistantManager = {
             return null;
         } finally {
             this.dynamicPoolInFlight = false;
+            this.syncTopStatusPopup();
         }
     },
 

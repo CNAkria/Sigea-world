@@ -88,6 +88,7 @@ import { getColorizerPrefs, setColorizerRenderMode } from './palette_registry.js
 import { ProseColorizer } from './prose_colorizer.js';
 import { OptionDock } from './option_dock.js';
 import { syncThoughtFoldPrompt } from './events.js';
+import { clearTopStatusSlot } from './top_status_bus.js';
 
 const containerId = 'lilith-wrapper-cn';
 const avatarId = 'lilith-avatar-cn';
@@ -181,6 +182,8 @@ export const UIManager = {
     destroy() {
         if (typeof document === 'undefined') return;
         this.dismissActiveBubble?.();
+        clearTopStatusSlot('fast_channel');
+        clearTopStatusSlot('cortex_comment');
         [containerId, backdropId, 'sigea-world-drawer', 'sigea-world-wand-btn', 'sigea-world-settings', 'lilith-lock-overlay']
             .forEach(id => $id(id)?.remove());
         document.querySelectorAll('.sigea-floor-trigger-btn, .sigea-floor-summon-btn, .sw-summon-bar, .sigea-world-comment-card, .sigea-embedded-dashboard-container').forEach(el => el.remove());
@@ -523,6 +526,9 @@ export const UIManager = {
         node.querySelector('#sw-st-show-void-core')?.addEventListener('change', (e) => {
             this.setVoidCoreDockVisible(e.target.checked);
         });
+        node.querySelector('#sw-st-enable-top-status-popup')?.addEventListener('change', (e) => {
+            this.setTopStatusPopupEnabled(e.target.checked);
+        });
         node.querySelector('#sw-st-enable-colorizer')?.addEventListener('change', (e) => {
             userState.enableProseColorizer = e.target.checked;
             saveState();
@@ -741,6 +747,23 @@ export const UIManager = {
         OptionDock.mountOrUpdate();
     },
 
+    setTopStatusPopupEnabled(enabled) {
+        const next = Boolean(enabled);
+        userState.enableTopStatusPopup = next;
+        saveState();
+        ['sw-st-enable-top-status-popup', 'cfg-enable-top-status-popup'].forEach(id => {
+            const el = $id(id);
+            if (el) el.checked = next;
+        });
+        if (!next) {
+            clearTopStatusSlot('fast_channel');
+            clearTopStatusSlot('cortex_comment');
+        } else {
+            FastChannel.syncTopStatusPopup?.();
+            assistantManager.syncTopStatusPopup?.();
+        }
+    },
+
     setVoidCoreBusyEffect(effect) {
         if (!VOID_CORE_BUSY_EFFECT_META[effect]) return;
         userState.voidCoreBusyEffect = effect;
@@ -871,6 +894,8 @@ export const UIManager = {
 
         const showVc = root.querySelector('#sw-st-show-void-core');
         if (showVc) showVc.checked = userState.showVoidCoreDock !== false;
+        const topPop = root.querySelector('#sw-st-enable-top-status-popup');
+        if (topPop) topPop.checked = userState.enableTopStatusPopup !== false;
         const enCol = root.querySelector('#sw-st-enable-colorizer');
         if (enCol) enCol.checked = userState.enableProseColorizer !== false;
         const enCh = root.querySelector('#sw-st-enable-choices');
@@ -1273,6 +1298,10 @@ export const UIManager = {
                 <label style="display:flex; align-items:center; font-size:12px; color:#7dd3fc; font-weight:600; margin-bottom:4px;">
                     <input type="checkbox" id="cfg-show-void-core" ${userState.showVoidCoreDock !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
                     🪧 在最新楼层底部显示「虚空核心」横条（总开关 · 关闭仅隐藏横条，不影响着色与吐槽）
+                </label>
+                <label style="display:flex; align-items:center; font-size:12px; color:#f9a8d4; margin-bottom:4px;">
+                    <input type="checkbox" id="cfg-enable-top-status-popup" ${userState.enableTopStatusPopup !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
+                    酒馆顶部自适应进度弹条（快通道 / 吐槽与皮层）
                 </label>
                 <label style="display:flex; align-items:center; font-size:11.5px; color:#cbd5e1; margin-bottom:5px;">
                     <input type="checkbox" id="cfg-vc-collapsed" ${userState.voidCoreCollapsed !== false ? 'checked' : ''} style="width:auto; margin-right:5px;">
@@ -2936,6 +2965,9 @@ export const UIManager = {
         // v4.0.0 ~ v4.3.2 Fast Channel & Void Core Dock
         on('cfg-show-void-core', 'change', (e) => {
             this.setVoidCoreDockVisible(e.target.checked);
+        });
+        on('cfg-enable-top-status-popup', 'change', (e) => {
+            this.setTopStatusPopupEnabled(e.target.checked);
         });
         on('cfg-vc-collapsed', 'change', (e) => {
             userState.voidCoreCollapsed = e.target.checked;
