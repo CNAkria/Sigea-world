@@ -646,8 +646,13 @@ export function healCommentForDisplay(comment, persona = null) {
     if (speech) speech = repairChunkBrokenLinebreaks(speech);
 
     const storedAvatar = String(comment?.avatar || '').trim();
+    const hasDedicatedPersonaAvatar = Boolean(
+        activePersona?.avatar
+        && !String(activePersona.avatar).endsWith('114514.webp')
+    );
     const needsAvatarUpgrade = !storedAvatar
         || storedAvatar.endsWith('114514.webp')
+        || (storedAvatar.startsWith('data:image/svg+xml') && hasDedicatedPersonaAvatar)
         || (activePersona?.source === 'lilith' && emotion !== comment?.emotion);
     const avatar = needsAvatarUpgrade
         ? getPersonaAvatarUrl(activePersona, emotion)

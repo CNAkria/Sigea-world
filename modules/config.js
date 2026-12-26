@@ -1,8 +1,8 @@
-// modules/config.js — Sigea world v4.3.3 core constants, Void Core dock toggle & B2-A/B2-B busy effects, indexed Fast Channel colorizer, adaptive choices & original Lilith fidelity
+// modules/config.js — Sigea world v4.3.4 core constants, anime headlock portrait pack (356/423), Void Core dock toggle & B2-A/B2-B busy effects, indexed Fast Channel colorizer, adaptive choices & original Lilith fidelity
 
 export const EXTENSION_NAME = 'Sigea-world';
 export const DISPLAY_NAME = '📦 CN的Sigea伴生世界';
-export const EXTENSION_VERSION = '4.3.3';
+export const EXTENSION_VERSION = '4.3.4';
 export const SCHEMA_VERSION = 2;
 export const SETTINGS_KEY = 'sigea_world';
 export const COMMENT_EXTRA_KEY = 'sigea_world_comments';

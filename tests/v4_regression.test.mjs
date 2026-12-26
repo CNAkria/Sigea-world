@@ -318,7 +318,7 @@ const {
 } = await import('../modules/config.js');
 const { validateState, userState, saveChatMessagesSafe, switchPersonaState } = await import('../modules/storage.js');
 const { loadSigeaSeed, getPersonaById } = await import('../modules/persona.js');
-const { stripUnsupportedGlitchMarks } = await import('../modules/comment_renderer.js');
+const { stripUnsupportedGlitchMarks, healCommentForDisplay } = await import('../modules/comment_renderer.js');
 const { EventManager, syncThoughtFoldPrompt, THOUGHT_FOLD_PROMPT_KEY } = await import('../modules/events.js');
 const {
     B1_PALETTE_28,
@@ -396,13 +396,13 @@ async function test(name, fn) {
     console.log(`  [PASS] ${name}`);
 }
 
-console.log('=== Sigea world v4.3.3 Comprehensive Regression Suite ===');
+console.log('=== Sigea world v4.3.4 Comprehensive Regression Suite ===');
 
-await test('1. Version metadata is 4.3.3', () => {
+await test('1. Version metadata is 4.3.4', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '4.3.3');
-    assert.equal(EXTENSION_VERSION, '4.3.3');
-    assert.doesNotMatch(manifest.description, /折叠展开开关按钮|▾\/▴/, 'v4.3.3 manifest description must not advertise removed right fold button');
+    assert.equal(manifest.version, '4.3.4');
+    assert.equal(EXTENSION_VERSION, '4.3.4');
+    assert.doesNotMatch(manifest.description, /折叠展开开关按钮|▾\/▴/, 'v4.3.4 manifest description must not advertise removed right fold button');
 });
 
 await test('2. Palette Registry: B1 28 + Sigea 423 + THE END leads + Tiered T0/T1/T2/T3 + Custom Overrides + Bubble Sync', () => {
@@ -2310,4 +2310,65 @@ Physical_State: 无法起身移动，手头无武器
     }
 });
 
-console.log(`\nALL ${passed} v4.3.3 REGRESSION TESTS PASSED!`);
+await test('21. v4.3.4 Builtin headlock avatars (356/423 physical WebP check) & legacy SVG monogram auto-upgrade', () => {
+    const seed = JSON.parse(fs.readFileSync(path.join(rootDir, 'assets', 'sigea_seed.json'), 'utf8'));
+    assert.equal(seed.length, 423, 'sigea_seed.json must preserve all 423 built-in personas');
+
+    const dedicated = seed.filter(p => p.avatar && !String(p.avatar).endsWith('114514.webp'));
+    assert.equal(dedicated.length, 356, `Expected 356 personas with dedicated WebP avatars, got ${dedicated.length}`);
+
+    const seenFiles = new Set();
+    for (const p of dedicated) {
+        assert.match(p.avatar, /^assets\/sigea\/[a-zA-Z0-9_.-]+\.webp$/, `Invalid avatar path for ${p.id}: ${p.avatar}`);
+        const abs = path.join(rootDir, p.avatar);
+        assert.equal(fs.existsSync(abs), true, `Missing avatar file for ${p.id}: ${p.avatar}`);
+        const buf = fs.readFileSync(abs);
+        assert.ok(buf.length > 500, `Avatar file too small (${buf.length}B) for ${p.id}: ${p.avatar}`);
+        assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF', `Invalid RIFF header: ${p.avatar}`);
+        assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP', `Invalid WEBP signature: ${p.avatar}`);
+        seenFiles.add(p.avatar);
+    }
+    assert.equal(seenFiles.size, 347, `Expected 41 original + 306 new = 347 unique WebP files referenced, got ${seenFiles.size}`);
+
+    // Direct cross-identity links
+    assert.equal(getPersonaById('sigea_wb_031d00b8', { strict: true })?.avatar, 'assets/sigea/sigea_aglaea.webp');
+    assert.equal(getPersonaById('sigea_wb_556600b7', { strict: true })?.avatar, 'assets/sigea/sigea_cyrannie.webp');
+
+    // Legacy SVG monogram auto-upgrades to real WebP when persona now has a dedicated avatar
+    const upgradedPersona = getPersonaById('sigea_wb_e96dec55', { strict: true });
+    assert.ok(upgradedPersona?.avatar?.endsWith('sigea_wb_e96dec55.webp'));
+    const healedFromSvg = healCommentForDisplay({
+        personaId: upgradedPersona.id,
+        personaName: upgradedPersona.name,
+        avatar: 'data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E',
+        emotion: 'normal',
+        speech: '测试历史楼层 SVG 升级。',
+    }, upgradedPersona);
+    assert.ok(healedFromSvg.avatar.endsWith('assets/sigea/sigea_wb_e96dec55.webp'), `Expected upgraded WebP avatar, got ${healedFromSvg.avatar}`);
+
+    // Custom uploaded raster Data-URI avatar MUST NOT be overwritten
+    const customRaster = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+    const preservedCustom = healCommentForDisplay({
+        personaId: upgradedPersona.id,
+        personaName: upgradedPersona.name,
+        avatar: customRaster,
+        emotion: 'normal',
+        speech: '测试自定义光栅头像保护。',
+    }, upgradedPersona);
+    assert.equal(preservedCustom.avatar, customRaster, 'Custom data:image/webp avatar must not be overwritten');
+
+    // Unmatched persona still on 114514.webp preserves its SVG monogram instead of regressing
+    const unmatchedPersona = seed.find(p => String(p.avatar || '').endsWith('114514.webp'));
+    assert.ok(unmatchedPersona, 'Expected remaining unmatched personas using 114514.webp fallback');
+    const legacySvg = 'data:image/svg+xml;charset=utf-8,%3Csvg%20id%3D%22keep%22%3E%3C/svg%3E';
+    const preservedUnmatchedSvg = healCommentForDisplay({
+        personaId: unmatchedPersona.id,
+        personaName: unmatchedPersona.name,
+        avatar: legacySvg,
+        emotion: 'normal',
+        speech: '测试无原型图角色保持 SVG 单字徽章。',
+    }, unmatchedPersona);
+    assert.equal(preservedUnmatchedSvg.avatar, legacySvg, 'Unmatched persona without dedicated WebP must preserve cached SVG monogram');
+});
+
+console.log(`\nALL ${passed} v4.3.4 REGRESSION TESTS PASSED!`);

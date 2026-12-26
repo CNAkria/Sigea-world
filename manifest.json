@@ -4,8 +4,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "CNAkria",
-  "version": "4.3.3",
-  "description": "Sigea world v4.3.3 — 移除虚空核心横条右侧折叠箭头按钮(保留showVoidCoreDock总开关与0字空楼防吸走)、修复原创NPC动态角色名旁白漏标与跨楼记忆、修复“嘴巴里→巴里”等中文构词碰撞误标、重构浮岛/分支融合情境自适应行动选项与主角处境感知、还原原版莉莉丝去驯化吐槽风格与大脑皮层消费/跨聊天隔离",
+  "version": "4.3.4",
+  "description": "Sigea world v4.3.4 — 内置人物库全量二次元锁头原型头像扩展至 356/423 名角色（新增 306 张 256×256 WebP 独立头像并支持历史楼层单字 SVG 徽章自动升级为真实头像），保留 v4.3.3 全部虚空核心与原生莉莉丝修复",
   "auto_update": true,
   "homePage": "https://github.com/CNAkria/Sigea-world"
 }
